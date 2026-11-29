@@ -32,6 +32,7 @@ use winit::keyboard::KeyCode;
 use crate::config::{Config, MASTER_VOLUME_STEP};
 use crate::gfx::{Canvas, Gfx};
 use crate::inputs::{LaneSource, keyboard, lane_label};
+use crate::model_check::{self, Check, Outcome};
 use crate::settings::{self, Group, Kind};
 use crate::settings_ui::{self as ui, Icon, Pad};
 use crate::sfx::Se;
@@ -199,6 +200,8 @@ pub enum Page {
     Device(usize),
     /// MIDI の機器（ポートの何番目か）の割り当てのもとにする機種を選ぶ
     DeviceModel(usize),
+    /// 叩いて確かめた結果（ポートの何番目か）
+    CheckResult(usize),
     /// 選曲で RD を叩いて（キーボードは F2）開く簡易設定（よく使う項目と、練習・すべての設定へ）
     Quick,
     /// 演奏中の一時停止（演奏に戻る・やり直す・演奏中に変えてよい項目・やめる）
@@ -273,6 +276,12 @@ pub enum ItemId {
     DeviceModel(usize),
     /// 機種を決める（ポートの何番目か、[`Preset::all`] の何番目か）
     ModelChoice(usize, usize),
+    /// 機種の表のとおりに届くか、叩いて確かめる（ポートの何番目か）
+    CheckModel(usize),
+    /// 叩いて確かめた結果を送る
+    SendCheck(usize),
+    /// 叩いて確かめた結果の 1 行（見るだけ）
+    CheckStep(usize),
     DeviceChannel(usize),
     DeviceMinVelocity(usize),
     DeviceReset(usize),
@@ -1108,6 +1117,8 @@ pub struct ConfigInfo<'a> {
     pub kit: Option<KitInfo>,
     /// 更新のようす（「アップデートを確認」の行）
     pub update: update::View,
+    /// 叩いて確かめているところか、その結果（設定の画面だけ）
+    pub check: Option<&'a Check>,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1454,6 +1465,115 @@ fn model_desc(p: Preset) -> String {
         .to_owned(),
     );
     lines.join("\n")
+}
+
+/// 叩いて確かめた結果の一覧（送る、場所ごとの結果、ペダルの値の幅、もう一度）
+fn check_rows(s: &mut Sections, c: &Check) {
+    let (ok, hit, skipped) = c.counts();
+    let model = c.model.label();
+    let contents = tf!(
+        "It contains the model ({model}), the device name, the notes and velocities that arrived for each part, the hi-hat pedal range and the app version. It doesn't include folder paths or your PC's name.",
+        "入るもの: 機種（{model}）、機器の名前、叩いた所ごとに届いたノート番号とベロシティ、ハイハットのペダルの値の幅、アプリのバージョン。フォルダの場所や PC の名前は入れません。"
+    );
+    let (label, desc) = if model_check::can_send() {
+        (
+            t("Send the Result", "結果を送る"),
+            tf!(
+                "Opens a form in your browser with the result filled in. Check it and press Submit. No sign-in needed.\n{contents}",
+                "結果を入れたフォームをブラウザで開きます。中身を見てから「送信」を押してください。ログインは要りません。\n{contents}"
+            ),
+        )
+    } else {
+        (
+            t("Copy the Result", "結果をコピーする"),
+            tf!(
+                "Copies the result as text to the clipboard.\n{contents}",
+                "結果を文字にしてクリップボードにコピーします。\n{contents}"
+            ),
+        )
+    };
+    s.at("").push(Row {
+        tone: Tone::Strong,
+        ..action(ItemId::SendCheck(c.port), label, String::new(), desc, None)
+    });
+    let summary = if skipped == 0 {
+        tf!(
+            "{ok} of {hit} Matched the Table",
+            "叩いた {hit} か所のうち {ok} か所が表のとおり"
+        )
+    } else {
+        tf!(
+            "{ok} of {hit} Matched ({skipped} Skipped)",
+            "叩いた {hit} か所のうち {ok} か所が表のとおり（{skipped} か所は飛ばした）"
+        )
+    };
+    let r = s.at("");
+    r.push(heading(&summary));
+    for (i, step) in c.steps.iter().enumerate() {
+        let expected = model_check::notes_text(&step.notes);
+        let (value, desc, tone) = match c.outcome(i) {
+            Outcome::Match { note, velocity } => (
+                format!("{note} ✓"),
+                tf!(
+                    "Note {note} (velocity {velocity}) arrived, as in the table.",
+                    "表のとおり、ノート {note}（ベロシティ {velocity}）が届きました。"
+                ),
+                Tone::Normal,
+            ),
+            Outcome::Other { note, velocity } => (
+                tf!(
+                    "Got {note} (Table: {expected})",
+                    "届いたのは {note}（表は {expected}）"
+                ),
+                tf!(
+                    "Note {note} (velocity {velocity}) arrived, but the table says {expected}. The kit's settings may have changed it, or the table may be wrong. Sending the result helps either way.",
+                    "ノート {note}（ベロシティ {velocity}）が届きましたが、表では {expected} です。音源の設定で変えてあるか、表が違っている可能性があります。どちらでも、結果を送ってもらえると助かります。"
+                ),
+                Tone::Danger,
+            ),
+            Outcome::Skipped => (
+                t("Skipped", "飛ばした").to_owned(),
+                tf!(
+                    "Not hit. The table says {expected}.",
+                    "叩いていません。表では {expected} です。"
+                ),
+                Tone::Normal,
+            ),
+        };
+        r.push(Row {
+            tone,
+            ..row(ItemId::CheckStep(i), &step.label(), value, desc, Ctl::Info)
+        });
+    }
+    r.push(row(
+        ItemId::CheckStep(c.steps.len()),
+        &tf!(
+            "Hi-Hat Pedal (CC {})",
+            "ハイハットのペダル（CC {}）",
+            c.model.hh_pedal_cc
+        ),
+        match c.pedal {
+            Some((lo, hi)) => tf!("{lo} to {hi}", "{lo}〜{hi}"),
+            None => t("Nothing Arrived", "届いていません").to_owned(),
+        },
+        t(
+            "The range of hi-hat pedal values that arrived while checking (open to closed).",
+            "確かめている間に届いた、ハイハットのペダルの値の幅です（開き〜閉じ）。",
+        )
+        .to_owned(),
+        Ctl::Info,
+    ));
+    s.at(" ").push(action(
+        ItemId::CheckModel(c.port),
+        t("Check Again", "もう一度確かめる"),
+        String::new(),
+        t(
+            "Starts checking from the first part again.",
+            "はじめの場所から、もう一度確かめます。",
+        )
+        .to_owned(),
+        None,
+    ));
 }
 
 /// 一覧を開いたばかり（[`ConfigView::sync`] で、今使っているものを選ぶ）
@@ -1987,6 +2107,23 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                         .to_owned(),
                 )
             });
+            if let Some(m) = d.preset.model() {
+                let done = info.check.filter(|c| c.port == i && !c.running());
+                r.push(action(
+                    ItemId::CheckModel(i),
+                    t("Check by Hitting", "叩いて確かめる"),
+                    done.map_or_else(String::new, |c| {
+                        let (ok, hit, _) = c.counts();
+                        tf!("{ok} / {hit} OK", "{ok} / {hit} が表のとおり")
+                    }),
+                    tf!(
+                        "Hit each part of the kit in turn and check that the notes match the {} table (pad, rim, edge, open and closed hi-hat…). Hitting doesn't change your mapping.\nIf you send the result, it helps us remove the BETA mark.",
+                        "パッドの場所と叩き方（リム、エッジ、ハイハットの開け閉めなど）を 1 か所ずつ叩き、{} の表のとおりのノートが届くかを確かめます。叩いても割り当ては変わりません。\n結果を送ってもらえると、BETA の印を外す助けになります。",
+                        m.label()
+                    ),
+                    None,
+                ));
+            }
             r.push(number(
                 ItemId::DeviceChannel(i),
                 t("Channel", "チャンネル"),
@@ -2028,6 +2165,11 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
         Page::DeviceModel(i) => {
             if let Some(d) = info.devices.get(i) {
                 model_rows(&mut s, i, d);
+            }
+        }
+        Page::CheckResult(i) => {
+            if let Some(c) = info.check.filter(|c| c.port == i && !c.running()) {
+                check_rows(&mut s, c);
             }
         }
     }
@@ -2434,6 +2576,7 @@ fn page_title(page: Page, info: &ConfigInfo<'_>) -> String {
             Some(d) => tf!("Model for {}", "{} の機種", d.name),
             None => t("Model", "機種").to_owned(),
         },
+        Page::CheckResult(_) => t("Check Result", "確かめた結果").to_owned(),
     }
 }
 
@@ -2656,11 +2799,12 @@ impl ConfigView {
 
     /// MIDI の機器がつながったり外れたりした（機器の番号が変わるので、機器の設定を開いていたら分類の一覧へ戻る）
     pub fn devices_changed(&mut self) {
-        if self
-            .stack
-            .iter()
-            .any(|l| matches!(l.page, Page::Device(_) | Page::DeviceModel(_)))
-        {
+        if self.stack.iter().any(|l| {
+            matches!(
+                l.page,
+                Page::Device(_) | Page::DeviceModel(_) | Page::CheckResult(_)
+            )
+        }) {
             self.stack.truncate(1);
             self.picker = None;
             self.confirm = None;
@@ -3322,7 +3466,13 @@ impl ConfigView {
         if let Some(f) = &self.flow {
             draw_flow(c, g, f, info);
         }
-        ui::legend(c, g, &hints_for(self, picked.or(row)));
+        let checking = info.check.filter(|ch| ch.running());
+        if let Some(ch) = checking {
+            draw_check(c, g, ch);
+            ui::legend(c, g, &check_hints());
+        } else {
+            ui::legend(c, g, &hints_for(self, picked.or(row)));
+        }
         if self
             .toast
             .as_ref()
@@ -4657,6 +4807,128 @@ fn draw_flow(c: &Canvas, g: &mut Gfx, f: &Flow, info: &ConfigInfo<'_>) {
     );
 }
 
+/// 叩いて確かめているあいだの操作の案内
+fn check_hints() -> Vec<ui::Hint<'static>> {
+    vec![(
+        &[
+            Pad::LC,
+            Pad::HH,
+            Pad::SD,
+            Pad::HT,
+            Pad::LT,
+            Pad::FT,
+            Pad::CY,
+            Pad::RD,
+            Pad::BD,
+        ],
+        t(
+            "Hit the part shown (skips after 8 s; on the keyboard, Space skips and Esc stops)",
+            "言われた所を叩く（8 秒で飛ばす・キーボードは Space で飛ばす / Esc でやめる）",
+        ),
+    )]
+}
+
+/// 叩いて確かめているところ（叩いてもらう所、ドラムの配置図、直前の結果、待つ時間）
+fn draw_check(c: &Canvas, g: &mut Gfx, ch: &Check) {
+    c.cover(Color32::from_rgb(6, 4, 14));
+    let Some(step) = ch.step() else {
+        return;
+    };
+    ui::text_center(
+        c,
+        g,
+        &tf!(
+            "Check by Hitting ({})   {} / {}",
+            "叩いて確かめる（{}）　{} / {}",
+            ch.model.label(),
+            ch.at + 1,
+            ch.steps.len()
+        ),
+        640.0,
+        112.0,
+        &ui::plain(16.0, ui::DIM),
+        900.0,
+    );
+    ui::text_center(c, g, &step.prompt(), 640.0, 142.0, &ui::edged(40.0), 1100.0);
+    let now = step.lane();
+    for lane in [
+        DrumLane::LC,
+        DrumLane::HHO,
+        DrumLane::HH,
+        DrumLane::LP,
+        DrumLane::SD,
+        DrumLane::HT,
+        DrumLane::BD,
+        DrumLane::LBD,
+        DrumLane::LT,
+        DrumLane::FT,
+        DrumLane::CY,
+        DrumLane::RD,
+    ] {
+        let done: Vec<Outcome> = (0..ch.at)
+            .filter(|&i| ch.steps[i].lane() == Some(lane))
+            .map(|i| ch.outcome(i))
+            .collect();
+        let sub = if Some(lane) == now {
+            t("Now", "今ここ").to_owned()
+        } else if done.iter().any(|o| matches!(o, Outcome::Other { .. })) {
+            t("✗ Different", "✗ 表と違う").to_owned()
+        } else if done.iter().any(|o| matches!(o, Outcome::Match { .. })) {
+            "✓".to_owned()
+        } else {
+            String::new()
+        };
+        let (px, py) = ui::lane_spot(lane);
+        ui::pad_circle(
+            c,
+            g,
+            px,
+            py,
+            46.0,
+            ui::lane_color(lane),
+            lane_label(lane),
+            &sub,
+            Some(lane) == now,
+        );
+    }
+    // 直前の場所の結果（叩いてほしい所のすぐ下）
+    if let Some(i) = ch.at.checked_sub(1) {
+        let last = &ch.steps[i];
+        let expected = model_check::notes_text(&last.notes);
+        let (text, color) = match ch.outcome(i) {
+            Outcome::Match { note, .. } => (
+                tf!("{}: {note} ✓", "{}: {note} ✓", last.label()),
+                ui::STRONG,
+            ),
+            Outcome::Other { note, .. } => (
+                tf!(
+                    "{}: got {note} (table: {expected})",
+                    "{}: 届いたのは {note}（表は {expected}）",
+                    last.label()
+                ),
+                ui::DANGER,
+            ),
+            Outcome::Skipped => (tf!("{}: skipped", "{}: 飛ばした", last.label()), ui::DIM),
+        };
+        ui::text_center(c, g, &text, 640.0, 204.0, &ui::plain(18.0, color), 1100.0);
+    }
+    let left = 1.0 - ch.since.elapsed().as_secs_f32() / model_check::STEP_FOR.as_secs_f32();
+    countdown(c, 490.0, 646.0, 300.0, 6.0, left);
+    let secs = (left * model_check::STEP_FOR.as_secs_f32()).ceil().max(0.0);
+    ui::text_center(
+        c,
+        g,
+        &tf!(
+            "Skips in {secs:.0} s without a hit",
+            "叩かずに {secs:.0} 秒で次へ"
+        ),
+        640.0,
+        658.0,
+        &ui::plain(14.0, ui::DIM),
+        600.0,
+    );
+}
+
 /// 画面の下の短い知らせ
 fn draw_toast(c: &Canvas, g: &mut Gfx, text: &str) {
     let style = ui::plain(18.0, Color32::WHITE);
@@ -4730,6 +5002,7 @@ mod tests {
             import: None,
             kit: None,
             update: update::View::default(),
+            check: None,
         }
     }
 
@@ -5557,6 +5830,56 @@ mod tests {
         // つながる機器が変わったら、機器の一覧から出る
         v.devices_changed();
         assert_eq!(v.page(), Page::Cat(Cat::Input));
+    }
+
+    #[test]
+    fn a_finished_check_lists_each_part_and_offers_the_result() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let config = Config::default();
+        let mut info = info(&config);
+        info.devices[0].name = "TD-17".to_owned();
+        info.devices[0].preset = Preset::detect("TD-17");
+        let model = info.devices[0].preset.model().unwrap();
+        // 機種のある機器には「叩いて確かめる」。まだ確かめていなければ値は空
+        let dev = rows(Page::Device(0), &info);
+        assert_eq!(dev[find(&dev, ItemId::CheckModel(0))].value, "");
+        // キックは表のとおり、スネアは違うノート、あとは飛ばした
+        let t0 = Instant::now();
+        let mut check = Check::new(0, "TD-17", model, t0);
+        let on = |note| engine::input::MidiMessage::NoteOn {
+            channel: 9,
+            note,
+            velocity: 100,
+        };
+        assert!(check.feed(0, on(36), t0 + Duration::from_secs(1)));
+        assert!(check.feed(0, on(40), t0 + Duration::from_secs(2)));
+        while check.running() {
+            check.skip(t0 + Duration::from_secs(3));
+        }
+        info.check = Some(&check);
+        let dev = rows(Page::Device(0), &info);
+        assert_eq!(
+            dev[find(&dev, ItemId::CheckModel(0))].value,
+            "1 / 2 が表のとおり"
+        );
+        // 結果の一覧: 送る（フォームが無ければコピー）、まとめ、場所ごと、ペダル、もう一度
+        let list = rows(Page::CheckResult(0), &info);
+        assert_eq!(list[0].id, Some(ItemId::SendCheck(0)));
+        assert!(list.iter().any(|r| r.ctl == Ctl::Heading
+            && r.name == "叩いた 2 か所のうち 1 か所が表のとおり（24 か所は飛ばした）"));
+        let kick = &list[find(&list, ItemId::CheckStep(0))];
+        assert_eq!(
+            (kick.name.as_str(), kick.value.as_str()),
+            ("バスドラム", "36 ✓")
+        );
+        let snare = &list[find(&list, ItemId::CheckStep(1))];
+        assert_eq!(snare.value, "届いたのは 40（表は 38）");
+        assert_eq!(snare.tone, Tone::Danger);
+        let pedal = &list[find(&list, ItemId::CheckStep(check.steps.len()))];
+        assert_eq!(pedal.value, "届いていません");
+        assert_eq!(list.last().unwrap().id, Some(ItemId::CheckModel(0)));
+        // 別の機器を開いても、この結果は出さない
+        assert!(rows(Page::CheckResult(1), &info).is_empty());
     }
 
     #[test]
