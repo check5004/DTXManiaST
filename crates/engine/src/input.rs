@@ -591,6 +591,47 @@ pub enum InputEvent {
 /// これより狭ければ、まだ開き切りも閉じ切りも見ていないとみなす
 const MIN_PEDAL_SPAN: u8 = 64;
 
+/// ハイハットのペダルを踏んでいるか。演奏の画面で、踏んでいる間は左ペダルの絵を沈めたままにするのに使う
+/// （判定には使わない）。
+///
+/// 閉じた側の 1/4 に入ったら踏んだ、半分より開いたら離したとする。間で足が揺れても絵がちらつかない。
+/// 値の両はしは [`Normalizer::half_open`] と同じく、この機器から届いた値のいちばん開いた所と閉じた所。
+/// まだ両はしを見ていなければ（幅が [`MIN_PEDAL_SPAN`] より狭い）、0〜127 とする
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PedalHold {
+    range: Option<(u8, u8)>,
+    down: bool,
+}
+
+impl PedalHold {
+    /// ペダルの値（0 = 開き切り、127 = 閉じ切り）を受け取り、踏んでいるかを返す
+    pub fn feed(&mut self, value: u8) -> bool {
+        let (lo, hi) = match self.range {
+            Some((lo, hi)) => (lo.min(value), hi.max(value)),
+            None => (value, value),
+        };
+        self.range = Some((lo, hi));
+        let (lo, hi) = if hi - lo >= MIN_PEDAL_SPAN {
+            (u16::from(lo), u16::from(hi))
+        } else {
+            (0, 127)
+        };
+        // 両はしから数えて n/4 の所
+        let at = |n: u16| lo + (hi - lo) * n / 4;
+        let v = u16::from(value);
+        if self.down {
+            self.down = v >= at(2);
+        } else {
+            self.down = v >= at(3);
+        }
+        self.down
+    }
+
+    pub fn down(&self) -> bool {
+        self.down
+    }
+}
+
 /// MIDI のメッセージを順に受け取り、[`InputEvent`] にする
 #[derive(Debug, Clone)]
 pub struct Normalizer {
@@ -682,6 +723,16 @@ impl Normalizer {
                         && self.hh_pedal.is_some_and(|v| self.half_open(v)),
                 })
             }
+            _ => None,
+        }
+    }
+
+    /// `msg` がこの機器のハイハットのペダルの値なら、その値
+    pub fn pedal_value(&self, msg: &MidiMessage) -> Option<u8> {
+        match *msg {
+            MidiMessage::ControlChange {
+                controller, value, ..
+            } if controller == self.profile.hh_pedal_cc && self.accepts(msg) => Some(value),
             _ => None,
         }
     }
@@ -888,6 +939,43 @@ mod tests {
         assert!(!half(n.feed(on(42, 100), 30)));
         n.feed(cc(60), 40);
         assert!(half(n.feed(on(46, 100), 50)));
+    }
+
+    #[test]
+    fn pedal_hold_follows_the_foot_without_flicker() {
+        let mut p = PedalHold::default();
+        assert!(!p.down());
+        // 両はしを見ていないうちは 0〜127 で、95 以上で踏んだ、63 より開いたら離した
+        assert!(!p.feed(94));
+        assert!(p.feed(95));
+        assert!(p.feed(70));
+        assert!(p.feed(63));
+        assert!(!p.feed(62));
+        assert!(!p.feed(90));
+        // 閉じても 90 までしか行かない音源は、開き切りを見たら 0〜90 で決める（67 以上で踏んだ、45 より開いたら離した）
+        let mut p = PedalHold::default();
+        assert!(!p.feed(90));
+        assert!(!p.feed(0));
+        assert!(!p.feed(66));
+        assert!(p.feed(67));
+        assert!(p.feed(45));
+        assert!(!p.feed(44));
+    }
+
+    #[test]
+    fn pedal_value_only_from_the_pedal_cc_on_the_right_channel() {
+        let mut p = MidiProfile::roland_vdrums();
+        p.channel = Some(9);
+        let n = Normalizer::new(p);
+        let cc = |channel, controller| MidiMessage::ControlChange {
+            channel,
+            controller,
+            value: 100,
+        };
+        assert_eq!(n.pedal_value(&cc(9, 4)), Some(100));
+        assert_eq!(n.pedal_value(&cc(9, 7)), None);
+        assert_eq!(n.pedal_value(&cc(0, 4)), None);
+        assert_eq!(n.pedal_value(&on(44, 100)), None);
     }
 
     #[test]

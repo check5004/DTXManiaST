@@ -408,6 +408,9 @@ impl Rng {
     }
 }
 
+/// パッドがいちばん沈んだ所
+const DIP_MAX: i32 = 11;
+
 /// パッドの動き（上流 `STパッド状態`）
 #[derive(Debug, Clone, Copy)]
 struct PadState {
@@ -420,6 +423,8 @@ struct PadState {
     dip_at: Instant,
     /// 最後にスネアのリムで叩いた（パッドの面でなく黄色い輪を光らせる）
     rim: bool,
+    /// 踏み続けている（左ペダル）。沈み切ったら戻らずに止まる
+    held: bool,
 }
 
 impl PadState {
@@ -431,6 +436,7 @@ impl PadState {
             bright_at: now,
             dip_at: now,
             rim: false,
+            held: false,
         }
     }
 
@@ -439,11 +445,31 @@ impl PadState {
         if self.bright == 0 {
             self.bright_at = now;
         }
-        if self.dip_speed == 0 && self.dip == 0 {
+        if self.dip_speed == 0 {
             self.dip_at = now;
         }
         self.bright = 6;
         self.dip_speed = 2;
+    }
+
+    /// 踏み続けているか。踏んだら（叩いていなくても）沈み、沈み切ったらそのまま、離したら戻る。光らせはしない
+    fn hold(&mut self, now: Instant, held: bool) {
+        if held == self.held {
+            return;
+        }
+        self.held = held;
+        if self.dip_speed == 0 {
+            self.dip_at = now;
+        }
+        if held {
+            // 戻る途中なら、また沈める
+            if self.dip < DIP_MAX || self.dip_speed < 0 {
+                self.dip_speed = 2;
+            }
+        } else if self.dip_speed == 0 && self.dip > 0 {
+            // 沈み切って止まっていたら戻す（沈む途中なら、沈み切ってから戻る）
+            self.dip_speed = -1;
+        }
     }
 
     fn update(&mut self, now: Instant) {
@@ -453,13 +479,12 @@ impl PadState {
             self.bright -= 1;
             self.bright_at += BRIGHT_STEP;
         }
-        while (self.dip_speed != 0 || self.dip != 0)
-            && now.saturating_duration_since(self.dip_at) >= DIP_STEP
-        {
+        while self.dip_speed != 0 && now.saturating_duration_since(self.dip_at) >= DIP_STEP {
             self.dip += self.dip_speed;
-            if self.dip > 11 {
-                self.dip = 11;
-                self.dip_speed = -1;
+            if self.dip >= DIP_MAX {
+                // 踏み続けていれば沈んだまま
+                self.dip = DIP_MAX;
+                self.dip_speed = if self.held { 0 } else { -1 };
             } else if self.dip < 0 {
                 self.dip = 0;
                 self.dip_speed = 0;
@@ -933,6 +958,13 @@ impl PlayView {
     /// STAGE FAILED を出し終えた
     pub fn failure_done(&self) -> bool {
         self.failed.is_some_and(|(at, _)| at.elapsed() >= FAIL_FOR)
+    }
+
+    /// `lane` のパッドを踏み続けているか（左ペダル。ハイハットのペダルを踏んでいる、LP のキーを押している）。
+    /// 毎フレーム描く前に呼ぶ。踏んでいる間は沈めたままにし、離したら戻す
+    pub fn hold_pad(&mut self, lane: DrumLane, held: bool) {
+        let l = self.looks.lane_of(lane);
+        self.pads[l.i()].hold(Instant::now(), held);
     }
 
     /// `Play` から出来事を受け取る。毎フレーム描く前に呼ぶ
@@ -2774,6 +2806,41 @@ mod tests {
         assert_eq!((p.dip, p.dip_speed), (0, 0));
         // 明るさは 18 ミリ秒ごとに 1 下がる
         assert_eq!(p.bright, 0);
+    }
+
+    #[test]
+    fn held_pedal_stays_down_until_released() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut p = PadState::new(t0);
+        // 叩かずに踏んでも沈み、沈み切ったらそのまま。光らせはしない
+        p.hold(t0, true);
+        p.update(ms(48));
+        assert_eq!((p.dip, p.dip_speed, p.bright), (11, 0, 0));
+        p.update(ms(1000));
+        assert_eq!((p.dip, p.dip_speed), (11, 0));
+        // 踏んだまま叩くと光るが、沈んだまま
+        p.hit(ms(1000), false);
+        assert_eq!(p.bright, 6);
+        p.update(ms(1100));
+        assert_eq!((p.dip, p.dip_speed), (11, 0));
+        // 離したら戻る
+        p.hold(ms(1100), false);
+        p.update(ms(1100 + 8 * 12));
+        assert_eq!((p.dip, p.dip_speed), (0, 0));
+        // 叩いてすぐ離した（上流と同じく沈んで戻る）
+        p.hit(ms(2000), false);
+        p.update(ms(2016));
+        p.hold(ms(2016), true);
+        p.hold(ms(2020), false);
+        p.update(ms(2048));
+        assert_eq!((p.dip, p.dip_speed), (11, -1));
+        // 戻る途中で踏んだら、また沈んで止まる
+        p.update(ms(2048 + 8 * 3));
+        assert_eq!(p.dip, 8);
+        p.hold(ms(2072), true);
+        p.update(ms(2072 + 16));
+        assert_eq!((p.dip, p.dip_speed), (11, 0));
     }
 
     #[test]
