@@ -3255,7 +3255,7 @@ impl App {
             },
             ItemId::OpenCredits => match credits::open() {
                 Ok(editor::Opened::Opened) => {
-                    log::info!("opened the credits: {}", credits::URL);
+                    log::info!("opened the credits: {}", credits::url());
                     self.config_toast(
                         t(
                             "Opened the credits in your browser",
@@ -3270,7 +3270,7 @@ impl App {
                     self.config_toast(tf!(
                         "Couldn't open a browser. Please open {} yourself.",
                         "ブラウザを開けませんでした。{} を開いてください",
-                        credits::URL
+                        credits::url()
                     ));
                 }
             },

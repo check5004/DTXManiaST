@@ -53,6 +53,20 @@ Every note you play is recorded. The result screen shows your weak bars, weak ph
 Screens laid out like DTXManiaNX v2.0, with new artwork and sounds. Everything is built in, so you don't need DTXManiaNX installed.
 </td>
 </tr>
+<tr>
+<td valign="top">
+<b>🥢 Drills, no song needed</b><br>
+118 short exercises with a click: timing, rudiments, accents, beats, fills, feet and more. Most take under a minute. Today's Menu builds a 5, 10 or 15 minute session for you.
+</td>
+<td valign="top">
+<b>🧭 Ten ways to practise a song</b><br>
+Besides climbing the speed steps: part practice, watch then play, build up, song break, hidden notes, a weak spot tour, fills only, transitions, and a wait mode that holds the song until you hit the right pad.
+</td>
+<td valign="top">
+<b>🎬 Replays and records</b><br>
+Watch any past play again, from the result screen or the score ranking on song select. Your practice time and progress for each song are a press away.
+</td>
+</tr>
 </table>
 
 ## Get started
@@ -86,7 +100,7 @@ The game is built for people who keep tapping their kit between songs:
 - Things that are a hassle to undo need the same pad twice in a row, then a confirmation (CY for yes, LC for no). On the result screen that is SD (play again), RD (practice), HH (replay) and FT (offset). The drill menu's HH and RD and the replay's RD work the same way. Keyboard shortcuts work right away.
 - Mashing <kbd>Esc</kbd> goes back one screen at a time and stops there, so it never quits the game.
 
-Playing on the keyboard: <kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> are LC, HH, LP, SD, HT, BD, LT, FT, CY and RD, and <kbd>Q</kbd> is the open hi-hat. While playing, <kbd>↑</kbd> <kbd>↓</kbd> change the scroll speed, <kbd>R</kbd> restarts and <kbd>←</kbd> <kbd>→</kbd> skip back and forward. <kbd>F11</kbd> or <kbd>Alt</kbd>+<kbd>Enter</kbd> toggles full screen, and <kbd>F12</kbd> saves a screenshot.
+Playing on the keyboard: <kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> are LC, HH, LP, SD, HT, BD, LT, FT, CY and RD, and <kbd>Q</kbd> is the open hi-hat. While playing, <kbd>↑</kbd> <kbd>↓</kbd> change the scroll speed, <kbd>R</kbd> restarts and <kbd>←</kbd> <kbd>→</kbd> skip back and forward. <kbd>F11</kbd> or <kbd>Alt</kbd>+<kbd>Enter</kbd> toggles full screen, <kbd>F9</kbd> shows the frame rate and latency, and <kbd>F12</kbd> saves a screenshot.
 </details>
 
 ## Play
@@ -97,6 +111,8 @@ Playing on the keyboard: <kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kb
 
 Song select works like DTXManiaNX v2.0: browse your folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty.
 If you played these songs in DTXManiaNX, the best results in its `score.ini` files are brought in once, so your lamps and ranks are there from the start.
+The top-left of song select shows your five best scores for the chart. Plays marked ▶ can be watched again: click one, or press <kbd>V</kbd> and choose it with the arrow keys. On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Pause a replay to see those bars as notes with your timing, and practise them from there.
+Quick Settings (<kbd>F2</kbd> or RD) also has the metronome, and **This Song's Records**: your practice time over the last four weeks, and your best and how far you've come on each song.
 
 <table>
 <tr>
@@ -121,6 +137,9 @@ Press <kbd>P</kbd> on song select or the result screen to open the practice menu
 - **Same beat missed twice?** You try that step again. Two tries in a row and it steps down 10 %.
 - **Clear the top step** and the section is marked as cleared. When you later play the whole song and that part is no longer weak, the result says so.
 - Slowing down keeps the pitch of the music. Timing windows stay in real milliseconds, so slow laps are not easier to judge.
+- **Other modes.** Change the **Mode** row in the practice menu to play only your part, alternate with a demo, build the section up bar by bar, let the music drop out for two bars at a time, hide some notes (the hidden part is shown as a dark band with a ?, and the notes come back after two missed bars), tour several weak spots or fills, or use Wait Mode, where the song waits for the right pad.
+
+**Drills** on the title screen are short exercises that don't need a song: 118 of them in ten groups, from single strokes and paradiddles to shuffles, odd meters and gap clicks that test your inner clock. Each run counts you in, gets faster step by step and ends on its own, then shows your timing for each hand. On drums with velocity, accent drills also show whether your accents stood out, compared with your own normal strokes (it never fails you for it). Pick a mode (Speed Up, Limit Test, Endurance, Eyes Off, Call and Response) or let **Today's Menu** choose a 5, 10 or 15 minute set.
 
 <table>
 <tr>
@@ -165,6 +184,7 @@ Your drum hits are timestamped the moment they arrive and compared with where th
 - **Map pads by hitting them.** The app names each lane in turn and you hit the pad for it.
 - Hi-hat openness (CC4), cymbal chokes and the snare's head, rim and cross-stick are read. Rim shots are marked on the snare notes of charts that use rim sounds.
 - Left bass drum for twin pedals, with four ways to show it.
+- **Roland V71, V51 and V31:** choose a drum kit for each song in Quick Settings. The module switches to it while the song loads and goes back when you return to song select. Choosing a kit plays a short beat on the module so you can hear it.
 - A volume mixer for the whole game, the music, your hit sounds, the metronome and sound effects.
 
 ## Updates
@@ -185,6 +205,8 @@ No. Everything the app needs, including the screens and sounds, comes in the ins
 <summary><b>Can I use my DTXManiaNX songs and scores?</b></summary>
 
 Yes. Add your NX song folder (or the NX folder itself). Best results from DTXManiaNX's `score.ini` files are imported once when the songs are scanned: achievement, score and the progress bar, so lamps, ranks and skill carry over. They don't include per-note results, so weak-spot analysis starts from your plays in DTXmaniaNXT.
+
+Your settings can come along too: Config → General → **Import from Other DTXMania** reads DTXManiaNX, DTXManiaXG or DTXMania (pick its folder, `.exe` or shortcut) and lets you choose what to bring over, such as pad and MIDI mappings, song folders and scroll speed. You can undo it.
 </details>
 
 <details>
@@ -262,7 +284,7 @@ The names and the order above follow the DTXManiaNX READMEs and the projects' ow
   | 3 | All other images (lanes, notes, pads, judgement text, numbers, gauge, song bars, sort icons and more) | **Replaced** with artwork made for DTXmaniaNXT (116 files). Unused ones were deleted. |
 
   - **Our artwork and sounds** are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); please credit “DTXmaniaNXT”. **The voices are the exception** (see below).
-    - Images, step 1: made with an image-generation AI (OpenAI GPT Image 2.6 Sunburst, through OpenRouter), then cropped, resized and lettered. The prompts are in `tools/skin/prompts.json`; they don't name any existing game or product.
+    - Images, step 1: made with an image-generation AI (OpenAI GPT Image 2.6 Sunburst, through OpenRouter), then cropped, resized and lettered (with IPA Gothic and Inter). The prompts are in `tools/skin/prompts.json`; they don't name any existing game or product.
     - Images, step 3: mostly drawn by `tools/skin/build_stage3.py` from shapes and fonts (Rubik Spray Paint and Inter, both SIL Open Font License). The result lettering, the sort icons and the practice medal come from two more images made with the same AI.
     - Menu sounds: synthesized by `tools/skin/ui_sounds.py`.
     - Title music and the short jingles (stage clear, full combo, game start, loading and others): made with Google's music model Lyria 3 (through OpenRouter). The prompts don't name any existing song or artist. Lyria's output carries an inaudible SynthID watermark.
@@ -281,7 +303,7 @@ GITADORA is a trademark of Konami Digital Entertainment Co., Ltd. The screen lay
 
 - Voice: **VOICEVOX:春日部つむぎ** ([VOICEVOX](https://voicevox.hiroshiba.jp/)).
 - XA sound decoding was written from the format description in [bjxa](https://github.com/dridi/bjxa)'s `bjxa(5)` manual. No code was copied.
-- Built with [wgpu](https://wgpu.rs/), [egui](https://github.com/emilk/egui), [winit](https://github.com/rust-windowing/winit), [cpal](https://github.com/RustAudio/cpal), [midir](https://github.com/Boddlnagg/midir), [Symphonia](https://github.com/pdeljanov/Symphonia), [rusqlite](https://github.com/rusqlite/rusqlite), [timestretch](https://github.com/robmorgan/timestretch-rs), [Velopack](https://velopack.io/) and other open-source crates. Their licenses are listed in `THIRD-PARTY-LICENSES.html` on every [release](https://github.com/check5004/DTXmaniaNXT/releases).
+- Built with [wgpu](https://wgpu.rs/), [egui](https://github.com/emilk/egui), [winit](https://github.com/rust-windowing/winit), [cpal](https://github.com/RustAudio/cpal), [midir](https://github.com/Boddlnagg/midir), [Symphonia](https://github.com/pdeljanov/Symphonia), [rusqlite](https://github.com/rusqlite/rusqlite), [timestretch](https://github.com/robmorgan/timestretch-rs), [Velopack](https://velopack.io/) and other open-source crates. Their licenses are listed in `THIRD-PARTY-LICENSES.html`, which comes with the app (in the install folder on Windows, in the archive on macOS and Linux) and is attached to every [release](https://github.com/check5004/DTXmaniaNXT/releases).
 - Sister project: [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor), the chart editor.
 
 ### About the pictures

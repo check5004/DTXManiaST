@@ -53,6 +53,20 @@ USB-MIDI でつなげばすぐに叩けます。ハイハットの開き具合�
 画面の配置は DTXManiaNX v2.0 のまま、絵と音は新しく作っています。必要なものはすべて内蔵しているので、DTXManiaNX をインストールしておく必要はありません。
 </td>
 </tr>
+<tr>
+<td valign="top">
+<b>🥢 曲なしで基礎練習</b><br>
+クリックに合わせて叩く短い練習が 118 種類。タイミング、ルーディメンツ、アクセント、ビート、フィル、足などがそろっていて、たいていは 1 分かからずに終わります。「今日のメニュー」なら 5・10・15 分の組み合わせをおまかせで作ります。
+</td>
+<td valign="top">
+<b>🧭 曲の練習のやり方は 10 種類</b><br>
+テンポを段階的に上げるほかに、パート練習、お手本と交互、積み上げ、曲のブレイク、音符を隠す、苦手めぐり、フィルだけ、つなぎ目、正しいパッドを叩くまで曲が待つ「待ちモード」があります。
+</td>
+<td valign="top">
+<b>🎬 リプレイと上達の記録</b><br>
+過去のプレイは、リザルト画面や選曲画面のスコアランキングから見直せます。曲ごとの練習時間や伸びも、すぐに確認できます。
+</td>
+</tr>
 </table>
 
 ## はじめかた
@@ -87,7 +101,7 @@ USB-MIDI でつなげばすぐに叩けます。ハイハットの開き具合�
 - 元に戻すのが面倒な操作は、同じパッドを続けて 2 回叩くと確認が出て、CY で「はい」、LC で「いいえ」です。リザルト画面の SD（もう一度）・RD（区間練習）・HH（リプレイ）・FT（補正）、基礎練習の HH・RD、リプレイの RD がこの形です。キーボードの近道はすぐに効きます。
 - <kbd>Esc</kbd> を連打しても 1 画面ずつしか戻らず、アプリは終了しません。
 
-キーボードで叩く場合は、<kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> が順に LC・HH・LP・SD・HT・BD・LT・FT・CY・RD、<kbd>Q</kbd> がハイハットオープンです。演奏中は <kbd>↑</kbd> <kbd>↓</kbd> で譜面スピード、<kbd>R</kbd> でリトライ、<kbd>←</kbd> <kbd>→</kbd> で巻き戻し・早送りができます。<kbd>F11</kbd> または <kbd>Alt</kbd>+<kbd>Enter</kbd> で全画面の切り替え、<kbd>F12</kbd> でスクリーンショットを保存します。
+キーボードで叩く場合は、<kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> が順に LC・HH・LP・SD・HT・BD・LT・FT・CY・RD、<kbd>Q</kbd> がハイハットオープンです。演奏中は <kbd>↑</kbd> <kbd>↓</kbd> で譜面スピード、<kbd>R</kbd> でリトライ、<kbd>←</kbd> <kbd>→</kbd> で巻き戻し・早送りができます。<kbd>F11</kbd> または <kbd>Alt</kbd>+<kbd>Enter</kbd> で全画面の切り替え、<kbd>F9</kbd> でフレームレートと遅延の表示、<kbd>F12</kbd> でスクリーンショットを保存します。
 </details>
 
 ## 遊ぶ
@@ -98,6 +112,8 @@ USB-MIDI でつなげばすぐに叩けます。ハイハットの開き具合�
 
 選曲画面の操作感は DTXManiaNX v2.0 と同じです。フォルダや BOX をたどり、曲名・アーティスト・レベル・スキルなどで並べ替えられます。難易度ごとのクリアランプ、ランク、最高達成率も表示します。
 DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベストを最初に一度だけ取り込むので、ランプやランクは最初から引き継がれます。
+選曲画面の左上には、その譜面のスコア上位 5 件が出ます。▶ が付いたプレイはリプレイで見直せます（クリックするか、<kbd>V</kbd> を押して矢印キーで選びます）。リザルト画面では HH を 2 回叩いて CY（キーボードは <kbd>V</kbd>）で、終わったばかりのプレイを見られます。リプレイを一時停止すると、その小節の譜面とずれが表示され、そこから区間練習も始められます。
+簡易設定（<kbd>F2</kbd> か RD）には、メトロノームと **「この曲の記録」** もあります。直近 4 週間の練習時間と、曲ごとのベストや最初からの伸びを確認できます。
 
 <table>
 <tr>
@@ -122,6 +138,9 @@ DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベ
 - **同じ拍で 2 回ミスすると**、その段をやり直します。やり直しが 2 回続くと、テンポを 10 % 下げます。
 - **いちばん上の段をクリアすると**、その区間は「クリア」として記録されます。あとで曲を通して叩いたとき、その区間がもう苦手でなくなっていれば、リザルト画面に「克服！」と表示されます。
 - テンポを落としても、曲の音程は変わりません。判定幅は実際のミリ秒のままなので、ゆっくり叩いても判定が甘くなることはありません。
+- **ほかのやり方**　練習メニューの「やり方」の行で切り替えます。自分のパートだけ叩く、お手本と交互に叩く、区間を小節ごとに積み上げる、2 小節ずつ曲の音が消える、音符を隠す（隠している所は暗い帯と ？ で示し、2 小節続けてミスすると音符が戻ります）、苦手な所やフィルをめぐる、正しいパッドを叩くまで曲が待つ「待ちモード」などがあります。
+
+タイトル画面の **Drills（基礎練習）** は、曲を使わない短い練習です。シングルストロークやパラディドルから、シャッフル、変拍子、クリックが途中で消えて体内時計を試すものまで、10 の分類に 118 種類あります。1 回ごとにカウントから始まり、少しずつテンポが上がって自動で終わり、右手・左手それぞれのずれが分かります。ベロシティを送る電子ドラムなら、アクセントの練習で、アクセントがふだんの音よりはっきり強く出ているかも表示します（比べるのは自分のふだんの強さで、これで不合格にはなりません）。やり方（テンポを上げる・限界チャレンジ・持久・見ないで・聞いてまねる）を選ぶか、「今日のメニュー」で 5・10・15 分の組み合わせをおまかせにできます。
 
 <table>
 <tr>
@@ -166,6 +185,7 @@ DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベ
 - **叩いて割り当て**　画面の指示に合わせてパッドを順に叩くだけで、割り当てが終わります。
 - ハイハットの開き具合（CC4）、シンバルのチョーク、スネアのヘッド・リム・クロススティックを読み取ります。リムの音を使っている譜面では、スネアのチップにリムの印が付きます。
 - ツインペダル用の左バスドラムに対応しています。表示方法は 4 種類から選べます。
+- **Roland の V71・V51・V31**　簡易設定で、曲ごとに音源のキットを決められます。曲の読み込み中にそのキットに切り替え、選曲画面に戻ると元のキットに戻します。キットを選ぶと、音源で短いフレーズを鳴らして音を確かめられます。
 - 音量ミキサー（全体・BGM・叩いた音・メトロノーム・効果音）も備えています。
 
 ## アップデート
@@ -186,6 +206,8 @@ DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベ
 <summary><b>DTXManiaNX の曲や記録は使えますか？</b></summary>
 
 使えます。NX の曲フォルダ（または NX のフォルダごと）を追加してください。曲の読み込み時に、DTXManiaNX の `score.ini` から自己ベスト（達成率・スコア・進み具合のバー）を一度だけ取り込むので、ランプ・ランク・スキルも引き継がれます。チップごとの結果は `score.ini` に入っていないため、苦手の分析は DTXmaniaNXT で遊んだ分から始まります。
+
+設定も引き継げます。Config の「全般」にある **「他の DTXMania から引き継ぐ」** で DTXManiaNX・DTXManiaXG・DTXMania（フォルダ、`.exe`、ショートカットのどれか）を選ぶと、パッドと MIDI の割り当て、曲フォルダ、譜面の速さなど、引き継ぐものを選べます。引き継ぐ前の状態にも戻せます。
 </details>
 
 <details>
@@ -263,7 +285,7 @@ DTXmaniaNXT は**非公式のファンメイド作品**です。2000 年から�
   | 3 | そのほかの画像（レーン、チップ、パッド、判定の文字、数字、ゲージ、選曲の帯、並べ替えのアイコンなど） | DTXmaniaNXT のために作った素材に**置き換え済み**（116 ファイル）。使っていなかったものは削除 |
 
   - **自前の素材**は [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja) です。使うときは「DTXmaniaNXT」と表記してください。ただし、**ボイスは扱いが異なります**（下を参照）。
-    - 画像（段階 1）: 画像生成 AI（OpenAI の GPT Image 2.6 Sunburst を OpenRouter 経由で使用）で絵を作り、切り抜き・縮小・文字入れをしています。生成の指示文は `tools/skin/prompts.json` にあり、既存のゲームや製品の名前は入れていません。
+    - 画像（段階 1）: 画像生成 AI（OpenAI の GPT Image 2.6 Sunburst を OpenRouter 経由で使用）で絵を作り、切り抜き・縮小・文字入れ（IPA ゴシックと Inter）をしています。生成の指示文は `tools/skin/prompts.json` にあり、既存のゲームや製品の名前は入れていません。
     - 画像（段階 3）: ほとんどは `tools/skin/build_stage3.py` で図形とフォント（Rubik Spray Paint と Inter。どちらも SIL Open Font License）から描きました。結果の文字、並べ替えのアイコン、練習の合格のメダルは、同じ画像生成 AI で作った 2 枚の絵から切り出しています。
     - 操作音: `tools/skin/ui_sounds.py` で合成しました。
     - タイトル曲と、クリア・フルコンボ・開始・読み込み中などの短い曲: Google の音楽生成モデル Lyria 3（OpenRouter 経由）で作りました。指示文に既存の曲や演奏者の名前は入れていません。Lyria の出力には、耳では聞こえない透かし（SynthID）が入っています。
@@ -282,7 +304,7 @@ DTXmaniaNXT は**非公式のファンメイド作品**です。2000 年から�
 
 - ボイス: **VOICEVOX:春日部つむぎ**（[VOICEVOX](https://voicevox.hiroshiba.jp/)）
 - XA 形式の音声のデコードは、[bjxa](https://github.com/dridi/bjxa) のマニュアル `bjxa(5)` にある形式の解説をもとに実装しました。コードは流用していません。
-- [wgpu](https://wgpu.rs/)・[egui](https://github.com/emilk/egui)・[winit](https://github.com/rust-windowing/winit)・[cpal](https://github.com/RustAudio/cpal)・[midir](https://github.com/Boddlnagg/midir)・[Symphonia](https://github.com/pdeljanov/Symphonia)・[rusqlite](https://github.com/rusqlite/rusqlite)・[timestretch](https://github.com/robmorgan/timestretch-rs)・[Velopack](https://velopack.io/) などのオープンソースソフトウェアを使用しています。各ライセンスは、[リリース](https://github.com/check5004/DTXmaniaNXT/releases)ごとに添付している `THIRD-PARTY-LICENSES.html` に記載しています。
+- [wgpu](https://wgpu.rs/)・[egui](https://github.com/emilk/egui)・[winit](https://github.com/rust-windowing/winit)・[cpal](https://github.com/RustAudio/cpal)・[midir](https://github.com/Boddlnagg/midir)・[Symphonia](https://github.com/pdeljanov/Symphonia)・[rusqlite](https://github.com/rusqlite/rusqlite)・[timestretch](https://github.com/robmorgan/timestretch-rs)・[Velopack](https://velopack.io/) などのオープンソースソフトウェアを使用しています。各ライセンスは `THIRD-PARTY-LICENSES.html` に記載しています。このファイルはアプリと一緒に入っていて（Windows はインストール先のフォルダ、macOS・Linux は配布ファイルの中）、[リリース](https://github.com/check5004/DTXmaniaNXT/releases)ごとにも添付しています。
 - 姉妹プロジェクト：ドラム譜面エディタ [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor)
 
 ### 画像について

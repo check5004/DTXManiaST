@@ -7,6 +7,6 @@
 3. macOS か Linux のビルドだけ落ちたときは、Windows の分だけでリリースします。あとで Actions の画面から Release を Run workflow で動かすと、そのタグのコミットから作り直してファイルと説明のダウンロードの一覧を差し替えます。
    - GitHub の実行機（とくに macOS）が足りないと、ジョブは実行機が付かないまま 15 分で取り消されます。そうなったジョブは [Retry without runner](../.github/workflows/retry-runner.yml) が 2 回までやり直し、通ればそのファイルがリリースに足されます（CI も同じ）。
 
-ビルドと詰め方は `.github/release/` のスクリプトにあります。Windows の exe は C のランタイムを入れて作るので（`.cargo/config.toml` の `crt-static`）、VC++ の再頒布パッケージが無い PC でも起動します。ライセンスの表記（`THIRD-PARTY-LICENSES.html`）は [cargo-about](https://github.com/EmbarkStudios/cargo-about) で作ります。
+ビルドと詰め方は `.github/release/` のスクリプトにあります。Windows の exe は C のランタイムを入れて作るので（`.cargo/config.toml` の `crt-static`）、VC++ の再頒布パッケージが無い PC でも起動します。ライセンスの表記（`THIRD-PARTY-LICENSES.html`）は [cargo-about](https://github.com/EmbarkStudios/cargo-about) で作り（ひな形は `.github/release/about.hbs`、スキン・声・アイコンの扱いもここに書く）、リリースに載せるほか、Windows のインストール先と macOS・Linux の tar.gz にも `LICENSE.txt` と一緒に入れます。
 
 Windows のインストーラーと自動更新は [Velopack](https://velopack.io) で作ります（`.github/release/velopack.sh`。アプリの側は `crates/app/src/update.rs`）。前のリリースの材料を落としてきて、前の版との差分の `.nupkg` も作るので、更新で落とすのは変わったところだけです。インストールしたアプリは、GitHub の新しい 10 個のリリースにある `releases.win.json` を読んで新しい版を探します。
