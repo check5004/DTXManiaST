@@ -869,7 +869,6 @@ pub const SIMMONS_TITAN90: DrumModel = model(
     }],
 );
 
-/// 対応している機種（一覧に出す順。メーカーごとにまとめる）。ポートの名前で探すときもこの順に見る
 // ---------------------------------------------------------------- GEWA
 
 /// GEWA G3・G5・G9 の工場出荷のノート番号（Owner's Manual の「Drum Kit Trigger List」。表の題は「GEWA G3 & G5 & G9」で、
@@ -963,6 +962,7 @@ pub const GEWA_G9: DrumModel = model(
     &[GEWA_MANUAL],
 );
 
+/// 対応している機種（一覧に出す順。メーカーごとにまとめる）。ポートの名前で探すときもこの順に見る
 pub const MODELS: &[&DrumModel] = &[
     &ROLAND_TD1,
     &ROLAND_TD02,
