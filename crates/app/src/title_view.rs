@@ -18,6 +18,7 @@ use crate::settings_ui::{self as ui, Pad};
 use crate::text::Style;
 use crate::update::Status;
 use crate::update_view::{self, Corner};
+use crate::version;
 
 /// メニューの 1 行の高さと幅、左（上流 `MENU_H` など）
 const MENU_H: f32 = 39.0;
@@ -45,6 +46,9 @@ const UPDATE_X: f32 = 471.0;
 const UPDATE_Y: f32 = 645.0;
 const UPDATE_W: f32 = 300.0;
 const UPDATE_H: f32 = 40.0;
+/// 「更新」の行の文字の大きさ。収まらないときは一番小さくてここまで
+const LABEL_PX: f32 = 22.0;
+const LABEL_MIN_PX: f32 = 16.0;
 // 「更新」の行は画面の下の案内の帯にかからない
 const _: () = assert!(UPDATE_Y + UPDATE_H < ui::LEGEND_Y);
 
@@ -245,10 +249,10 @@ impl TitleView {
         if let Some(t) = g.skin.tex_optional("Graphics/2_background.png") {
             c.draw(&t, 0.0, 0.0);
         }
-        // 版（v2 は左上 (0, 0) に 12 ピクセルの縁取りした白い文字で出す）
-        let version = concat!("DTXmaniaNXT ", env!("CARGO_PKG_VERSION"));
+        // 版（v2 は左上 (0, 0) に 12 ピクセルの縁取りした白い文字で出す。1.0 までは後ろに BETA）
+        let label = format!("DTXmaniaNXT {}", version::current());
         let style = Style::edged(12.0, Color32::WHITE, Color32::BLACK, 1.0);
-        if let Some(t) = g.texts.get(version, &style) {
+        if let Some(t) = g.texts.get(&label, &style) {
             t.draw(c, 0.0, 0.0, 1.0, 1.0);
         }
         draw_plate(c, g);
@@ -301,14 +305,19 @@ impl TitleView {
             draw_scanning(c, g, self.entered);
         }
         // 落としている間は左上の版の下に（曲を探している印と重なるときは、その下に）
-        if let Status::Downloading { version, percent } = &self.update {
+        if let Status::Downloading {
+            version: v,
+            percent,
+        } = &self.update
+        {
             let y = if scanning { 52.0 } else { 22.0 };
+            let v = version::label(v);
             update_view::chip(
                 c,
                 g,
                 &tf!(
-                    "Downloading v{version}… {percent}%",
-                    "v{version} をダウンロード中 {percent}%"
+                    "Downloading v{v}… {percent}%",
+                    "v{v} をダウンロード中 {percent}%"
                 ),
                 Some(f32::from(*percent) / 100.0),
                 Corner::TopLeft(6.0, y),
@@ -397,9 +406,13 @@ impl TitleView {
         let (label, new) = match &self.update {
             Status::Idle => return,
             Status::Available(v) if selected => {
+                let v = version::label(v);
                 (tf!("Update to v{v}", "v{v} にアップデート"), false)
             }
-            Status::Available(v) => (tf!("v{v} Available", "新しいバージョン v{v}"), true),
+            Status::Available(v) => {
+                let v = version::label(v);
+                (tf!("v{v} Available", "新しいバージョン v{v}"), true)
+            }
             Status::Downloading { percent, .. } => (
                 tf!("Downloading… {percent}%", "ダウンロード中 {percent}%"),
                 false,
@@ -417,18 +430,25 @@ impl TitleView {
                 false,
             ),
         };
-        let style = Style {
+        let style_of = |px: f32| Style {
             bold: true,
-            ..Style::edged(22.0, Color32::WHITE, Color32::BLACK, 2.0)
+            ..Style::edged(px, Color32::WHITE, Color32::BLACK, 2.0)
         };
         let badge = ui::bold(12.0, Color32::from_rgb(26, 15, 0));
-        let lw = ui::text_width(g, &label, &style).min(UPDATE_W - 24.0);
         let bw = if new {
             ui::text_width(g, "NEW", &badge) + 12.0
         } else {
             0.0
         };
         let gap = if new { 10.0 } else { 0.0 };
+        // 文字と NEW の印を行に収める。長いとき（BETA の付いたバージョンなど）は、横に潰さず文字を小さくする
+        let room = UPDATE_W - 24.0 - gap - bw;
+        let mut style = style_of(LABEL_PX);
+        let full = ui::text_width(g, &label, &style);
+        if full > room {
+            style = style_of((LABEL_PX * room / full).floor().max(LABEL_MIN_PX));
+        }
+        let lw = ui::text_width(g, &label, &style).min(room);
         let x = UPDATE_X + (UPDATE_W - lw - gap - bw) / 2.0;
         let cy = UPDATE_Y + UPDATE_H / 2.0;
         if let Some(t) = g.texts.get(&label, &style) {

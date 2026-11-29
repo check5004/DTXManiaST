@@ -330,7 +330,7 @@ impl Report {
                 tf!(
                     "_Made in the developer menu of DTXmaniaNXT {}._",
                     "_DTXmaniaNXT {} の開発者メニューで作りました。_",
-                    env!("CARGO_PKG_VERSION")
+                    crate::version::current()
                 )
             )
         };

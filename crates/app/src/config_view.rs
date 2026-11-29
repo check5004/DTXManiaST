@@ -40,6 +40,7 @@ use crate::takeover::{self, Part};
 use crate::text::Style;
 use crate::title_view::draw_scanning;
 use crate::update::{self, Asked, UpdateMode};
+use crate::version;
 use crate::window_mode::{self, MonitorInfo};
 use i18n::{Lang, Tr, count, t, tf, tr};
 
@@ -886,9 +887,11 @@ fn table_row(d: &'static settings::Def, v: &settings::Values) -> Row {
 /// 「アップデートを確認」の行。新しい版を見つけたら、決定でダウンロード、ダウンロードし終えたら再起動して
 /// アップデートする行になる（タイトルの「アップデート」の行と同じ）
 fn check_update_row(u: &update::View) -> Row {
-    let now = update::current_version();
+    let now = version::current();
+    // 見つけた新しい版（画面に出す形）
+    let v = u.status.version().map(version::label).unwrap_or_default();
     let (name, value, desc) = match &u.status {
-        update::Status::Available(v) => (
+        update::Status::Available(_) => (
             tf!("Update to v{v}", "v{v} にアップデート"),
             t("New Version", "新しいバージョン").to_owned(),
             tf!(
@@ -896,15 +899,15 @@ fn check_update_row(u: &update::View) -> Row {
                 "v{v} をダウンロードします。ダウンロード中も遊べます。\n終わったら、ここかタイトル画面から再起動するか、終了したときにアップデートします。"
             ),
         ),
-        update::Status::Downloading { version, percent } => (
+        update::Status::Downloading { percent, .. } => (
             t("Downloading", "ダウンロード中").to_owned(),
             format!("{percent}%"),
             tf!(
-                "Downloading v{version}. You can keep playing while it downloads.",
-                "v{version} をダウンロードしています。ダウンロード中も遊べます。"
+                "Downloading v{v}. You can keep playing while it downloads.",
+                "v{v} をダウンロードしています。ダウンロード中も遊べます。"
             ),
         ),
-        update::Status::Ready(v) => (
+        update::Status::Ready(_) => (
             t("Restart to Update", "再起動してアップデート").to_owned(),
             format!("v{v}"),
             tf!(
@@ -912,7 +915,7 @@ fn check_update_row(u: &update::View) -> Row {
                 "v{v} のダウンロードが終わりました。決定すると、いったん終了してアップデートし、新しいバージョンを起動します。\n終了したときにもアップデートします。"
             ),
         ),
-        update::Status::Failed(v) => (
+        update::Status::Failed(_) => (
             t("Retry Download", "もう一度ダウンロード").to_owned(),
             t("Failed", "失敗しました").to_owned(),
             tf!(
@@ -1302,6 +1305,24 @@ pub const LANES: [DrumLane; 12] = {
     lanes
 };
 
+/// 「バージョン」の行の説明。1.0 になるまでは BETA の意味も書く
+fn version_help(developer: bool) -> String {
+    let mut lines = vec![t(
+        "The version of DTXmaniaNXT.",
+        "DTXmaniaNXT のバージョンです。",
+    )];
+    if version::current_is_beta() {
+        lines.push(t(
+            "It's a beta until version 1.0, so things may still change.",
+            "1.0 になるまではベータ版で、内容はこれからも変わることがあります。",
+        ));
+    }
+    if developer {
+        lines.push(t("Developer mode is ON.", "開発者モードは ON です。"));
+    }
+    lines.join("\n")
+}
+
 fn folder_name(p: &Path) -> String {
     p.file_name().map_or_else(
         || p.display().to_string(),
@@ -1680,7 +1701,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 t("Credits", "クレジット"),
                 crate::credits::VOICE.to_owned(),
                 tf!(
-                    "Voice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds: DTXmaniaNXT (CC BY 4.0)\nSelect to open the full list in your browser.",
+                    "Voice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds: DTXmaniaNXT (CC BY 4.0)\nSelect to open the credits and rights in your browser.",
                     "声: {}\n曲: Google の Lyria 3 で作成\nスキンの絵と音: DTXmaniaNXT（CC BY 4.0）\n決定で、詳しい一覧をブラウザで開きます。",
                     crate::credits::VOICE
                 ),
@@ -1689,19 +1710,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at(" ").push(action(
                 ItemId::Version,
                 t("Version", "バージョン"),
-                env!("CARGO_PKG_VERSION").to_owned(),
-                if c.developer {
-                    t(
-                        "The version of DTXmaniaNXT.\nDeveloper mode is ON.",
-                        "DTXmaniaNXT のバージョンです。\n開発者モードは ON です。",
-                    )
-                } else {
-                    t(
-                        "The version of DTXmaniaNXT.",
-                        "DTXmaniaNXT のバージョンです。",
-                    )
-                }
-                .to_owned(),
+                version::current().to_owned(),
+                version_help(c.developer),
                 None,
             ));
             if c.developer {
@@ -5309,7 +5319,7 @@ mod tests {
         let mut c = Config::default();
         let app = rows(Page::Cat(Cat::App), &info(&c));
         let i = find(&app, ItemId::Version);
-        assert_eq!(app[i].value, env!("CARGO_PKG_VERSION"));
+        assert_eq!(app[i].value, version::current());
         assert!(app.iter().all(|r| r.id != Some(ItemId::DevMenu)));
         let mut v = at(Page::Cat(Cat::App), &app, ItemId::Version);
         assert_eq!(

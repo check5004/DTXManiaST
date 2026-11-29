@@ -1,5 +1,5 @@
 # cargo-about の設定。リリースに入れる THIRD-PARTY-LICENSES.html（使っているライブラリのライセンス表記）を作る。
-# package.sh から呼ぶ。新しいライセンスのライブラリが入って作れなくなったら、ここに足す
+# package.sh（リリースに載せる分と macOS・Linux のまとめ）と velopack.sh（Windows のインストール先）から呼ぶ。新しいライセンスのライブラリが入って作れなくなったら、ここに足す
 accepted = [
     "MIT",
     "MIT-0",

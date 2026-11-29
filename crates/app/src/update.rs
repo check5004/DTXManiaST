@@ -59,11 +59,6 @@ impl UpdateMode {
     }
 }
 
-/// 今の版（例: `0.5.1`）
-pub fn current_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
-
 /// インストール、アンインストール、更新の途中に Velopack から呼ばれたときは、その仕事をして終わる。
 /// ふつうに起動したときは何もしない。main の初めに呼ぶ
 pub fn run_hooks() {
@@ -138,7 +133,7 @@ fn check() -> Found {
     if let Some(v) = fake_version() {
         // 自分で確かめたときの「確認中」が見えるように、少し待つ
         thread::sleep(std::time::Duration::from_millis(800));
-        let newer = match (numbers(&v), numbers(current_version())) {
+        let newer = match (numbers(&v), numbers(crate::version::CURRENT)) {
             (Some(to), Some(now)) => to > now,
             _ => true,
         };
@@ -305,7 +300,7 @@ impl Updater {
 
     /// 見つけてある新しい版を知らせるか（自分で確かめたとき、小さな更新も知らせるとき、大きな更新のとき）
     fn shows(&self, version: &str) -> bool {
-        self.asked != Asked::No || self.small || !is_small_update(current_version(), version)
+        self.asked != Asked::No || self.small || !is_small_update(crate::version::CURRENT, version)
     }
 
     /// 見つけてある新しい版を、知らせるかどうかに合わせて出すか隠す（落としている途中や落としたあとは変えない）。
@@ -581,7 +576,7 @@ mod tests {
 
     /// 今の版から x.y.z のどれかを上げた版
     fn bump(major: u64, minor: u64, patch: u64) -> String {
-        let (x, y, z) = numbers(current_version()).unwrap();
+        let (x, y, z) = numbers(crate::version::CURRENT).unwrap();
         if major > 0 {
             format!("{}.0.0", x + major)
         } else if minor > 0 {
