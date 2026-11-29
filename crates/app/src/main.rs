@@ -3157,16 +3157,6 @@ impl App {
                     self.reopen_midi();
                 }
             }
-            ItemId::DevicePreset(port) => {
-                let ports = self.ports().to_vec();
-                let preset = engine::input::Preset::ALL
-                    [v.clamp(0, engine::input::Preset::ALL.len() as i64 - 1) as usize];
-                if let Some(d) = inputs::device_mut(&mut self.config, &ports, port) {
-                    d.preset = preset.name().to_owned();
-                    self.config.save();
-                    self.refresh_pads();
-                }
-            }
             ItemId::DeviceChannel(port) => {
                 let ports = self.ports().to_vec();
                 if let Some(d) = inputs::device_mut(&mut self.config, &ports, port) {
@@ -3383,6 +3373,16 @@ impl App {
                     t("Mappings reset to default", "割り当てを既定に戻しました").to_owned(),
                 );
             }
+            ItemId::ModelChoice(port, k) => {
+                let ports = self.ports().to_vec();
+                if let Some(preset) = engine::input::Preset::all().get(k).copied()
+                    && let Some(d) = inputs::device_mut(&mut self.config, &ports, port)
+                {
+                    d.preset = preset.name().to_owned();
+                    self.config.save();
+                    self.refresh_pads();
+                }
+            }
             ItemId::DeviceReset(port) => {
                 let ports = self.ports().to_vec();
                 inputs::reset_device(&mut self.config, &ports, port);
@@ -3390,8 +3390,8 @@ impl App {
                 self.refresh_pads();
                 self.config_toast(
                     t(
-                        "This device's mappings were reset to its preset",
-                        "この機器の割り当てをプリセットに戻しました",
+                        "This device's mappings were reset to its model's mapping",
+                        "この機器の割り当てを機種の割り当てに戻しました",
                     )
                     .to_owned(),
                 );

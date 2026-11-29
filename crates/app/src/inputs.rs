@@ -102,11 +102,14 @@ pub fn ports_to_open(config: &Config, ports: &[PortKey<'_>]) -> Vec<bool> {
         .collect()
 }
 
-/// 機器の割り当ての出発点（設定が無ければ名前から選ぶ）
+/// 機器の割り当ての出発点（設定が無ければ名前から選ぶ）。
+/// 前の版の「Roland」は、名前から分かれば機種のものにする
 pub fn preset_for(device: Option<&MidiDevice>, port_name: &str) -> Preset {
+    let port = base_name(port_name);
     device
         .and_then(|d| Preset::from_name(&d.preset))
-        .unwrap_or_else(|| Preset::detect(base_name(port_name)))
+        .map(|p| p.refine(port))
+        .unwrap_or_else(|| Preset::detect(port))
 }
 
 /// 機器の割り当て
@@ -584,7 +587,7 @@ mod tests {
         // 出発点は名前から：V51 は Roland（リムの 40 は SD のリム）、FGDP は GM
         assert_eq!(c.midi_devices.len(), 1);
         assert_eq!(c.midi_devices[0].preset, "gm");
-        assert_eq!(preset_for(None, "V51"), Preset::Roland);
+        assert_eq!(preset_for(None, "V51").name(), "roland-v51");
         // 保存して読み直しても同じ
         let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
         assert_eq!(profiles(&back, &ports)[0].note_lane(38), Some(DrumLane::LP));
