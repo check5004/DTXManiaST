@@ -13,6 +13,7 @@
 <p align="center">
   DTX 譜面で遊べる、無料のドラムゲーム兼練習ソフトです。<br>
   対応 OS は Windows（64bit）。macOS 版・Linux 版も<a href="https://github.com/check5004/DTXmaniaNXT/releases/latest">リリースページ</a>にあります。<br>
+  <b>ベータ版</b>です。1.0 になるまでは開発中で、内容はこれからも変わることがあります。不具合やご意見は <a href="https://github.com/check5004/DTXmaniaNXT/issues">Issue</a> でお寄せください。<br>
   <sub>英語と日本語に対応。非公式のファンメイド作品です。詳しくは<a href="#クレジットと権利">クレジットと権利</a>をご覧ください。</sub>
 </p>
 

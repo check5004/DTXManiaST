@@ -13,6 +13,7 @@
 <p align="center">
   A free drum game and practice app for <b>DTX charts</b>, the song format of DTXMania.<br>
   Windows (64-bit). macOS (Apple silicon) and Linux (x86_64) builds are on the <a href="https://github.com/check5004/DTXmaniaNXT/releases/latest">releases page</a>.<br>
+  <b>Beta:</b> it's a beta until version 1.0, so things may still change. Bug reports and feedback are welcome in <a href="https://github.com/check5004/DTXmaniaNXT/issues">issues</a>.<br>
   <sub>In English and Japanese. An unofficial fan project: see <a href="#credits-and-rights">Credits and rights</a>.</sub>
 </p>
 
