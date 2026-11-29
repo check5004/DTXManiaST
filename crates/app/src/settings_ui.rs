@@ -23,6 +23,8 @@ pub const DIM: Color32 = Color32::from_rgb(189, 182, 210);
 pub const MUTED: Color32 = Color32::from_rgb(150, 143, 172);
 pub const STRONG: Color32 = Color32::from_rgb(125, 240, 181);
 pub const DANGER: Color32 = Color32::from_rgb(255, 154, 138);
+/// 実機で確かめていない機種の印
+pub const BETA: Color32 = Color32::from_rgb(255, 176, 46);
 
 /// ふつうの文字
 pub fn plain(px: f32, color: Color32) -> Style {
@@ -262,6 +264,21 @@ pub fn checkbox(c: &Canvas, x: f32, cy: f32, size: f32, on: bool, sel: bool) {
         };
         round_frame(c, x, y, size, size, 3.0, 2.0, line);
     }
+}
+
+/// 実機で確かめていない機種の名前の横に付ける、枠の BETA の印。左の端を `x`、縦の真ん中を `cy` に描き、幅を返す
+pub fn beta_badge(c: &Canvas, g: &mut Gfx, x: f32, cy: f32) -> f32 {
+    let style = bold(12.0, BETA);
+    let w = text_width(g, "BETA", &style) + 12.0;
+    let h = 19.0;
+    round_frame(c, x, cy - h / 2.0, w, h, 4.0, 1.5, BETA);
+    text(c, g, "BETA", x + 6.0, cy - 8.0, &style, w);
+    w
+}
+
+/// 印の幅（描かずに）
+pub fn beta_badge_width(g: &mut Gfx) -> f32 {
+    text_width(g, "BETA", &bold(12.0, BETA)) + 12.0
 }
 
 /// 点

@@ -181,7 +181,7 @@ Your drum hits are timestamped the moment they arrive and compared with where th
 
 <p align="center"><img src="docs/readme/devices.svg" width="960" alt="Every drum kit keeps its own settings: an e-drum module with the Roland preset on channel 10, a pad controller with custom notes, and the keyboard, all feeding the same ten lanes."></p>
 
-- Each MIDI device keeps its own settings: on or off, preset (Roland / GM / none), channel, minimum velocity and pad mapping.
+- Each MIDI device keeps its own settings: on or off, model, channel, minimum velocity and pad mapping. Models are mapped from the makers' official documents; ones not yet tested on a real kit are marked BETA ([supported models](docs/drum-models.md)).
 - **Map pads by hitting them.** The app names each lane in turn and you hit the pad for it.
 - Hi-hat openness (CC4), cymbal chokes and the snare's head, rim and cross-stick are read. Rim shots are marked on the snare notes of charts that use rim sounds.
 - Left bass drum for twin pedals, with four ways to show it.

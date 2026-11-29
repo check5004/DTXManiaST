@@ -2,7 +2,8 @@
 //!
 //! - [`judge`] は叩いた時刻と音符の時刻を比べて判定する
 //! - [`clock`] は音の再生位置と MIDI の受信時刻を、同じ「曲の時刻」にそろえる
-//! - [`input`] は電子ドラムの MIDI を、レーンと叩き方にそろえる（Roland の既定値つき）
+//! - [`input`] は電子ドラムの MIDI を、レーンと叩き方にそろえる
+//! - [`drum_models`] は電子ドラムの機種ごとの、工場出荷のノート番号（公式の資料から）
 //! - [`analysis`] は記録から苦手な小節とフレーズを出す
 //! - [`lag`] は記録のずれから補正の値をすすめる
 //! - [`practice`] は練習の区間を周回ぶん並べ、セットごとに苦手の拍を数えて次の一手を決める
@@ -15,6 +16,7 @@ pub mod accent;
 pub mod analysis;
 pub mod clock;
 pub mod drill;
+pub mod drum_models;
 pub mod input;
 pub mod judge;
 pub mod lag;

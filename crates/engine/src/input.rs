@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 use dtx::DrumLane;
 use i18n::t;
 
+use crate::drum_models::{self, DrumModel, Hh};
+
 /// MIDI のメッセージ（ドラムに要るものだけ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MidiMessage {
@@ -179,10 +181,10 @@ impl MidiMessage {
 }
 
 /// 割り当ての出発点（機器ごとに選べる）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub enum Preset {
-    /// Roland V-Drums の工場出荷時のノート番号（リム・エッジ・ベルを打ち分ける）
-    Roland,
+    /// 電子ドラムの機種の工場出荷のノート番号（[`drum_models`]）
+    Model(&'static DrumModel),
     /// General MIDI のドラムの番号（多くの機器の既定）
     #[default]
     GeneralMidi,
@@ -190,13 +192,31 @@ pub enum Preset {
     Empty,
 }
 
+impl PartialEq for Preset {
+    fn eq(&self, other: &Self) -> bool {
+        self.name() == other.name()
+    }
+}
+
+impl Eq for Preset {}
+
 impl Preset {
-    pub const ALL: [Preset; 3] = [Self::Roland, Self::GeneralMidi, Self::Empty];
+    /// どの Roland の機種か分からないときの既定（前のバージョンの「Roland」）
+    pub const ROLAND: Preset = Preset::Model(&drum_models::ROLAND);
+
+    /// 選べるものすべて（機種、General MIDI、なしの順）
+    pub fn all() -> Vec<Preset> {
+        drum_models::MODELS
+            .iter()
+            .map(|&m| Self::Model(m))
+            .chain([Self::GeneralMidi, Self::Empty])
+            .collect()
+    }
 
     /// 設定のファイルに書く名前
     pub fn name(self) -> &'static str {
         match self {
-            Self::Roland => "roland",
+            Self::Model(m) => m.key,
             Self::GeneralMidi => "gm",
             Self::Empty => "empty",
         }
@@ -204,52 +224,56 @@ impl Preset {
 
     /// [`Preset::name`] の逆
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.name() == name)
-    }
-
-    /// 画面に出す名前
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Roland => "Roland",
-            Self::GeneralMidi => "GM",
-            Self::Empty => t("None", "なし"),
+        match name {
+            "gm" => Some(Self::GeneralMidi),
+            "empty" => Some(Self::Empty),
+            _ => drum_models::by_key(name).map(Self::Model),
         }
     }
 
-    /// 次のもの（設定の画面で Enter を押すたびに替える）
-    pub fn next(self) -> Self {
-        let i = Self::ALL.iter().position(|&p| p == self).unwrap_or(0);
-        Self::ALL[(i + 1) % Self::ALL.len()]
+    /// 画面に出す名前
+    pub fn label(self) -> String {
+        match self {
+            Self::Model(m) => m.label(),
+            Self::GeneralMidi => "General MIDI".to_owned(),
+            Self::Empty => t("None", "なし").to_owned(),
+        }
     }
 
-    /// ポートの名前から出発点を選ぶ。Roland の電子ドラムらしい名前なら Roland、ほかは GM
+    /// 機種（General MIDI・なしは `None`）
+    pub fn model(self) -> Option<&'static DrumModel> {
+        match self {
+            Self::Model(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// 実機で確かめていない機種（画面で BETA の印を付ける）
+    pub fn beta(self) -> bool {
+        self.model().is_some_and(DrumModel::beta)
+    }
+
+    /// ポートの名前から出発点を選ぶ。分かる機種があればその機種、Roland の電子ドラムらしい名前なら Roland、ほかは GM
     pub fn detect(port_name: &str) -> Self {
-        let lower = port_name.to_lowercase();
-        let tokens: Vec<&str> = lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|t| !t.is_empty())
-            .collect();
-        let roland = lower.contains("roland")
-            || lower.contains("v-drums")
-            || lower.contains("td-")
-            || tokens.iter().any(|t| {
-                matches!(*t, "v51" | "v71" | "vdrums")
-                    || t.starts_with("vad")
-                    || t.starts_with("spd")
-                    || (t.len() > 2
-                        && t.starts_with("td")
-                        && t[2..].bytes().all(|b| b.is_ascii_digit()))
-            });
-        if roland {
-            Self::Roland
-        } else {
-            Self::GeneralMidi
+        drum_models::detect(port_name).map_or(Self::GeneralMidi, Self::Model)
+    }
+
+    /// 設定に書いた出発点を、ポートの名前で細かくする。前のバージョンの「Roland」（どの機種か分からない）のままで、
+    /// ポートの名前から Roland の機種が分かれば、その機種にする（割り当ては同じで、名前と BETA の印だけが変わる）
+    pub fn refine(self, port_name: &str) -> Self {
+        match (self, drum_models::detect(port_name)) {
+            (Self::Model(m), Some(found))
+                if m.key == drum_models::ROLAND.key && found.maker == m.maker =>
+            {
+                Self::Model(found)
+            }
+            _ => self,
         }
     }
 
     pub fn profile(self) -> MidiProfile {
         match self {
-            Self::Roland => MidiProfile::roland_vdrums(),
+            Self::Model(m) => MidiProfile::from_model(m),
             Self::GeneralMidi => MidiProfile::general_midi(),
             Self::Empty => MidiProfile::empty(),
         }
@@ -332,6 +356,8 @@ pub struct NoteMapping {
     pub articulation: Articulation,
     /// ハイハットのノートが「オープン」を表すか（ノートで開閉を決めるとき使う）
     pub hh_open: bool,
+    /// ハイハットの半開きだけに使うノート（HH と HHO のどちらの音符も取れる）
+    pub hh_half: bool,
 }
 
 /// 電子ドラム 1 台ぶんの設定
@@ -354,58 +380,30 @@ pub struct MidiProfile {
 }
 
 impl MidiProfile {
-    /// Roland V-Drums の工場出荷時のノート番号（TD-17 / TD-27 / TD-50 系）。
+    /// Roland V-Drums の工場出荷時のノート番号（[`drum_models::ROLAND`]）。
     /// 機種やキットの設定で変わることがあるので、実機の MIDI モニターで確かめて直せるようにする
     pub fn roland_vdrums() -> Self {
-        use Articulation::*;
-        use Pad::*;
-        let mut notes = BTreeMap::new();
-        let mut put = |note: u8, pad: Pad, articulation: Articulation, hh_open: bool| {
-            notes.insert(
-                note,
+        Self::from_model(&drum_models::ROLAND)
+    }
+
+    /// 機種の工場出荷時のノート番号
+    pub fn from_model(m: &DrumModel) -> Self {
+        let mut p = Self::empty();
+        p.name = m.label();
+        for z in m.zones {
+            p.notes.insert(
+                z.note,
                 NoteMapping {
-                    pad,
-                    articulation,
-                    hh_open,
+                    pad: z.pad,
+                    articulation: z.articulation,
+                    hh_open: z.hh != Hh::Closed,
+                    hh_half: z.hh == Hh::Half,
                 },
             );
-        };
-        put(36, Kick, Head, false);
-        put(38, Snare, Head, false);
-        put(40, Snare, Rim, false);
-        put(37, Snare, CrossStick, false);
-        put(48, Tom1, Head, false);
-        put(50, Tom1, Rim, false);
-        put(45, Tom2, Head, false);
-        put(47, Tom2, Rim, false);
-        put(43, Tom3, Head, false);
-        put(58, Tom3, Rim, false);
-        put(41, Tom4, Head, false);
-        put(39, Tom4, Rim, false);
-        put(46, HiHat, Bow, true);
-        put(26, HiHat, Edge, true);
-        put(42, HiHat, Bow, false);
-        put(22, HiHat, Edge, false);
-        put(44, HiHatPedal, Head, false);
-        put(49, Crash1, Bow, false);
-        put(55, Crash1, Edge, false);
-        put(57, Crash2, Bow, false);
-        put(52, Crash2, Edge, false);
-        put(51, Ride, Bow, false);
-        put(59, Ride, Edge, false);
-        put(53, Ride, Bell, false);
-        put(27, Aux, Head, false);
-        put(28, Aux, Rim, false);
-        Self {
-            name: "Roland V-Drums".to_owned(),
-            notes,
-            hi_hat: HiHatMode::Note,
-            min_velocity: 0,
-            retrigger_guard_us: None,
-            hh_pedal_cc: 4,
-            channel: None,
-            choke_by_aftertouch: true,
         }
+        p.hh_pedal_cc = m.hh_pedal_cc;
+        p.choke_by_aftertouch = m.choke_by_aftertouch;
+        p
     }
 
     /// 何も割り当てない
@@ -457,6 +455,7 @@ impl MidiProfile {
                     pad,
                     articulation,
                     hh_open,
+                    hh_half: false,
                 },
             );
         }
@@ -501,6 +500,7 @@ impl MidiProfile {
                     pad,
                     articulation,
                     hh_open,
+                    hh_half: false,
                 },
             );
         }
@@ -720,7 +720,7 @@ impl Normalizer {
                     velocity,
                     hh_pedal: self.hh_pedal,
                     half_open: m.pad == Pad::HiHat
-                        && self.hh_pedal.is_some_and(|v| self.half_open(v)),
+                        && (m.hh_half || self.hh_pedal.is_some_and(|v| self.half_open(v))),
                 })
             }
             _ => None,
@@ -1079,33 +1079,74 @@ mod tests {
 
     #[test]
     fn presets_by_port_name() {
-        for name in [
-            "TD-27",
-            "Roland TD-17",
-            "V51",
-            "2- V71",
-            "V-Drums",
-            "VAD706",
-            "SPD-SX PRO",
-            "TD07",
-        ] {
-            assert_eq!(Preset::detect(name), Preset::Roland, "{name}");
+        for name in ["V-Drums", "VAD706", "SPD-SX PRO", "TD-30"] {
+            assert_eq!(Preset::detect(name), Preset::ROLAND, "{name}");
         }
-        for name in [
-            "Finger Drum Pad",
-            "DTX-PRO",
-            "Alesis Strike",
-            "USB MIDI Interface",
-            "V5 Port",
+        for (name, key) in [
+            ("TD-27", "roland-td27"),
+            ("Roland TD-17", "roland-td17"),
+            ("V51", "roland-v51"),
+            ("2- V71", "roland-v71"),
+            ("TD07", "roland-td07"),
         ] {
+            assert_eq!(Preset::detect(name).name(), key, "{name}");
+        }
+        for name in ["Finger Drum Pad", "USB MIDI Interface", "V5 Port"] {
             assert_eq!(Preset::detect(name), Preset::GeneralMidi, "{name}");
         }
-        assert_eq!(Preset::Roland.next(), Preset::GeneralMidi);
-        assert_eq!(Preset::Empty.next(), Preset::Roland);
-        for p in Preset::ALL {
+        for p in Preset::all() {
             assert_eq!(Preset::from_name(p.name()), Some(p));
         }
+        assert_eq!(Preset::from_name("roland"), Some(Preset::ROLAND));
+        assert_eq!(Preset::from_name("nope"), None);
         assert!(Preset::Empty.profile().notes.is_empty());
+        assert_eq!(Preset::all().last(), Some(&Preset::Empty));
+    }
+
+    #[test]
+    fn old_roland_preset_takes_the_model_from_the_port() {
+        // 前のバージョンの「Roland」のまま、ポートの名前で機種が分かればその機種にする
+        assert_eq!(Preset::ROLAND.refine("V51").name(), "roland-v51");
+        assert_eq!(Preset::ROLAND.refine("TD-17").name(), "roland-td17");
+        assert_eq!(Preset::ROLAND.refine("USB MIDI").name(), "roland");
+        // 自分で選んだ機種や GM は変えない
+        assert_eq!(Preset::GeneralMidi.refine("TD-17"), Preset::GeneralMidi);
+        let td27 = Preset::from_name("roland-td27").unwrap();
+        assert_eq!(td27.refine("V51"), td27);
+        // 割り当てはどれも同じ
+        assert_eq!(
+            Preset::ROLAND.refine("TD-17").profile().notes,
+            MidiProfile::roland_vdrums().notes
+        );
+        assert!(Preset::ROLAND.refine("TD-17").beta());
+        assert!(!Preset::ROLAND.refine("V51").beta());
+        assert!(!Preset::GeneralMidi.beta());
+    }
+
+    #[test]
+    fn half_open_note_takes_either_hi_hat_lane() {
+        let mut p = MidiProfile::general_midi();
+        p.notes.insert(
+            23,
+            NoteMapping {
+                pad: Pad::HiHat,
+                articulation: Articulation::Bow,
+                hh_open: true,
+                hh_half: true,
+            },
+        );
+        let mut n = Normalizer::new(p);
+        let Some(InputEvent::Hit {
+            lane, half_open, ..
+        }) = n.feed(on(23, 100), 0)
+        else {
+            panic!()
+        };
+        assert_eq!((lane, half_open), (Some(DrumLane::HHO), true));
+        let Some(InputEvent::Hit { half_open, .. }) = n.feed(on(42, 100), 100_000) else {
+            panic!()
+        };
+        assert!(!half_open);
     }
 
     #[test]

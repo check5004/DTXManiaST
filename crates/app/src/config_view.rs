@@ -197,6 +197,8 @@ pub enum Page {
     Lanes,
     /// MIDI の機器（ポートの何番目か）
     Device(usize),
+    /// MIDI の機器（ポートの何番目か）の割り当てのもとにする機種を選ぶ
+    DeviceModel(usize),
     /// 選曲で RD を叩いて（キーボードは F2）開く簡易設定（よく使う項目と、練習・すべての設定へ）
     Quick,
     /// 演奏中の一時停止（演奏に戻る・やり直す・演奏中に変えてよい項目・やめる）
@@ -267,7 +269,10 @@ pub enum ItemId {
     Device(usize),
     DeviceState(usize),
     DeviceUse(usize),
-    DevicePreset(usize),
+    /// 機種を選ぶ一覧へ
+    DeviceModel(usize),
+    /// 機種を決める（ポートの何番目か、[`Preset::all`] の何番目か）
+    ModelChoice(usize, usize),
     DeviceChannel(usize),
     DeviceMinVelocity(usize),
     DeviceReset(usize),
@@ -429,6 +434,21 @@ pub struct Row {
     pub desc: String,
     pub ctl: Ctl,
     pub tone: Tone,
+    /// 実機で確かめていない機種の印を付ける所
+    pub beta: Beta,
+    /// 今使っているもの（一覧を開いたときにここを選ぶ）
+    pub current: bool,
+}
+
+/// 実機で確かめていない機種の BETA の印を、行のどこに付けるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Beta {
+    #[default]
+    None,
+    /// 名前の後ろ（機種の一覧）
+    Name,
+    /// 値の前（値が機種の名前の行）
+    Value,
 }
 
 impl Row {
@@ -491,6 +511,8 @@ fn heading(name: &str) -> Row {
         desc: String::new(),
         ctl: Ctl::Heading,
         tone: Tone::Normal,
+        beta: Beta::None,
+        current: false,
     }
 }
 
@@ -502,6 +524,8 @@ fn row(id: ItemId, name: &str, value: String, desc: String, ctl: Ctl) -> Row {
         desc,
         ctl,
         tone: Tone::Normal,
+        beta: Beta::None,
+        current: false,
     }
 }
 
@@ -1341,6 +1365,100 @@ fn device_state(d: &DeviceRow) -> String {
     }
 }
 
+/// 機器の機種に BETA の印を付けるか（使っていて開けている機器だけ。値に機種の名前を出すとき）
+fn device_beta(d: &DeviceRow) -> bool {
+    !d.disabled && d.open && d.preset.beta()
+}
+
+/// 機器の一覧での説明（機種が BETA なら、そのわけも）
+fn device_desc(d: &DeviceRow) -> String {
+    if device_beta(d) {
+        format!("{}\n{}", device_summary(d), beta_note())
+    } else {
+        device_summary(d)
+    }
+}
+
+/// BETA の印のわけ
+fn beta_note() -> &'static str {
+    t(
+        "BETA: This model's mapping was made from the maker's official documents and hasn't been tested on a real kit yet.",
+        "BETA: この機種の割り当ては公式の資料から作ったもので、実機ではまだ確かめていません。",
+    )
+}
+
+/// 機種を選ぶ一覧（メーカーごとの小見出しの下に機種。最後に General MIDI と「なし」）
+fn model_rows(s: &mut Sections, port: usize, d: &DeviceRow) {
+    for (k, p) in Preset::all().into_iter().enumerate() {
+        let current = p == d.preset;
+        let value = if current {
+            t("In Use", "使用中")
+        } else if p == d.default_preset {
+            t("Default", "既定")
+        } else {
+            ""
+        };
+        let (section, name) = match p.model() {
+            Some(m) if !m.name.is_empty() => (m.maker, m.name.to_owned()),
+            Some(m) => (m.maker, m.maker.to_owned()),
+            None => (t("Other", "そのほか"), p.label()),
+        };
+        s.at(section).push(Row {
+            beta: if p.beta() { Beta::Name } else { Beta::None },
+            current,
+            ..action(
+                ItemId::ModelChoice(port, k),
+                &name,
+                value.to_owned(),
+                model_desc(p),
+                None,
+            )
+        });
+    }
+}
+
+/// 機種の説明（使っているセット、もとにした資料、実機で確かめたか）
+fn model_desc(p: Preset) -> String {
+    let Some(m) = p.model() else {
+        return match p {
+            Preset::GeneralMidi => t(
+                "General MIDI drum note numbers. For devices not in this list.",
+                "General MIDI のドラムのノート番号です。この一覧に無い機器に。",
+            ),
+            _ => t(
+                "Nothing assigned. Set every lane yourself in Pad & Key Mapping.",
+                "何も割り当てません。「パッドとキーの割り当て」で、全部のレーンを自分で決めます。",
+            ),
+        }
+        .to_owned();
+    };
+    let mut lines = Vec::new();
+    if m.kits.is_empty() {
+        lines.push(tf!(
+            "The standard mapping for {} modules not in this list.",
+            "この一覧に無い {} の音源用の、標準の割り当てです。",
+            m.maker
+        ));
+    } else {
+        lines.push(tf!("Kits: {}", "セット: {}", m.kits.join(", ")));
+    }
+    let docs: Vec<&str> = m.sources.iter().map(|s| s.title).collect();
+    lines.push(tf!("Based on: {}", "もとにした資料: {}", docs.join(" / ")));
+    lines.push(String::new());
+    lines.push(
+        if m.beta() {
+            beta_note()
+        } else {
+            t("Tested on a real kit.", "実機で確かめた割り当てです。")
+        }
+        .to_owned(),
+    );
+    lines.join("\n")
+}
+
+/// 一覧を開いたばかり（[`ConfigView::sync`] で、今使っているものを選ぶ）
+const FRESH: usize = usize::MAX;
+
 /// 機器の様子の説明
 fn device_summary(d: &DeviceRow) -> String {
     if d.disabled {
@@ -1583,17 +1701,24 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             ));
             let devices = s.at(t("MIDI Devices", "MIDI 機器"));
             for (i, d) in info.devices.iter().enumerate() {
-                devices.push(page_row(
-                    ItemId::Device(i),
-                    &d.name,
-                    Page::Device(i),
-                    device_state(d),
-                    tf!(
-                        "{}\nSelect to open this device's settings (enabled, preset, channel, minimum velocity).",
-                        "{}\n決定でこの機器の設定（使うか、プリセット、チャンネル、最小ベロシティ）を開きます。",
-                        device_summary(d)
-                    ),
-                ));
+                devices.push(Row {
+                    beta: if device_beta(d) {
+                        Beta::Value
+                    } else {
+                        Beta::None
+                    },
+                    ..page_row(
+                        ItemId::Device(i),
+                        &d.name,
+                        Page::Device(i),
+                        device_state(d),
+                        tf!(
+                            "{}\nSelect to open this device's settings (enabled, model, channel, minimum velocity).",
+                            "{}\n決定でこの機器の設定（使うか、機種、チャンネル、最小ベロシティ）を開きます。",
+                            device_desc(d)
+                        ),
+                    )
+                });
             }
             devices.push(action(
                 ItemId::ReconnectMidi,
@@ -1812,8 +1937,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 t("Reset All Mappings", "割り当てをすべて既定に戻す"),
                 String::new(),
                 tf!(
-                    "Clears every mapping you changed here and goes back to each device's preset and the keyboard defaults.{}",
-                    "ここで変えた割り当てを全部消して、機器ごとのプリセットとキーボードの既定に戻します。{}",
+                    "Clears every mapping you changed here and goes back to each device's model defaults and the keyboard defaults.{}",
+                    "ここで変えた割り当てを全部消して、機器ごとの機種の割り当てとキーボードの既定に戻します。{}",
                     if changed { "" } else { t("\n(Nothing has been changed.)", "\n（まだ何も変えていません）") }
                 ),
                 Some(
@@ -1847,14 +1972,21 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 true,
                 t("When OFF, the app won't open this device (for example, when another app needs it).", "OFF にすると、このアプリはこの機器を開きません（ほかのアプリで使うときなど）。"),
             ));
-            r.push(choice(
-                ItemId::DevicePreset(i),
-                t("Preset", "プリセット"),
-                &Preset::ALL.map(Preset::label),
-                Preset::ALL.iter().position(|&p| p == d.preset).unwrap_or(0),
-                Preset::ALL.iter().position(|&p| p == d.default_preset),
-                t("The starting point for the mapping.\nRoland: V-Drums defaults (including rims and edges).\nGM: General MIDI drum notes.\nNone: nothing assigned.", "割り当てのもとにする設定です。\nRoland: V-Drums の既定の割り当て（リムやエッジも）。\nGM: General MIDI のドラムの番号。\nなし: 何も割り当てません。"),
-            ));
+            r.push(Row {
+                beta: if d.preset.beta() {
+                    Beta::Value
+                } else {
+                    Beta::None
+                },
+                ..page_row(
+                    ItemId::DeviceModel(i),
+                    t("Model", "機種"),
+                    Page::DeviceModel(i),
+                    d.preset.label(),
+                    t("The drum module or pad this device's mapping is based on (note numbers for rims, edges and the hi-hat too). It's chosen from the device name when you first connect it.\n\nModels marked BETA were mapped from the maker's official documents and haven't been tested on a real kit yet.", "この機器の割り当てのもとにする機種です（リムやエッジ、ハイハットのノート番号も）。はじめてつないだとき、機器の名前から選びます。\n\nBETA の印の機種は、メーカーの公式の資料から割り当てを作りましたが、実機ではまだ確かめていません。")
+                        .to_owned(),
+                )
+            });
             r.push(number(
                 ItemId::DeviceChannel(i),
                 t("Channel", "チャンネル"),
@@ -1879,19 +2011,24 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             ));
             r.push(action(
                 ItemId::DeviceReset(i),
-                t("Reset to Preset", "プリセットに戻す"),
+                t("Reset to Model Defaults", "機種の割り当てに戻す"),
                 if d.changes == 0 {
                     String::new()
                 } else {
                     count(d.changes, "change", "changes", "件")
                 },
-                t("Clears the mapping changes for this device and goes back to its preset.", "この機器で変えた割り当てを消して、プリセットに戻します。").to_owned(),
+                t("Clears the mapping changes for this device and goes back to its model's mapping.", "この機器で変えた割り当てを消して、機種の割り当てに戻します。").to_owned(),
                 Some(tf!(
-                    "Reset {} to its preset mapping?\nThe changes you made on this device ({}) will be lost.",
-                    "{} の割り当てをプリセットに戻しますか？\nこの機器で変えた割り当て（{} 件）は消えます。",
+                    "Reset {} to its model's mapping?\nThe changes you made on this device ({}) will be lost.",
+                    "{} の割り当てを機種の割り当てに戻しますか？\nこの機器で変えた割り当て（{} 件）は消えます。",
                     d.name, d.changes
                 )),
             ));
+        }
+        Page::DeviceModel(i) => {
+            if let Some(d) = info.devices.get(i) {
+                model_rows(&mut s, i, d);
+            }
         }
     }
     let mut out = s.rows();
@@ -2115,8 +2252,8 @@ fn import_items(s: &mut Sections, info: &ConfigInfo<'_>) {
                     &tf!("MIDI Device {}", "{} 台目の MIDI 機器", m.device + 1),
                     count(m.notes.len(), "note", "notes", "ノート"),
                     tf!(
-                        "The mapping {} used for its MIDI device {}. DTXMania doesn't keep device names; the number is the device's place in Windows' list.\nChoose the device that receives it in the next row. Notes in that device's preset that aren't listed here (rims, edges, and so on) are kept.",
-                        "{} が {} 台目の MIDI 機器に使っていた割り当てです。DTXMania には機器の名前が残らず、Windows の並びの何番目かだけが分かります。\n割り当てる機器は次の行で選びます。その機器のプリセットにあって、ここに無いノート（リムやエッジなど）は残します。",
+                        "The mapping {} used for its MIDI device {}. DTXMania doesn't keep device names; the number is the device's place in Windows' list.\nChoose the device that receives it in the next row. Notes in that device's model mapping that aren't listed here (rims, edges, and so on) are kept.",
+                        "{} が {} 台目の MIDI 機器に使っていた割り当てです。DTXMania には機器の名前が残らず、Windows の並びの何番目かだけが分かります。\n割り当てる機器は次の行で選びます。その機器の機種の割り当てにあって、ここに無いノート（リムやエッジなど）は残します。",
                         plan.product,
                         m.device + 1
                     ),
@@ -2293,6 +2430,10 @@ fn page_title(page: Page, info: &ConfigInfo<'_>) -> String {
             || t("MIDI Devices", "MIDI 機器").to_owned(),
             |d| d.name.clone(),
         ),
+        Page::DeviceModel(i) => match info.devices.get(i) {
+            Some(d) => tf!("Model for {}", "{} の機種", d.name),
+            None => t("Model", "機種").to_owned(),
+        },
     }
 }
 
@@ -2515,7 +2656,11 @@ impl ConfigView {
 
     /// MIDI の機器がつながったり外れたりした（機器の番号が変わるので、機器の設定を開いていたら分類の一覧へ戻る）
     pub fn devices_changed(&mut self) {
-        if self.stack.iter().any(|l| matches!(l.page, Page::Device(_))) {
+        if self
+            .stack
+            .iter()
+            .any(|l| matches!(l.page, Page::Device(_) | Page::DeviceModel(_)))
+        {
             self.stack.truncate(1);
             self.picker = None;
             self.confirm = None;
@@ -2526,6 +2671,10 @@ impl ConfigView {
     fn sync(&mut self, rows: &[Row]) {
         if rows.is_empty() {
             return;
+        }
+        // 開いたばかりの一覧は、今使っているものを選ぶ（無ければ先頭）
+        if *self.cursor_mut() == FRESH {
+            *self.cursor_mut() = rows.iter().position(|r| r.current).unwrap_or(0);
         }
         let at = (*self.cursor_mut()).min(rows.len() - 1);
         let fixed = if rows[at].selectable() {
@@ -2690,6 +2839,10 @@ impl ConfigView {
                         });
                         return Response::se(Se::Decide);
                     }
+                    // 機種を決めたら、機器の設定に戻る
+                    if matches!(id, ItemId::ModelChoice(..)) && self.stack.len() > 1 {
+                        self.stack.pop();
+                    }
                     Response::action(Se::Decide, ConfigAction::Run(id))
                 }
                 Ctl::Lane(lane) => {
@@ -2702,7 +2855,10 @@ impl ConfigView {
     }
 
     fn open(&mut self, page: Page) -> Response {
-        self.stack.push(Level { page, cursor: 0 });
+        self.stack.push(Level {
+            page,
+            cursor: FRESH,
+        });
         Response::se(Se::Decide)
     }
 
@@ -3096,6 +3252,9 @@ fn hints_for(view: &ConfigView, row: Option<&Row>) -> Vec<ui::Hint<'static>> {
     let mut v: Vec<ui::Hint<'static>> =
         vec![(&[Pad::HT], t("Up", "上")), (&[Pad::LT], t("Down", "下"))];
     let decide = match row.map(|r| &r.ctl) {
+        _ if row.is_some_and(|r| matches!(r.id, Some(ItemId::ModelChoice(..)))) => {
+            t("Use This Model (Enter)", "この機種にする（Enter）")
+        }
         Some(Ctl::Toggle { .. } | Ctl::Check { .. }) => t("Toggle (Enter)", "切り替え（Enter）"),
         Some(Ctl::Choice { .. } | Ctl::Number { .. }) => t("Choose (Enter)", "選ぶ（Enter）"),
         Some(Ctl::Page(_)) => t("Open (Enter)", "開く（Enter）"),
@@ -3419,6 +3578,19 @@ impl ConfigView {
             );
             ty += 48.0;
         }
+        if r.beta != Beta::None {
+            let bw = ui::beta_badge(c, g, x + 22.0, ty + 14.0);
+            ui::text(
+                c,
+                g,
+                t("Not yet tested on a real kit", "実機では未確認"),
+                x + 22.0 + bw + 10.0,
+                ty + 5.0,
+                &ui::plain(15.0, ui::BETA),
+                w - 54.0 - bw,
+            );
+            ty += 30.0;
+        }
         if let Some(d) = r.default_label() {
             let dw = ui::text(
                 c,
@@ -3544,7 +3716,10 @@ fn draw_row(c: &Canvas, g: &mut Gfx, r: &Row, x: f32, y: f32, w: f32, sel: bool)
     } else {
         x + 28.0
     };
-    let name_w = ui::text(c, g, &r.name, name_x, y + 10.0, &name_style, w * 0.5);
+    let mut name_w = ui::text(c, g, &r.name, name_x, y + 10.0, &name_style, w * 0.5);
+    if r.beta == Beta::Name {
+        name_w += 10.0 + ui::beta_badge(c, g, name_x + name_w + 10.0, y + ROW_H / 2.0);
+    }
     let right = x + w - 30.0;
     // 値は名前に重ならない幅まで（長いときは横に縮める）
     let room = (right - name_x - name_w - 24.0).max(60.0);
@@ -3612,15 +3787,13 @@ fn draw_row(c: &Canvas, g: &mut Gfx, r: &Row, x: f32, y: f32, w: f32, sel: bool)
             }
         }
         Ctl::Page(_) => {
-            ui::text_right(
-                c,
-                g,
-                &r.value,
-                right - 16.0,
-                y + 12.0,
-                &ui::plain(15.0, ui::DIM),
-                190.0,
-            );
+            let style = ui::plain(15.0, ui::DIM);
+            ui::text_right(c, g, &r.value, right - 16.0, y + 12.0, &style, 190.0);
+            if r.beta == Beta::Value {
+                let vw = ui::text_width(g, &r.value, &style).min(190.0);
+                let bw = ui::beta_badge_width(g);
+                ui::beta_badge(c, g, right - 16.0 - vw - 8.0 - bw, y + ROW_H / 2.0);
+            }
             ui::chevron(c, right - 2.0, y + ROW_H / 2.0, 12.0, 2.0, ui::DIM);
         }
         Ctl::Lane(_) => {
@@ -3771,7 +3944,8 @@ fn draw_preview(
             ItemId::Device(i)
             | ItemId::DeviceState(i)
             | ItemId::DeviceUse(i)
-            | ItemId::DevicePreset(i)
+            | ItemId::DeviceModel(i)
+            | ItemId::ModelChoice(i, _)
             | ItemId::DeviceChannel(i)
             | ItemId::DeviceMinVelocity(i)
             | ItemId::DeviceReset(i),
@@ -4526,8 +4700,8 @@ mod tests {
                     open: true,
                     error: None,
                     disabled: false,
-                    preset: Preset::Roland,
-                    default_preset: Preset::Roland,
+                    preset: Preset::detect("V51"),
+                    default_preset: Preset::detect("V51"),
                     channel: 0,
                     min_velocity: 0,
                     changes: 0,
@@ -5346,7 +5520,7 @@ mod tests {
         let input = rows(Page::Cat(Cat::Input), &info);
         let fgdp = find(&input, ItemId::Device(1));
         assert_eq!(input[fgdp].name, "Finger Drum Pad");
-        assert_eq!(input[fgdp].value, "GM");
+        assert_eq!(input[fgdp].value, "General MIDI");
         let mut v = at(Page::Cat(Cat::Input), &input, ItemId::Device(1));
         v.input(ConfigInput::Decide, &input);
         assert_eq!(v.page(), Page::Device(1));
@@ -5357,13 +5531,13 @@ mod tests {
             [
                 "状態",
                 "この機器を使う",
-                "プリセット",
+                "機種",
                 "チャンネル",
                 "最小ベロシティ",
-                "プリセットに戻す"
+                "機種の割り当てに戻す"
             ]
         );
-        assert_eq!(dev[2].value, "GM");
+        assert_eq!(dev[2].value, "General MIDI");
         assert_eq!(dev[3].value, "10");
         assert!(dev[3].changed());
         assert_eq!(dev[4].value, "8");
@@ -5372,11 +5546,9 @@ mod tests {
         assert_eq!(v.input(ConfigInput::Decide, &dev), Response::default());
         v.input(ConfigInput::Down, &dev);
         v.input(ConfigInput::Down, &dev);
-        // プリセットは左右で替える（Roland ← GM → なし）
-        assert_eq!(
-            v.input(ConfigInput::Left, &dev).action,
-            Some(ConfigAction::Set(ItemId::DevicePreset(1), 0))
-        );
+        // 機種は一覧を開いて選ぶ（左右では替えない）
+        assert_eq!(v.input(ConfigInput::Left, &dev).action, None);
+        assert_eq!(dev[2].beta, Beta::None);
         v.input(ConfigInput::Down, &dev);
         assert_eq!(
             v.input(ConfigInput::Left, &dev).action,
@@ -5385,6 +5557,71 @@ mod tests {
         // つながる機器が変わったら、機器の一覧から出る
         v.devices_changed();
         assert_eq!(v.page(), Page::Cat(Cat::Input));
+    }
+
+    #[test]
+    fn models_are_listed_by_maker_and_marked_beta() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let config = Config::default();
+        let mut info = info(&config);
+        info.devices[0].name = "TD-17".to_owned();
+        info.devices[0].preset = Preset::detect("TD-17");
+        info.devices[0].default_preset = Preset::detect("TD-17");
+        // 機器の一覧: 実機で確かめていない機種は、値の前に BETA
+        let input = rows(Page::Cat(Cat::Input), &info);
+        let td17 = &input[find(&input, ItemId::Device(0))];
+        assert_eq!(td17.value, "Roland TD-17");
+        assert_eq!(td17.beta, Beta::Value);
+        assert!(td17.desc.contains("BETA"));
+        let fgdp = &input[find(&input, ItemId::Device(1))];
+        assert_eq!(fgdp.beta, Beta::None);
+        // 機器の設定の「機種」から一覧を開くと、今の機種を選んでいる
+        let dev = rows(Page::Device(0), &info);
+        let model = find(&dev, ItemId::DeviceModel(0));
+        assert_eq!(dev[model].beta, Beta::Value);
+        let mut v = at(Page::Device(0), &dev, ItemId::DeviceModel(0));
+        v.input(ConfigInput::Decide, &dev);
+        assert_eq!(v.page(), Page::DeviceModel(0));
+        let list = rows(Page::DeviceModel(0), &info);
+        v.sync(&list);
+        let here = &list[v.level().cursor];
+        assert_eq!(here.name, "TD-17");
+        assert_eq!(here.value, "使用中");
+        assert_eq!(here.beta, Beta::Name);
+        assert!(here.desc.contains("TD-17 MIDI Implementation"));
+        // メーカーの小見出しの下に機種、最後に GM と「なし」
+        let headings: Vec<&str> = list
+            .iter()
+            .filter(|r| r.ctl == Ctl::Heading)
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(
+            headings,
+            [
+                "Roland",
+                "YAMAHA",
+                "Alesis",
+                "EFNOTE",
+                "Millenium",
+                "Simmons",
+                "そのほか"
+            ]
+        );
+        let v51 = list.iter().find(|r| r.name == "V51").unwrap();
+        assert_eq!(v51.beta, Beta::None);
+        let last: Vec<&str> = list.iter().rev().take(2).map(|r| r.name.as_str()).collect();
+        assert_eq!(last, ["なし", "General MIDI"]);
+        // 決めると機器の設定に戻る
+        let gm = find(&list, ItemId::ModelChoice(0, Preset::all().len() - 2));
+        *v.cursor_mut() = gm;
+        assert_eq!(
+            v.input(ConfigInput::Decide, &list).action,
+            Some(ConfigAction::Run(ItemId::ModelChoice(
+                0,
+                Preset::all().len() - 2
+            )))
+        );
+        assert_eq!(v.page(), Page::Device(0));
     }
 
     #[test]
