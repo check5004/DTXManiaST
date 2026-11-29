@@ -14,7 +14,7 @@ pub const RESULT_SETTLE: Duration = Duration::from_millis(1000);
 pub const KEEP_QUIET: Duration = Duration::from_millis(400);
 
 /// 今の場面。`screen` は画面の種類、`menu` は選曲に重ねる練習メニュー、`quick` は簡易設定・一時停止の板、
-/// `confirm` は「もう一度遊びますか？」などの確かめ（`pad_guard`）
+/// `confirm` は「もう一度遊びますか？」などの確かめ（`pad_guard`）、`check` は設定の「叩いて確かめる」
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scene<K> {
     pub screen: K,
@@ -23,6 +23,8 @@ pub struct Scene<K> {
     pub confirm: bool,
     /// 結果の画面（入ってきたときは、パッドを受け付けない時間を長くする）
     pub result: bool,
+    /// 機種の表のとおりか叩いて確かめている（終わって結果の一覧を開いた直後に、叩いた続きで「結果を送る」を決めない）
+    pub check: bool,
 }
 
 #[derive(Debug)]
@@ -91,6 +93,7 @@ mod tests {
             quick: false,
             confirm: false,
             result: false,
+            check: false,
         }
     }
 
@@ -187,5 +190,23 @@ mod tests {
         );
         assert!(!g.pad(ms(t0, 1250)));
         assert!(g.esc(ms(t0, 1250)));
+    }
+
+    #[test]
+    fn finishing_a_check_holds_the_pads() {
+        let t0 = Instant::now();
+        let mut g = InputGate::new(t0);
+        let config = scene(3);
+        g.observe(
+            Scene {
+                check: true,
+                ..config
+            },
+            t0,
+        );
+        // 最後の所（ライドのベルなど）を叩いて終わった直後の RD は、結果の一覧の「結果を送る」を決めない
+        g.observe(config, ms(t0, 5000));
+        assert!(!g.pad(ms(t0, 5100)));
+        assert!(g.pad(ms(t0, 5100 + 400)));
     }
 }

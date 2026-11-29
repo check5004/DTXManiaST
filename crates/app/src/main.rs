@@ -44,6 +44,7 @@ mod lane_layout;
 mod loading;
 mod logging;
 mod midi;
+mod model_check;
 mod module_kits;
 mod module_link;
 mod module_probe;
@@ -610,6 +611,8 @@ struct App {
     next_frame: Instant,
     /// 他の DTXMania からの引き継ぎ（見つけたもの、読んだ設定）
     import: takeover::Import,
+    /// 機種の表のとおりか叩いて確かめているところ（終わったあとも、結果を送るまで持っておく）
+    model_check: Option<model_check::Check>,
     /// 設定の「バージョン」を続けて決定した回数（7 回で開発者モード）
     dev_taps: dev_report::Taps,
 }
@@ -865,6 +868,7 @@ impl App {
             focused: true,
             next_frame: Instant::now(),
             import: takeover::Import::start(),
+            model_check: None,
             dev_taps: dev_report::Taps::default(),
         }
     }
@@ -1086,6 +1090,7 @@ impl App {
             &self.updater,
         );
         info.import = Some(self.import.info());
+        info.check = self.model_check.as_ref();
         config_view::rows(config_view::Page::Cat(config_view::Cat::App), &info)
             .iter()
             .position(|r| r.id == Some(id))
@@ -1639,6 +1644,8 @@ impl App {
         self.midi = open_midi(&self.config);
         self.monitor.reset();
         self.refresh_pads();
+        // 機器の番号が変わるので、確かめていたものは捨てる
+        self.model_check = None;
         if let Screen::Config(view, _) = &mut self.screen {
             view.devices_changed();
         }
@@ -2356,10 +2363,16 @@ impl App {
         };
         let paused_panel = self.quick.is_some();
         self.track_scene();
+        let checking = !closing && self.checking();
+        if checking {
+            self.feed_check(&received);
+        }
         let mut early_lc: Vec<i64> = Vec::new();
         match &mut self.screen {
             // シャッターを閉じているあいだは叩いても何もしない（演奏をやめたあとの音符も数えない）
             _ if closing => {}
+            // 機種の表のとおりか叩いて確かめているあいだは、パッドで設定の画面を動かさない
+            _ if checking => {}
             // 一時停止の板を開いているあいだは、パッドで板を操作する
             Screen::Play(play, _) if !paused_panel => {
                 // 最初の叩く音符の少し前までは、LC を 2 回で間違えて始めた曲から戻れる（back_out）
@@ -2424,6 +2437,7 @@ impl App {
         for at in early_lc {
             self.back_out(at);
         }
+        self.tick_check();
         if let Screen::Config(view, _) = &mut self.screen
             && !closing
             && let Some(r) = view.tick()
@@ -2686,6 +2700,7 @@ impl App {
         );
         info.timing = self.timing.as_ref().map(SongTiming::info);
         info.import = Some(self.import.info());
+        info.check = self.model_check.as_ref();
         let rows = config_view::rows(view.page(), &info);
         let r = view.input(input, &rows);
         self.config_response(r);
@@ -2799,6 +2814,148 @@ impl App {
         } else if let Screen::Config(view, _) = &mut self.screen {
             view.toast(text);
         }
+    }
+
+    /// 設定の画面で、機種の表のとおりか叩いて確かめている
+    fn checking(&self) -> bool {
+        matches!(self.screen, Screen::Config(..))
+            && self
+                .model_check
+                .as_ref()
+                .is_some_and(model_check::Check::running)
+    }
+
+    /// 機器 `port` を、その機種の表のとおりか叩いて確かめ始める
+    fn start_check(&mut self, port: usize) {
+        let Some(info) = self.ports().get(port).cloned() else {
+            return;
+        };
+        if !info.open {
+            self.config_toast(
+                t(
+                    "Can't receive from this device right now",
+                    "この機器からは今は受け取れません",
+                )
+                .to_owned(),
+            );
+            return;
+        }
+        let device = inputs::device(&self.config, self.ports(), port);
+        let Some(model) = inputs::preset_for(device, &info.name).model() else {
+            return;
+        };
+        log::info!("check {} as {}", info.name, model.key);
+        self.model_check = Some(model_check::Check::new(
+            port,
+            &info.name,
+            model,
+            Instant::now(),
+        ));
+    }
+
+    /// 確かめているあいだに届いた MIDI を渡す
+    fn feed_check(&mut self, received: &[(midi::RawMidi, Vec<MidiMessage>)]) {
+        let Some(check) = &mut self.model_check else {
+            return;
+        };
+        let now = Instant::now();
+        let mut stepped = false;
+        for (raw, msgs) in received {
+            for &m in msgs {
+                stepped |= check.feed(raw.port, m, now);
+            }
+        }
+        if stepped {
+            self.check_stepped();
+        }
+    }
+
+    /// 叩かずに待つ時間を過ぎた場所を飛ばす
+    fn tick_check(&mut self) {
+        if self.checking()
+            && let Some(check) = &mut self.model_check
+            && check.tick(Instant::now())
+        {
+            self.check_stepped();
+        }
+    }
+
+    /// 次の場所へ進んだ。終わったら結果の一覧を開く
+    fn check_stepped(&mut self) {
+        let Some(check) = &self.model_check else {
+            return;
+        };
+        if check.running() {
+            self.sfx.play(Se::Move);
+            return;
+        }
+        let (ok, hit, skipped) = check.counts();
+        log::info!(
+            "checked {} as {}: {ok} / {hit} matched, {skipped} skipped",
+            check.device,
+            check.model.key
+        );
+        let port = check.port;
+        self.sfx.play(Se::Decide);
+        if let Screen::Config(view, _) = &mut self.screen {
+            view.open_page(config_view::Page::CheckResult(port));
+        }
+    }
+
+    /// 確かめているあいだのキー（Space・Enter で飛ばす、Esc でやめる）
+    fn on_check_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
+                if let Some(check) = &mut self.model_check {
+                    check.skip(Instant::now());
+                }
+                self.check_stepped();
+            }
+            KeyCode::Escape | KeyCode::Backspace => {
+                self.model_check = None;
+                self.sfx.play(Se::Cancel);
+                self.config_toast(t("Stopped checking", "確かめるのをやめました").to_owned());
+            }
+            _ => {}
+        }
+    }
+
+    /// 確かめた結果を送る（フォームが無ければクリップボードへ）。
+    /// 本文が長くてもフォームの欄に入らないときに備えて、どちらでもクリップボードにも入れておく
+    fn send_check(&mut self, port: usize) {
+        let Some(check) = self.model_check.as_ref().filter(|c| c.port == port) else {
+            return;
+        };
+        let copied = dev_report::copy(&check.report());
+        if let Err(e) = &copied {
+            log::warn!("could not copy the check result: {e}");
+        }
+        let text = match model_check::form_url(check) {
+            Some(url) => match editor::open_url(&url) {
+                Ok(editor::Opened::Recently) => return,
+                Ok(_) => t(
+                    "Opened the form in your browser. Check it and press Submit.",
+                    "ブラウザでフォームを開きました。中身を見てから「送信」を押してください",
+                ),
+                Err(e) => {
+                    log::warn!("could not open a browser: {e}");
+                    if copied.is_ok() {
+                        t(
+                            "Couldn't open a browser, so the result was copied to the clipboard",
+                            "ブラウザを開けなかったので、結果をクリップボードにコピーしました",
+                        )
+                    } else {
+                        t("Couldn't open a browser", "ブラウザを開けませんでした")
+                    }
+                }
+            },
+            None if copied.is_ok() => t(
+                "Copied the result to the clipboard",
+                "結果をクリップボードにコピーしました",
+            ),
+            None => t("Couldn't copy the result", "結果をコピーできませんでした"),
+        };
+        self.config_toast(text.to_owned());
     }
 
     /// 簡易設定の板の項目を作るのに要るもの（選んでいる曲、演奏中なら曲の位置）
@@ -3414,6 +3571,8 @@ impl App {
                     self.refresh_pads();
                 }
             }
+            ItemId::CheckModel(port) => self.start_check(port),
+            ItemId::SendCheck(port) => self.send_check(port),
             ItemId::DeviceReset(port) => {
                 let ports = self.ports().to_vec();
                 inputs::reset_device(&mut self.config, &ports, port);
@@ -3447,6 +3606,10 @@ impl App {
                 KeyCode::Escape | KeyCode::Backspace => self.answer_confirm(false),
                 _ => {}
             }
+            return;
+        }
+        if self.checking() {
+            self.on_check_key(code);
             return;
         }
         let at = host_us();
@@ -3855,6 +4018,7 @@ impl App {
             quick: self.quick.is_some(),
             confirm: self.confirm.is_some(),
             result: matches!(self.screen, Screen::Result(..)),
+            check: self.checking(),
         };
         self.gate.observe(scene, Instant::now());
     }
@@ -4741,6 +4905,7 @@ impl App {
                 );
                 info.timing = self.timing.as_ref().map(SongTiming::info);
                 info.import = Some(self.import.info());
+                info.check = self.model_check.as_ref();
                 let rows = config_view::rows(view.page(), &info);
                 view.draw(&c, &mut self.gfx, &rows, &info);
                 if let Some(m) = &self.message {
@@ -4939,6 +5104,7 @@ fn config_info<'a>(
         import: None,
         kit: None,
         update: updater.view(),
+        check: None,
     }
 }
 
