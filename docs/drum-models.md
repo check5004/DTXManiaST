@@ -64,17 +64,63 @@ YAMAHA は機種ごとに既定のノート番号が違います（たとえば 
 
 - DTX402: フットスプラッシュ（83）は左のペダル（LP）に、KP65 の [PADsIN] につないだパッド（57）は右のシンバル（CY）にしています。
 - DTX502: スネアの響き線を切ったとき（31・34・27）もスネア、ダブルバス（35）は左のバスドラム（LBD）にしています。パッド 10〜12（15・16・56）は用途が決まっていないので割り当てていません。プリセットのキット 50（GM Kit）はライドのエッジなどの番号が違うので、そのキットで遊ぶときは General MIDI を選んでください。
-- FGDP-30・FGDP-50: 工場出荷の Trigger の設定（Normal Tx）は General MIDI の並びです。General MIDI を選んでください。
-- DTX700・DTX900・DTX-PRO・DTX-PROX: ノート番号がキットごとの設定で、既定の表がありません。General MIDI を選び、合わないパッドは「パッドとキーの割り当て」で直してください。
 
-## これから対応する機種
+## Alesis
 
-順に、メーカーごとにまとめて足します。資料でノート番号を決めきれない機種は、推測では入れず、ここにわけを書きます。
-
-| メーカー | 機種 | 資料 | 予定 |
+| 機種 | セット | 資料 | 状態 |
 | --- | --- | --- | --- |
-| Alesis | Nitro・Nitro Pro・Nitro Ultimate・Nitro Ultimate XL | User Guide に表あり（ハイハットの半開きは 23 など） | 次に対応 |
-| EFNOTE | EFNOTE 3 / 5 / 7・EFNOTE mini | Reference Guide に表あり | 次に対応 |
-| ATV | aD5 | Reference Guide を確かめる | 次に確かめる |
-| Millenium | MPS-150X・MPS-1000 など | 取扱説明書に表あり（MPS-450・MPS-850 は確かめる） | そのあとに対応 |
-| Donner | DED-100・DED-200 | 取扱説明書にノート番号の表が無い | 決めきれない |
+| Nitro | Nitro Kit・Nitro Mesh Kit | [Nitro Drum Module User Guide](https://www.alesis.com/rscdn/1886/documents/Nitro%20Drum%20Module%20-%20User%20Guide%20-%20v1.2.pdf) | BETA |
+| Nitro Pro | Nitro Pro Kit | [Nitro Pro Drum Module User Guide](https://cdn.inmusicbrands.com/alesis/DoC/nitro/nitrop/Nitro%20Pro%20Drum%20Module%20-%20User%20Guide%20-%20v1.2.pdf) | BETA |
+| Nitro Ultimate | Nitro Ultimate Kit | [Nitro Ultimate Drum Module User Guide](https://cdn.inmusicbrands.com/alesis/Nitro%20Ultimate%20Drum%20Module%20-%20User%20Guide%20-%20v1.1.pdf) | BETA |
+| Nitro Ultimate XL | Nitro Ultimate XL Kit | [Nitro Ultimate XL Drum Module User Guide](https://cdn.inmusicbrands.com/alesis/nitro-ultimate-xl/Nitro_Ultimate_XL_Drum_Module_-_User_Guide_-_v1.0.pdf) | BETA |
+
+- Nitro・Nitro Pro・Nitro Ultimate は同じ表です。ハイハットは開き具合ごとにノートが分かれ、半開き（23）は HH と HHO のどちらの音符も取れるようにしています。21 はペダルのスプラッシュなので左のペダル（LP）にしています。
+- Nitro Ultimate XL はシンバルのエッジとライドのベルが分かれ、チョークはキーのアフタータッチです。半開きのノートはありません。
+- Nitro Max・Strike・Command・Crimson・Surge・Turbo・DM シリーズなどは、まだ資料を確かめていません。
+
+## EFNOTE
+
+| 機種 | セット | 資料 | 状態 |
+| --- | --- | --- | --- |
+| EFNOTE 3 / 5 / 7 | EFNOTE 3・EFNOTE 5・EFNOTE 7 | [EFNOTE 3/5/7 Reference Guide](https://ef-note.com/products/drums/common357/EFNOTE_3_5_7_RG_en04.pdf) | BETA |
+| EFNOTE mini | EFNOTE mini | [EFNOTE mini Reference Guide](https://ef-note.com/products/drums/EFNOTEmini/downloads/EFNOTE_mini_RG_en01.pdf) | BETA |
+
+V-Drums とほぼ同じ並びで、シンバルのカップ（54・56）があります。ハイハットのペダルは CC 4 を 0（開き）〜127（閉じ）で送り、チョークはポリフォニック・アフタータッチです。
+クラッシュ 3（27・28）は、Roland の AUX と同じく割り当てていません。
+
+## Millenium
+
+| 機種 | 資料 | 状態 |
+| --- | --- | --- |
+| MPS-150X | [MPS-150X User Manual](https://im.static-thomann.de/pics/atg/atgdata/document/manual/407855_c_407855_modul_en_online.pdf) | BETA（General MIDI と同じ番号） |
+| MPS-1000 | [MPS-1000 E-Drum Module User Manual](https://images.static-thomann.de/pics/atg/atgdata/document/manual/c_511732_528678_v2_r2_en_online.pdf) | BETA |
+
+- MPS-1000 の EXT の入力（41・39）はタム 4 に、半開き（23）は HH と HHO のどちらでも、ペダルのスプラッシュ（21）は左のペダルにしています。
+- MPS-450・MPS-850 は取扱説明書に既定のノート番号の表がありません。General MIDI を選び、合わないパッドは「パッドとキーの割り当て」で直してください。
+
+## Simmons
+
+| 機種 | 資料 | 状態 |
+| --- | --- | --- |
+| SD500 | [Simmons SD500 Manual](https://simmonsdrums.net/wp-content/uploads/2022/09/Simmons-SD500-Manual.pdf) | BETA（General MIDI と同じ番号） |
+| Titan 50 | [Simmons Titan 50 Manual](https://simmonsdrums.net/wp-content/uploads/2022/09/Simmons-Titan-50-Manual.pdf) | BETA |
+| Titan 70 | [Simmons Titan 70 Manual](https://simmonsdrums.net/wp-content/uploads/2023/12/Simmons-Titan-70-Manual.pdf) | BETA |
+| Titan 90 | [Simmons Titan 90 Owner's Manual](https://simmonsdrums.net/wp-content/uploads/2026/06/Simmons-Titan-90-Owners-Manual.pdf) | BETA |
+
+- 半開き（86・Titan 90 はエッジの 24 も）は HH と HHO のどちらでも、ペダルのスプラッシュ（85）は左のペダルにしています。
+- Titan 90 のスネアの 3 つのゾーン（38・87・88）はどれもスネア、ハイハットのベル（60）は閉じた側にしています。
+- EXP1・EXP2（77〜80）は用途が決まっていないので割り当てていません。
+
+## 対応していない機種
+
+資料でノート番号を決めきれない機種は、推測では入れません。どれも General MIDI を選び、合わないパッドは「パッドとキーの割り当て」で直してください。
+
+| メーカー | 機種 | わけ |
+| --- | --- | --- |
+| YAMAHA | DTX700・DTX900・DTX-PRO・DTX-PROX | ノート番号がキットごとの設定で、既定の表が無い |
+| YAMAHA | FGDP-30・FGDP-50 | 工場出荷の Trigger の設定（Normal Tx）が General MIDI の並び（機種を分けなくてよい） |
+| ATV | aD5 | 取扱説明書・Reference Guide に既定のノート番号の表が無い |
+| Millenium | MPS-450・MPS-850 | 取扱説明書に既定のノート番号の表が無い |
+| Donner | DED-100・DED-200 | 取扱説明書に既定のノート番号の表が無い |
+
+ほかのメーカー（NUX・Aroma・Medeli・GEWA など）は、資料が見つかりしだい足します。

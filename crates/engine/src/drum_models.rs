@@ -44,6 +44,16 @@ const fn z(note: u8, pad: Pad, articulation: Articulation) -> Zone {
     }
 }
 
+/// ハイハットを半開きで叩いたときのノート（半開き専用のノートを送る機種）
+const fn half(note: u8, articulation: Articulation) -> Zone {
+    Zone {
+        note,
+        pad: Pad::HiHat,
+        articulation,
+        hh: Hh::Half,
+    }
+}
+
 /// ハイハットを開いて叩いたときのノート
 const fn open(note: u8, articulation: Articulation) -> Zone {
     Zone {
@@ -97,8 +107,16 @@ impl DrumModel {
 
     /// ポートの名前がこの機種らしいか
     pub fn matches_port(&self, port: &str) -> bool {
-        let words = port_words(port);
-        self.ports.iter().any(|p| words.iter().any(|w| w == p))
+        self.port_match(&port_words(port)).is_some()
+    }
+
+    /// ポートの語のうち、この機種の手がかりと同じもののいちばん長い長さ（`Nitro Pro` は Nitro より Nitro Pro に近い）
+    fn port_match(&self, words: &[String]) -> Option<usize> {
+        self.ports
+            .iter()
+            .filter(|p| words.iter().any(|w| w == *p))
+            .map(|p| p.len())
+            .max()
     }
 
     /// ノート番号の意味（無ければ `None`）
@@ -424,6 +442,433 @@ pub const YAMAHA_DTX502: DrumModel = DrumModel {
     }],
 };
 
+// ---------------------------------------------------------------- Alesis
+
+/// Nitro・Nitro Pro・Nitro Ultimate の工場出荷のノート番号（User Guide の「Pad MIDI Note Numbers」。3 つとも同じ）。
+/// ハイハットは開き具合ごとにノートが分かれ、半開きは 23。21 はペダルのスプラッシュ
+const NITRO_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(48, Tom1, Head),
+    z(50, Tom1, Rim),
+    z(45, Tom2, Head),
+    z(47, Tom2, Rim),
+    z(43, Tom3, Head),
+    z(58, Tom3, Rim),
+    z(41, Tom4, Head),
+    z(39, Tom4, Rim),
+    z(51, Ride, Bow),
+    z(49, Crash1, Bow),
+    z(57, Crash2, Bow),
+    open(46, Bow),
+    half(23, Bow),
+    z(42, HiHat, Bow),
+    z(44, HiHatPedal, Head),
+    z(21, HiHatPedal, Head),
+];
+
+/// Nitro Ultimate XL の工場出荷のノート番号（User Guide の「Pad MIDI Note Numbers」）。シンバルのエッジ（Rim）と
+/// ライドのベルが分かれ、半開きのノートは無い。チョークはキーのアフタータッチ
+const NITRO_XL_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(48, Tom1, Head),
+    z(50, Tom1, Rim),
+    z(45, Tom2, Head),
+    z(47, Tom2, Rim),
+    z(43, Tom3, Head),
+    z(58, Tom3, Rim),
+    z(41, Tom4, Head),
+    z(39, Tom4, Rim),
+    z(51, Ride, Bow),
+    z(59, Ride, Edge),
+    z(53, Ride, Bell),
+    z(49, Crash1, Bow),
+    z(55, Crash1, Edge),
+    z(57, Crash2, Bow),
+    z(52, Crash2, Edge),
+    open(46, Bow),
+    open(26, Edge),
+    z(42, HiHat, Bow),
+    z(22, HiHat, Edge),
+    z(44, HiHatPedal, Head),
+    z(21, HiHatPedal, Head),
+];
+
+#[allow(clippy::too_many_arguments)]
+const fn model(
+    key: &'static str,
+    maker: &'static str,
+    name: &'static str,
+    kits: &'static [&'static str],
+    ports: &'static [&'static str],
+    zones: &'static [Zone],
+    choke_by_aftertouch: bool,
+    sources: &'static [Source],
+) -> DrumModel {
+    DrumModel {
+        key,
+        maker,
+        name,
+        kits,
+        ports,
+        zones,
+        hh_pedal_cc: 4,
+        choke_by_aftertouch,
+        tested: false,
+        sources,
+    }
+}
+
+pub const ALESIS_NITRO: DrumModel = model(
+    "alesis-nitro",
+    "Alesis",
+    "Nitro",
+    &["Nitro Kit", "Nitro Mesh Kit"],
+    &["nitro"],
+    NITRO_ZONES,
+    false,
+    &[Source {
+        title: "Nitro Drum Module User Guide",
+        url: "https://www.alesis.com/rscdn/1886/documents/Nitro%20Drum%20Module%20-%20User%20Guide%20-%20v1.2.pdf",
+    }],
+);
+
+pub const ALESIS_NITRO_PRO: DrumModel = model(
+    "alesis-nitro-pro",
+    "Alesis",
+    "Nitro Pro",
+    &["Nitro Pro Kit"],
+    &["nitropro"],
+    NITRO_ZONES,
+    false,
+    &[Source {
+        title: "Nitro Pro Drum Module User Guide",
+        url: "https://cdn.inmusicbrands.com/alesis/DoC/nitro/nitrop/Nitro%20Pro%20Drum%20Module%20-%20User%20Guide%20-%20v1.2.pdf",
+    }],
+);
+
+pub const ALESIS_NITRO_ULTIMATE: DrumModel = model(
+    "alesis-nitro-ultimate",
+    "Alesis",
+    "Nitro Ultimate",
+    &["Nitro Ultimate Kit"],
+    &["nitroultimate"],
+    NITRO_ZONES,
+    false,
+    &[Source {
+        title: "Nitro Ultimate Drum Module User Guide",
+        url: "https://cdn.inmusicbrands.com/alesis/Nitro%20Ultimate%20Drum%20Module%20-%20User%20Guide%20-%20v1.1.pdf",
+    }],
+);
+
+pub const ALESIS_NITRO_ULTIMATE_XL: DrumModel = model(
+    "alesis-nitro-ultimate-xl",
+    "Alesis",
+    "Nitro Ultimate XL",
+    &["Nitro Ultimate XL Kit"],
+    &["nitroultimatexl"],
+    NITRO_XL_ZONES,
+    true,
+    &[Source {
+        title: "Nitro Ultimate XL Drum Module User Guide",
+        url: "https://cdn.inmusicbrands.com/alesis/nitro-ultimate-xl/Nitro_Ultimate_XL_Drum_Module_-_User_Guide_-_v1.0.pdf",
+    }],
+);
+
+// ---------------------------------------------------------------- EFNOTE
+
+/// EFNOTE 3・5・7 と EFNOTE mini の工場出荷のノート番号（Reference Guide の「About the MIDI messages」）。
+/// mini はタム 4・シンバルのカップ・クラッシュ 3 が無いだけで、ほかは同じ。ハイハットのペダルは CC 4 を
+/// 0（開き）〜127（閉じ）で送る。ペダルのスプラッシュも 44（CC 4 が 0）。クラッシュ 3（27・28）は、Roland の AUX と
+/// 同じく割り当てない
+const EFNOTE_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(37, Snare, CrossStick),
+    z(48, Tom1, Head),
+    z(50, Tom1, Rim),
+    z(45, Tom2, Head),
+    z(47, Tom2, Rim),
+    z(43, Tom3, Head),
+    z(58, Tom3, Rim),
+    z(41, Tom4, Head),
+    z(39, Tom4, Rim),
+    open(46, Bow),
+    open(26, Edge),
+    z(42, HiHat, Bow),
+    z(22, HiHat, Edge),
+    z(44, HiHatPedal, Head),
+    z(49, Crash1, Bow),
+    z(55, Crash1, Edge),
+    z(54, Crash1, Bell),
+    z(57, Crash2, Bow),
+    z(52, Crash2, Edge),
+    z(56, Crash2, Bell),
+    z(27, Aux, Bow),
+    z(28, Aux, Edge),
+    z(51, Ride, Bow),
+    z(59, Ride, Edge),
+    z(53, Ride, Bell),
+];
+
+pub const EFNOTE_357: DrumModel = model(
+    "efnote-357",
+    "EFNOTE",
+    "EFNOTE 3 / 5 / 7",
+    &["EFNOTE 3", "EFNOTE 5", "EFNOTE 7"],
+    &["efnote", "efnote3", "efnote5", "efnote7"],
+    EFNOTE_ZONES,
+    true,
+    &[Source {
+        title: "EFNOTE 3/5/7 Reference Guide",
+        url: "https://ef-note.com/products/drums/common357/EFNOTE_3_5_7_RG_en04.pdf",
+    }],
+);
+
+pub const EFNOTE_MINI: DrumModel = model(
+    "efnote-mini",
+    "EFNOTE",
+    "EFNOTE mini",
+    &["EFNOTE mini"],
+    &["efnotemini"],
+    EFNOTE_ZONES,
+    true,
+    &[Source {
+        title: "EFNOTE mini Reference Guide",
+        url: "https://ef-note.com/products/drums/EFNOTEmini/downloads/EFNOTE_mini_RG_en01.pdf",
+    }],
+);
+
+// ---------------------------------------------------------------- Millenium
+
+/// MPS-150X の工場出荷のノート番号（取扱説明書の「MIDI mapping in default setting」）。General MIDI と同じ番号
+const MPS150X_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(48, Tom1, Head),
+    z(45, Tom2, Head),
+    z(43, Tom3, Head),
+    z(51, Ride, Bow),
+    z(49, Crash1, Bow),
+    open(46, Bow),
+    z(42, HiHat, Bow),
+    z(44, HiHatPedal, Head),
+];
+
+/// MPS-1000 の工場出荷のノート番号（取扱説明書の「MIDI note list」）。EXT の入力（41・39）はタム 4 にする
+const MPS1000_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(37, Snare, CrossStick),
+    z(48, Tom1, Head),
+    z(50, Tom1, Rim),
+    z(45, Tom2, Head),
+    z(47, Tom2, Rim),
+    z(43, Tom3, Head),
+    z(58, Tom3, Rim),
+    z(41, Tom4, Head),
+    z(39, Tom4, Rim),
+    z(49, Crash1, Bow),
+    z(55, Crash1, Edge),
+    z(57, Crash2, Bow),
+    z(52, Crash2, Edge),
+    z(51, Ride, Bow),
+    z(59, Ride, Edge),
+    z(53, Ride, Bell),
+    open(46, Bow),
+    half(23, Bow),
+    z(42, HiHat, Bow),
+    z(44, HiHatPedal, Head),
+    z(21, HiHatPedal, Head),
+];
+
+pub const MILLENIUM_MPS150X: DrumModel = model(
+    "millenium-mps150x",
+    "Millenium",
+    "MPS-150X",
+    &["MPS-150X"],
+    &["mps150x"],
+    MPS150X_ZONES,
+    false,
+    &[Source {
+        title: "Millenium MPS-150X User Manual",
+        url: "https://im.static-thomann.de/pics/atg/atgdata/document/manual/407855_c_407855_modul_en_online.pdf",
+    }],
+);
+
+pub const MILLENIUM_MPS1000: DrumModel = model(
+    "millenium-mps1000",
+    "Millenium",
+    "MPS-1000",
+    &["MPS-1000"],
+    &["mps1000"],
+    MPS1000_ZONES,
+    false,
+    &[Source {
+        title: "Millenium MPS-1000 E-Drum Module User Manual",
+        url: "https://images.static-thomann.de/pics/atg/atgdata/document/manual/c_511732_528678_v2_r2_en_online.pdf",
+    }],
+);
+
+// ---------------------------------------------------------------- Simmons
+
+/// SD500 の工場出荷のノート番号（取扱説明書の「Pad MIDI Note assignments」）。General MIDI と同じ番号
+const SD500_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(48, Tom1, Head),
+    z(45, Tom2, Head),
+    z(43, Tom3, Head),
+    open(46, Bow),
+    z(42, HiHat, Bow),
+    z(44, HiHatPedal, Head),
+    z(49, Crash1, Bow),
+    z(51, Ride, Bow),
+];
+
+/// Titan 50 の工場出荷のノート番号（取扱説明書の「MIDI Note Defaults」）。86 は半開き、85 はペダルのスプラッシュ
+const TITAN50_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(48, Tom1, Head),
+    z(45, Tom2, Head),
+    z(43, Tom3, Head),
+    z(41, Tom4, Head),
+    open(46, Bow),
+    half(86, Bow),
+    z(42, HiHat, Bow),
+    z(44, HiHatPedal, Head),
+    z(85, HiHatPedal, Head),
+    z(49, Crash1, Bow),
+    z(57, Crash2, Bow),
+    z(51, Ride, Bow),
+];
+
+/// Titan 70 の工場出荷のノート番号（取扱説明書の「MIDI Note Defaults」）。Titan 50 にタムのリムとライドのベル・
+/// エッジが加わる。EXP1・EXP2（77〜80）は用途が決まっていないので割り当てない
+const TITAN70_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(48, Tom1, Head),
+    z(50, Tom1, Rim),
+    z(45, Tom2, Head),
+    z(47, Tom2, Rim),
+    z(43, Tom3, Head),
+    z(58, Tom3, Rim),
+    z(41, Tom4, Head),
+    z(39, Tom4, Rim),
+    open(46, Bow),
+    half(86, Bow),
+    z(42, HiHat, Bow),
+    z(44, HiHatPedal, Head),
+    z(85, HiHatPedal, Head),
+    z(49, Crash1, Bow),
+    z(57, Crash2, Bow),
+    z(51, Ride, Bow),
+    z(53, Ride, Bell),
+    z(59, Ride, Edge),
+];
+
+/// Titan 90 の工場出荷のノート番号（取扱説明書の「MIDI Note Defaults」）。スネアの 3 つのゾーン（38・87・88）は
+/// どれもスネア。ハイハットは開き具合（閉・半開き・開）ごとにボウとエッジのノートがあり、ベル（60）は閉じた側にする
+const TITAN90_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(87, Snare, Head),
+    z(88, Snare, Head),
+    z(40, Snare, Rim),
+    z(48, Tom1, Head),
+    z(50, Tom1, Rim),
+    z(45, Tom2, Head),
+    z(47, Tom2, Rim),
+    z(43, Tom3, Head),
+    z(58, Tom3, Rim),
+    z(41, Tom4, Head),
+    z(39, Tom4, Rim),
+    z(42, HiHat, Bow),
+    z(22, HiHat, Edge),
+    z(60, HiHat, Bell),
+    half(86, Bow),
+    half(24, Edge),
+    open(46, Bow),
+    open(26, Edge),
+    z(44, HiHatPedal, Head),
+    z(85, HiHatPedal, Head),
+    z(49, Crash1, Bow),
+    z(55, Crash1, Edge),
+    z(61, Crash1, Bell),
+    z(57, Crash2, Bow),
+    z(52, Crash2, Edge),
+    z(62, Crash2, Bell),
+    z(51, Ride, Bow),
+    z(59, Ride, Edge),
+    z(53, Ride, Bell),
+];
+
+pub const SIMMONS_SD500: DrumModel = model(
+    "simmons-sd500",
+    "Simmons",
+    "SD500",
+    &["SD500"],
+    &["sd500"],
+    SD500_ZONES,
+    false,
+    &[Source {
+        title: "Simmons SD500 Manual",
+        url: "https://simmonsdrums.net/wp-content/uploads/2022/09/Simmons-SD500-Manual.pdf",
+    }],
+);
+
+pub const SIMMONS_TITAN50: DrumModel = model(
+    "simmons-titan50",
+    "Simmons",
+    "Titan 50",
+    &["Titan 50"],
+    &["titan50"],
+    TITAN50_ZONES,
+    false,
+    &[Source {
+        title: "Simmons Titan 50 Manual",
+        url: "https://simmonsdrums.net/wp-content/uploads/2022/09/Simmons-Titan-50-Manual.pdf",
+    }],
+);
+
+pub const SIMMONS_TITAN70: DrumModel = model(
+    "simmons-titan70",
+    "Simmons",
+    "Titan 70",
+    &["Titan 70"],
+    &["titan70"],
+    TITAN70_ZONES,
+    false,
+    &[Source {
+        title: "Simmons Titan 70 Manual",
+        url: "https://simmonsdrums.net/wp-content/uploads/2023/12/Simmons-Titan-70-Manual.pdf",
+    }],
+);
+
+pub const SIMMONS_TITAN90: DrumModel = model(
+    "simmons-titan90",
+    "Simmons",
+    "Titan 90",
+    &["Titan 90"],
+    &["titan90"],
+    TITAN90_ZONES,
+    false,
+    &[Source {
+        title: "Simmons Titan 90 Owner's Manual",
+        url: "https://simmonsdrums.net/wp-content/uploads/2026/06/Simmons-Titan-90-Owners-Manual.pdf",
+    }],
+);
+
 /// 対応している機種（一覧に出す順。メーカーごとにまとめる）。ポートの名前で探すときもこの順に見る
 pub const MODELS: &[&DrumModel] = &[
     &ROLAND_TD1,
@@ -439,6 +884,18 @@ pub const MODELS: &[&DrumModel] = &[
     &ROLAND,
     &YAMAHA_DTX402,
     &YAMAHA_DTX502,
+    &ALESIS_NITRO,
+    &ALESIS_NITRO_PRO,
+    &ALESIS_NITRO_ULTIMATE,
+    &ALESIS_NITRO_ULTIMATE_XL,
+    &EFNOTE_357,
+    &EFNOTE_MINI,
+    &MILLENIUM_MPS150X,
+    &MILLENIUM_MPS1000,
+    &SIMMONS_SD500,
+    &SIMMONS_TITAN50,
+    &SIMMONS_TITAN70,
+    &SIMMONS_TITAN90,
 ];
 
 /// 設定に書いた名前から機種
@@ -446,13 +903,19 @@ pub fn by_key(key: &str) -> Option<&'static DrumModel> {
     MODELS.iter().copied().find(|m| m.key == key)
 }
 
-/// ポートの名前から機種を選ぶ。どの機種とも合わなければ、Roland の電子ドラムらしい名前なら [`ROLAND`]、
+/// ポートの名前から機種を選ぶ（手がかりがいちばん長く合った機種）。どの機種とも合わなければ、Roland の電子ドラムらしい名前なら [`ROLAND`]、
 /// それも違えば `None`
 pub fn detect(port: &str) -> Option<&'static DrumModel> {
-    MODELS
-        .iter()
-        .copied()
-        .find(|m| m.matches_port(port))
+    let words = port_words(port);
+    let mut best: Option<(usize, &'static DrumModel)> = None;
+    for &m in MODELS {
+        if let Some(n) = m.port_match(&words)
+            && best.is_none_or(|(b, _)| n > b)
+        {
+            best = Some((n, m));
+        }
+    }
+    best.map(|(_, m)| m)
         .or_else(|| looks_roland(port).then_some(&ROLAND))
 }
 
@@ -520,6 +983,16 @@ mod tests {
             ("DTX402", "yamaha-dtx402"),
             ("Yamaha DTX452K", "yamaha-dtx402"),
             ("DTX502", "yamaha-dtx502"),
+            ("Alesis Nitro", "alesis-nitro"),
+            ("Nitro Pro", "alesis-nitro-pro"),
+            ("Alesis Nitro Ultimate XL", "alesis-nitro-ultimate-xl"),
+            ("Nitro Ultimate", "alesis-nitro-ultimate"),
+            ("EFNOTE 5", "efnote-357"),
+            ("EFNOTE mini", "efnote-mini"),
+            ("MPS-1000", "millenium-mps1000"),
+            ("Millenium MPS-150X", "millenium-mps150x"),
+            ("Simmons Titan 70", "simmons-titan70"),
+            ("SD500", "simmons-sd500"),
         ];
         for (port, key) in cases {
             assert_eq!(detect(port).map(|m| m.key), Some(key), "{port}");
@@ -554,6 +1027,17 @@ mod tests {
         assert_eq!(p.note_lane(59), Some(dtx::DrumLane::LC));
         assert_eq!(p.note_lane(35), Some(dtx::DrumLane::LBD));
         assert_eq!(p.note_lane(83), Some(dtx::DrumLane::LP));
+    }
+
+    #[test]
+    fn half_open_notes_take_either_hi_hat_lane() {
+        // Alesis・Millenium の 23 は半開きだけのノート
+        for m in [&ALESIS_NITRO, &MILLENIUM_MPS1000, &SIMMONS_TITAN50] {
+            let p = crate::input::MidiProfile::from_model(m);
+            let half = m.zones.iter().find(|z| z.hh == Hh::Half).unwrap().note;
+            assert!(p.notes[&half].hh_half, "{}", m.key);
+        }
+        assert!(EFNOTE_357.zones.iter().all(|z| z.hh != Hh::Half));
     }
 
     #[test]
