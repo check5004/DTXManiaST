@@ -124,7 +124,9 @@ fn port_words(port: &str) -> Vec<String> {
 }
 
 use Articulation::{Bell, Bow, CrossStick, Edge, Head, Rim};
-use Pad::{Aux, Crash1, Crash2, HiHat, HiHatPedal, Kick, Ride, Snare, Tom1, Tom2, Tom3, Tom4};
+use Pad::{
+    Aux, Crash1, Crash2, HiHat, HiHatPedal, Kick, LeftKick, Ride, Snare, Tom1, Tom2, Tom3, Tom4,
+};
 
 // ---------------------------------------------------------------- Roland
 
@@ -335,6 +337,93 @@ pub const ROLAND_V31: DrumModel = roland(
     ],
 );
 
+// ---------------------------------------------------------------- YAMAHA
+
+/// DTX402K・DTX432K・DTX452K の工場出荷のノート番号（MIDI Reference の「MIDI Note Numbers Assigned to Pads」）。
+/// リムを 2 つに分けて送るのは TP70S のスネアだけ。57 は KP65 の [PADsIN] につないだパッド
+const DTX402_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(37, Snare, CrossStick),
+    z(48, Tom1, Head),
+    z(47, Tom2, Head),
+    z(43, Tom3, Head),
+    z(51, Ride, Bow),
+    z(49, Crash1, Bow),
+    open(46, Bow),
+    z(42, HiHat, Bow),
+    z(44, HiHatPedal, Head),
+    // フットスプラッシュ（ペダルで鳴らす）
+    z(83, HiHatPedal, Head),
+    z(57, Crash2, Bow),
+];
+
+/// DTX502 の工場出荷のノート番号（Reference Manual の「MIDI Note Numbers Assigned to Pads」。プリセットのキット 1〜49）。
+/// クラッシュはボウが 59・エッジが 49 で、General MIDI の読み方とは違う。スネアの響き線を切ったとき（snare(off)）も
+/// スネアにする。35 はダブルバス（ハイハットのコントローラーで左のキック）。パッド 10〜12（15・16・56）は用途が
+/// 決まっていないので割り当てない
+const DTX502_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(35, LeftKick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(37, Snare, CrossStick),
+    z(31, Snare, Head),
+    z(34, Snare, Rim),
+    z(27, Snare, CrossStick),
+    z(48, Tom1, Head),
+    z(47, Tom2, Head),
+    z(43, Tom3, Head),
+    z(51, Ride, Bow),
+    z(52, Ride, Edge),
+    z(53, Ride, Bell),
+    z(59, Crash1, Bow),
+    z(49, Crash1, Edge),
+    z(55, Crash1, Bell),
+    open(46, Bow),
+    open(78, Edge),
+    open(85, Bell),
+    z(42, HiHat, Bow),
+    z(79, HiHat, Edge),
+    z(86, HiHat, Bell),
+    z(44, HiHatPedal, Head),
+    z(83, HiHatPedal, Head),
+    z(57, Crash2, Bow),
+];
+
+pub const YAMAHA_DTX402: DrumModel = DrumModel {
+    key: "yamaha-dtx402",
+    maker: "YAMAHA",
+    name: "DTX402",
+    kits: &["DTX402K", "DTX432K", "DTX452K"],
+    ports: &["dtx402", "dtx402k", "dtx432k", "dtx452k"],
+    zones: DTX402_ZONES,
+    hh_pedal_cc: 4,
+    choke_by_aftertouch: true,
+    tested: false,
+    sources: &[Source {
+        title: "DTX402K DTX432K DTX452K MIDI Reference",
+        url: "https://data.yamaha.com/files/download/other_assets/8/1181128/dtx402k_432k_452k_en_rm_a0.pdf",
+    }],
+};
+
+pub const YAMAHA_DTX502: DrumModel = DrumModel {
+    key: "yamaha-dtx502",
+    maker: "YAMAHA",
+    name: "DTX502",
+    kits: &["DTX522K", "DTX532K", "DTX542K", "DTX562K", "DTX582K"],
+    ports: &["dtx502"],
+    zones: DTX502_ZONES,
+    hh_pedal_cc: 4,
+    choke_by_aftertouch: true,
+    tested: false,
+    sources: &[Source {
+        title: "DTX502 Reference Manual",
+        url: "https://data.yamaha.com/files/download/other_assets/9/329779/dtx502_en_rm_a0.pdf",
+    }],
+};
+
 /// 対応している機種（一覧に出す順。メーカーごとにまとめる）。ポートの名前で探すときもこの順に見る
 pub const MODELS: &[&DrumModel] = &[
     &ROLAND_TD1,
@@ -348,6 +437,8 @@ pub const MODELS: &[&DrumModel] = &[
     &ROLAND_V51,
     &ROLAND_V71,
     &ROLAND,
+    &YAMAHA_DTX402,
+    &YAMAHA_DTX502,
 ];
 
 /// 設定に書いた名前から機種
@@ -426,13 +517,43 @@ mod tests {
             ("VAD706", "roland"),
             ("SPD-SX PRO", "roland"),
             ("TD-30", "roland"),
+            ("DTX402", "yamaha-dtx402"),
+            ("Yamaha DTX452K", "yamaha-dtx402"),
+            ("DTX502", "yamaha-dtx502"),
         ];
         for (port, key) in cases {
             assert_eq!(detect(port).map(|m| m.key), Some(key), "{port}");
         }
-        for port in ["Finger Drum Pad", "USB MIDI Interface", "V5 Port", "TD1X"] {
+        for port in [
+            "Finger Drum Pad",
+            "USB MIDI Interface",
+            "V5 Port",
+            "TD1X",
+            "DTX-PRO",
+        ] {
             assert_eq!(detect(port).map(|m| m.key), None, "{port}");
         }
+    }
+
+    #[test]
+    fn yamaha_reads_its_own_cymbal_notes() {
+        // DTX502 のクラッシュはボウが 59・エッジが 49（General MIDI の読み方だと 59 はライドのエッジ）
+        assert_eq!(
+            YAMAHA_DTX502.zone(59).map(|z| (z.pad, z.articulation)),
+            Some((Crash1, Bow))
+        );
+        assert_eq!(
+            YAMAHA_DTX502.zone(49).map(|z| (z.pad, z.articulation)),
+            Some((Crash1, Edge))
+        );
+        assert_eq!(YAMAHA_DTX502.zone(52).map(|z| z.pad), Some(Ride));
+        assert_eq!(YAMAHA_DTX502.zone(78).map(|z| z.hh), Some(Hh::Open));
+        assert_eq!(YAMAHA_DTX502.zone(79).map(|z| z.hh), Some(Hh::Closed));
+        assert_eq!(YAMAHA_DTX402.zone(83).map(|z| z.pad), Some(HiHatPedal));
+        let p = crate::input::MidiProfile::from_model(&YAMAHA_DTX502);
+        assert_eq!(p.note_lane(59), Some(dtx::DrumLane::LC));
+        assert_eq!(p.note_lane(35), Some(dtx::DrumLane::LBD));
+        assert_eq!(p.note_lane(83), Some(dtx::DrumLane::LP));
     }
 
     #[test]

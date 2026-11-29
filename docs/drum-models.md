@@ -52,19 +52,29 @@ TD-1 に無いタム 4 と AUX は、V51 の実機の並びです。
 どの資料も TD-1 Owner's Manual の表（Note numbers (default)）と合わせて使っています。
 TD-11・TD-15・TD-25・TD-30 などは、まだ機種を分けていません（TD-11・TD-15・TD-30 は製品のページに資料の PDF が見つからない）。これらの音源では「V-Drums」を選んでください。
 
+## YAMAHA
+
+YAMAHA は機種ごとに既定のノート番号が違います（たとえば DTX502 のクラッシュはボウが 59・エッジが 49 で、General MIDI の読み方だと 59 はライドのエッジになる）。
+ハイハットの開き具合はコントロールチェンジ 4（Foot Controller）、チョークはポリフォニック・アフタータッチです。
+
+| 機種 | セット | 資料 | 状態 |
+| --- | --- | --- | --- |
+| DTX402 | DTX402K・DTX432K・DTX452K | [DTX402K DTX432K DTX452K MIDI Reference](https://data.yamaha.com/files/download/other_assets/8/1181128/dtx402k_432k_452k_en_rm_a0.pdf) | BETA |
+| DTX502 | DTX522K・DTX532K・DTX542K・DTX562K・DTX582K | [DTX502 Reference Manual](https://data.yamaha.com/files/download/other_assets/9/329779/dtx502_en_rm_a0.pdf) | BETA |
+
+- DTX402: フットスプラッシュ（83）は左のペダル（LP）に、KP65 の [PADsIN] につないだパッド（57）は右のシンバル（CY）にしています。
+- DTX502: スネアの響き線を切ったとき（31・34・27）もスネア、ダブルバス（35）は左のバスドラム（LBD）にしています。パッド 10〜12（15・16・56）は用途が決まっていないので割り当てていません。プリセットのキット 50（GM Kit）はライドのエッジなどの番号が違うので、そのキットで遊ぶときは General MIDI を選んでください。
+- FGDP-30・FGDP-50: 工場出荷の Trigger の設定（Normal Tx）は General MIDI の並びです。General MIDI を選んでください。
+- DTX700・DTX900・DTX-PRO・DTX-PROX: ノート番号がキットごとの設定で、既定の表がありません。General MIDI を選び、合わないパッドは「パッドとキーの割り当て」で直してください。
+
 ## これから対応する機種
 
 順に、メーカーごとにまとめて足します。資料でノート番号を決めきれない機種は、推測では入れず、ここにわけを書きます。
 
 | メーカー | 機種 | 資料 | 予定 |
 | --- | --- | --- | --- |
-| YAMAHA | DTX402 系（DTX402K・432K・452K） | Reference Manual に既定の表あり | 次に対応 |
-| YAMAHA | DTX502 | Reference Manual に既定の表あり（クラッシュのボウ 59・エッジ 49 など、General MIDI と違う） | 次に対応 |
-| YAMAHA | DTX700 / DTX900 | Data List を確かめる | 次に確かめる |
-| YAMAHA | DTX-PRO / DTX-PROX | 既定の表が無い（キットごとに決める） | 決めきれない |
-| YAMAHA | FGDP-30 / FGDP-50 | Data List を確かめる | 次に確かめる |
-| Alesis | Nitro・Nitro Pro・Nitro Ultimate・Nitro Ultimate XL | User Guide に表あり（ハイハットの半開きは 23 など） | そのあとに対応 |
-| EFNOTE | EFNOTE 3 / 5 / 7・EFNOTE mini | Reference Guide に表あり | そのあとに対応 |
-| ATV | aD5 | Reference Guide を確かめる | そのあとに確かめる |
-| Millenium | MPS-150X・MPS-1000 など | 取扱説明書に表あり（MPS-450・MPS-850 は確かめる） | 最後に対応 |
+| Alesis | Nitro・Nitro Pro・Nitro Ultimate・Nitro Ultimate XL | User Guide に表あり（ハイハットの半開きは 23 など） | 次に対応 |
+| EFNOTE | EFNOTE 3 / 5 / 7・EFNOTE mini | Reference Guide に表あり | 次に対応 |
+| ATV | aD5 | Reference Guide を確かめる | 次に確かめる |
+| Millenium | MPS-150X・MPS-1000 など | 取扱説明書に表あり（MPS-450・MPS-850 は確かめる） | そのあとに対応 |
 | Donner | DED-100・DED-200 | 取扱説明書にノート番号の表が無い | 決めきれない |

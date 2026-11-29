@@ -5458,7 +5458,7 @@ mod tests {
             .filter(|r| r.ctl == Ctl::Heading)
             .map(|r| r.name.as_str())
             .collect();
-        assert_eq!(headings, ["Roland", "そのほか"]);
+        assert_eq!(headings, ["Roland", "YAMAHA", "そのほか"]);
         let v51 = list.iter().find(|r| r.name == "V51").unwrap();
         assert_eq!(v51.beta, Beta::None);
         let last: Vec<&str> = list.iter().rev().take(2).map(|r| r.name.as_str()).collect();
