@@ -1,6 +1,7 @@
 //! 選曲の左上（ジャケットの左）に出す、選んでいる譜面のスコアのランキング（見本の案 A、2026-11-27）。
 //! いつも上位 5 件を出し、行をクリックするか、V で板に入って ↑↓ と Enter で選ぶと、リプレイの残っている
 //! 記録を再生する。パッドでは操作しない（ドラムで遊ぶ人はここを使わない想定、ユーザーの決め）。
+//! 遊んだあとは、そのプレイ（今回）の行を光らせる。5 位より下なら一番下の枠に固定して出す（2026-11-29）。
 
 use std::path::{Path, PathBuf};
 
@@ -30,6 +31,10 @@ const ORANGE: Color32 = Color32::from_rgb(0xFF, 0xB8, 0x40);
 const GOLD: Color32 = Color32::from_rgb(255, 210, 58);
 const PLAYABLE: Color32 = Color32::from_rgb(125, 240, 181);
 const NO_REPLAY: Color32 = Color32::from_rgb(90, 86, 110);
+/// 今回のプレイの行（選曲の画面の黄緑に合わせる）
+const LATEST: Color32 = Color32::from_rgb(166, 232, 64);
+const LATEST_FILL: Color32 = Color32::from_rgb(30, 38, 22);
+const LATEST_HOVER: Color32 = Color32::from_rgb(42, 54, 30);
 
 /// ランキングの操作（キーボード）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +64,10 @@ pub struct Ranking {
     top: usize,
     /// マウスが乗っている行
     hover: Option<usize>,
+    /// 最後に遊んだプレイ（セッションの番号）。この譜面のランキングに入っていれば、その行を光らせる
+    latest: Option<i64>,
+    /// `latest` が変わってから、まだランキングを読んでいない（読んだら選ぶ行をその行にする）
+    latest_fresh: bool,
 }
 
 impl Ranking {
@@ -83,6 +92,19 @@ impl Ranking {
         self.loaded = false;
     }
 
+    /// 遊び終えたプレイ（残したセッションの番号）を覚える。次に遊ぶか、アプリを閉じるまで光らせる。
+    /// ランキングに入らないプレイ（練習など）なら、前に覚えたプレイも光らせない
+    pub fn set_latest(&mut self, session: Option<i64>) {
+        self.latest = session;
+        self.latest_fresh = true;
+        self.loaded = false;
+    }
+
+    /// 最後に遊んだプレイ（セッションの番号）
+    pub fn latest(&self) -> Option<i64> {
+        self.latest
+    }
+
     /// 譜面 `chart` のランキングにする。同じ譜面を読み直すときは選んでいる行を残す。
     /// `chart_hash` は今の譜面の中身（読めなければ None）
     pub fn load(
@@ -104,6 +126,13 @@ impl Ranking {
         self.entries = entries;
         self.cursor = self.cursor.min(self.entries.len().saturating_sub(1));
         self.top = self.top.min(self.entries.len().saturating_sub(ROWS));
+        // 遊んで戻ったときは一番上から見せ、V で入ったら今回の行を選んでいるようにする
+        if std::mem::take(&mut self.latest_fresh)
+            && let Some(i) = self.latest_index()
+        {
+            self.cursor = i;
+            self.top = 0;
+        }
         self.chart = chart;
         self.level = level;
         self.loaded = true;
@@ -158,10 +187,39 @@ impl Ranking {
 
     /// 選んでいる行が見えるように送る
     fn follow(&mut self) {
+        let latest = self.latest_index();
+        if latest == Some(self.cursor) && self.pinned().is_some() {
+            return;
+        }
+        // 今回の行がもっと下にあれば、一番下の枠はその行に使う
+        let rows = if latest.is_some_and(|i| i > self.cursor) {
+            ROWS - 1
+        } else {
+            ROWS
+        };
         if self.cursor < self.top {
             self.top = self.cursor;
-        } else if self.cursor >= self.top + ROWS {
-            self.top = self.cursor + 1 - ROWS;
+        } else if self.cursor >= self.top + rows {
+            self.top = self.cursor + 1 - rows;
+        }
+    }
+
+    /// 今回のプレイの行（この譜面のランキングに入っていなければ None）
+    fn latest_index(&self) -> Option<usize> {
+        let id = self.latest?;
+        self.entries.iter().position(|e| e.entry.session_id == id)
+    }
+
+    /// 一番下の枠に固定して出す、今回のプレイの行（見せている範囲より下にあるとき）
+    fn pinned(&self) -> Option<usize> {
+        self.latest_index().filter(|&i| i >= self.top + ROWS)
+    }
+
+    /// 枠 `slot`（上から 0..ROWS）に出す行
+    fn slot_index(&self, slot: usize) -> Option<usize> {
+        match self.pinned() {
+            Some(i) if slot == ROWS - 1 => Some(i),
+            _ => Some(self.top + slot).filter(|&i| i < self.entries.len()),
         }
     }
 
@@ -186,10 +244,13 @@ impl Ranking {
         if !self.contains(p) || !(X + 8.0..X + W - 8.0).contains(&p.x) || p.y < ROW_Y {
             return None;
         }
-        let row = ((p.y - ROW_Y) / ROW_H) as usize;
-        let inside = p.y - ROW_Y - row as f32 * ROW_H < ROW_H - 6.0;
-        let i = self.top + row;
-        (row < ROWS && inside && i < self.entries.len()).then_some(i)
+        let slot = ((p.y - ROW_Y) / ROW_H) as usize;
+        let inside = p.y - ROW_Y - slot as f32 * ROW_H < ROW_H - 6.0;
+        if slot < ROWS && inside {
+            self.slot_index(slot)
+        } else {
+            None
+        }
     }
 
     /// マウス：乗っている行を光らせ、押した行を再生する。返すのは鳴らす音と再生する記録
@@ -210,8 +271,13 @@ impl Ranking {
     pub fn scroll(&mut self, lines: i32) {
         let last = self.entries.len().saturating_sub(ROWS);
         self.top = self.top.saturating_add_signed(-lines as isize).min(last);
-        if self.focus {
-            self.cursor = self.cursor.clamp(self.top, self.top + ROWS - 1);
+        if self.focus && self.pinned() != Some(self.cursor) {
+            let rows = if self.pinned().is_some() {
+                ROWS - 1
+            } else {
+                ROWS
+            };
+            self.cursor = self.cursor.clamp(self.top, self.top + rows - 1);
         }
     }
 
@@ -270,14 +336,31 @@ impl Ranking {
             );
             return;
         }
-        for (row, i) in (self.top..self.entries.len()).take(ROWS).enumerate() {
-            self.draw_row(c, g, i, ROW_Y + row as f32 * ROW_H);
+        for slot in 0..ROWS {
+            if let Some(i) = self.slot_index(slot) {
+                self.draw_row(c, g, i, ROW_Y + slot as f32 * ROW_H);
+            }
         }
         let n = self.entries.len();
         if self.top > 0 {
             ui::triangle(c, X + W / 2.0, ROW_Y - 5.0, 8.0, -2, ui::MUTED);
         }
-        if self.top + ROWS < n {
+        // 下にまだ行がある印。今回の行を固定しているときは、その上（あいだを飛ばしている）にも
+        let more_below = match self.pinned() {
+            Some(i) => {
+                ui::triangle(
+                    c,
+                    X + W / 2.0,
+                    ROW_Y + (ROWS - 1) as f32 * ROW_H - 2.0,
+                    8.0,
+                    2,
+                    ui::MUTED,
+                );
+                i + 1 < n
+            }
+            None => self.top + ROWS < n,
+        };
+        if more_below {
             ui::triangle(
                 c,
                 X + W / 2.0,
@@ -312,13 +395,21 @@ impl Ranking {
     fn draw_row(&self, c: &Canvas, g: &mut Gfx, i: usize, y: f32) {
         let e = &self.entries[i];
         let (x0, w, h) = (X + 8.0, W - 16.0, ROW_H - 6.0);
-        if self.focus && i == self.cursor {
-            ui::round_fill(c, x0, y, w, h, 6.0, Color32::from_rgb(34, 30, 48));
+        let latest = self.latest == Some(e.entry.session_id);
+        let hovered = self.hover == Some(i);
+        let chosen = self.focus && i == self.cursor;
+        let fill = match (latest, chosen, hovered) {
+            (true, _, true) => LATEST_HOVER,
+            (true, _, false) => LATEST_FILL,
+            (false, true, _) => Color32::from_rgb(34, 30, 48),
+            (false, false, true) => Color32::from_rgb(36, 33, 52),
+            (false, false, false) => Color32::from_rgb(18, 17, 28),
+        };
+        ui::round_fill(c, x0, y, w, h, 6.0, fill);
+        if chosen {
             ui::round_frame(c, x0, y, w, h, 6.0, 2.0, ORANGE);
-        } else if self.hover == Some(i) {
-            ui::round_fill(c, x0, y, w, h, 6.0, Color32::from_rgb(36, 33, 52));
-        } else {
-            ui::round_fill(c, x0, y, w, h, 6.0, Color32::from_rgb(18, 17, 28));
+        } else if latest {
+            ui::round_frame(c, x0, y, w, h, 6.0, 1.5, LATEST);
         }
         let mid = y + h / 2.0;
         let place = i + 1;
@@ -366,11 +457,17 @@ impl Ranking {
                 130.0,
             );
         }
-        if let Some((tag, color)) = self.tag(i) {
+        // 札は今回の印を上に、ほかの札はその下に
+        let tags = latest
+            .then_some((t("Latest", "今回"), LATEST))
+            .into_iter()
+            .chain(self.tag(i));
+        for (k, (tag, color)) in tags.enumerate() {
             let style = ui::bold(11.0, Color32::from_rgb(24, 18, 30));
             let tw = ui::text_width(g, tag, &style) + 12.0;
-            ui::round_fill(c, X + 182.0, mid - 18.0, tw, 17.0, 8.5, color);
-            ui::text_center(c, g, tag, X + 182.0 + tw / 2.0, mid - 17.0, &style, tw);
+            let ty = mid - 18.0 + k as f32 * 19.0;
+            ui::round_fill(c, X + 182.0, ty, tw, 17.0, 8.5, color);
+            ui::text_center(c, g, tag, X + 182.0 + tw / 2.0, ty + 1.0, &style, tw);
         }
         let play = if e.replay { PLAYABLE } else { NO_REPLAY };
         ui::triangle(c, X + W - 30.0, mid, 13.0, 1, play);
@@ -509,6 +606,96 @@ mod tests {
         assert_eq!(r.top, 2);
         r.scroll(9);
         assert_eq!(r.top, 0);
+    }
+
+    #[test]
+    fn the_latest_play_is_marked_in_the_top_five() {
+        let mut r = Ranking::default();
+        r.set_latest(Some(3));
+        assert!(!r.is_for(Some(Path::new("a.dtx"))));
+        r.load(
+            Some("a.dtx".into()),
+            "MASTER".into(),
+            (0..8).map(|i| entry(i, true, Some(1))).collect(),
+            Some(1),
+        );
+        // 5 位までに入っていれば、並びはそのままで、V で入るとその行を選んでいる
+        assert_eq!(r.latest_index(), Some(3));
+        assert_eq!(r.pinned(), None);
+        assert_eq!(
+            (0..ROWS).map(|s| r.slot_index(s)).collect::<Vec<_>>(),
+            [0, 1, 2, 3, 4].map(Some)
+        );
+        r.toggle_focus();
+        assert_eq!(r.input(RankInput::Decide), (Some(Se::Decide), Some(3)));
+        // 読み直しても選んでいる行は動かさない
+        r.input(RankInput::Up);
+        r.invalidate();
+        r.load(
+            Some("a.dtx".into()),
+            "MASTER".into(),
+            (0..8).map(|i| entry(i, true, Some(1))).collect(),
+            Some(1),
+        );
+        assert_eq!(r.cursor, 2);
+        // ランキングに入らないプレイ（練習など）を遊んだら、もう光らせない
+        r.set_latest(Some(99));
+        r.load(
+            Some("a.dtx".into()),
+            "MASTER".into(),
+            (0..8).map(|i| entry(i, true, Some(1))).collect(),
+            Some(1),
+        );
+        assert_eq!((r.latest_index(), r.pinned()), (None, None));
+    }
+
+    #[test]
+    fn the_latest_play_below_the_top_five_is_pinned_to_the_last_slot() {
+        let mut r = Ranking::default();
+        r.set_latest(Some(11));
+        r.load(
+            Some("a.dtx".into()),
+            "MASTER".into(),
+            (0..20).map(|i| entry(i, true, Some(1))).collect(),
+            Some(1),
+        );
+        // 上の 4 行と、一番下の枠に今回（12 位）
+        assert_eq!(r.pinned(), Some(11));
+        assert_eq!(
+            (0..ROWS).map(|s| r.slot_index(s)).collect::<Vec<_>>(),
+            [0, 1, 2, 3, 11].map(Some)
+        );
+        // 一番下の枠をクリックすると今回のリプレイ
+        let last = pos2(X + 100.0, ROW_Y + (ROWS - 1) as f32 * ROW_H + 20.0);
+        assert_eq!(r.mouse(None, Some(last)), (Some(Se::Decide), Some(11)));
+        // V で入ると今回の行。↑ でその上の順位へ送り、今回の行は並びの中に入る
+        r.toggle_focus();
+        assert_eq!(r.cursor, 11);
+        r.input(RankInput::Up);
+        assert_eq!((r.cursor, r.top, r.pinned()), (10, 7, None));
+        // ↑ を続けても選んでいる行は見えている
+        r.input(RankInput::Up);
+        r.input(RankInput::Up);
+        r.input(RankInput::Up);
+        r.input(RankInput::Up);
+        assert_eq!((r.cursor, r.top), (6, 6));
+        assert_eq!(r.pinned(), Some(11));
+        assert_eq!(r.slot_index(3), Some(9));
+        // 一番上へ回ると、また 4 行と今回
+        for _ in 0..6 {
+            r.input(RankInput::Up);
+        }
+        assert_eq!((r.cursor, r.top, r.pinned()), (0, 0, Some(11)));
+        for _ in 0..4 {
+            r.input(RankInput::Down);
+        }
+        // 4 行目の次は 1 つ送る（今回の枠は残す）
+        assert_eq!((r.cursor, r.top, r.pinned()), (4, 1, Some(11)));
+        assert_eq!(r.slot_index(3), Some(4));
+        // 今回より下までホイールで送ると固定しない
+        r.scroll(-20);
+        assert_eq!((r.top, r.pinned()), (15, None));
+        assert_eq!(r.cursor, 15);
     }
 
     #[test]

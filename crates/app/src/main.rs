@@ -2001,11 +2001,17 @@ impl App {
             return;
         }
         let (entries, hash, level) = match &chart {
-            Some(path) => (
-                self.history.ranking(path, RANKING_LIMIT),
-                std::fs::read(path).ok().map(|b| records::hash_bytes(&b)),
-                self.songs.chart_label(path),
-            ),
+            Some(path) => {
+                // 今回のプレイが下の方の順位でも、そこまでは読む（ランキングの一番下の枠に出す）
+                let latest = self.ranking.latest();
+                let place = latest.and_then(|id| self.history.ranking_place(path, id));
+                (
+                    self.history
+                        .ranking(path, RANKING_LIMIT.max(place.unwrap_or(0))),
+                    std::fs::read(path).ok().map(|b| records::hash_bytes(&b)),
+                    self.songs.chart_label(path),
+                )
+            }
             None => (Vec::new(), None, String::new()),
         };
         self.ranking.load(chart, level, entries, hash);
@@ -2185,6 +2191,8 @@ impl App {
         let session = self
             .history
             .save(p, Some(play_score(&finish, cleared)), end_ms);
+        // 選曲に戻ったら、ランキングに今回のプレイを出す
+        self.ranking.set_latest(session);
         let stats = self.history.chart_stats();
         // New Record と前回のベストのバーは、今回より前のプレイと比べる。自動で叩くレーンがあるときと、
         // 早送りか巻き戻しをしたときは比べない
@@ -2274,7 +2282,8 @@ impl App {
         if let Screen::Play(p, view) = &self.screen {
             let now = view.frozen_ms().unwrap_or_else(|| p.now_ms());
             let finish = view.finish(p, now);
-            self.history.save(p, Some(play_score(&finish, false)), now);
+            let session = self.history.save(p, Some(play_score(&finish, false)), now);
+            self.ranking.set_latest(session);
             self.songs.set_stats(self.history.chart_stats());
         }
     }
