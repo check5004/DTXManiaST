@@ -85,6 +85,7 @@ mod update_view;
 mod window_mode;
 mod xa;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -92,7 +93,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use dtx::DrumLane;
-use engine::input::{InputEvent, MidiMessage, MidiProfile, Normalizer};
+use engine::input::{InputEvent, MidiMessage, MidiProfile, Normalizer, PedalHold};
 use i18n::{t, tf};
 use inputs::MidiMonitor;
 use winit::application::ApplicationHandler;
@@ -504,6 +505,10 @@ struct App {
     menu_inputs: Vec<Normalizer>,
     /// キーボードの割り当て（設定から作る）
     keys: Vec<(KeyCode, DrumLane)>,
+    /// ハイハットのペダルを踏んでいるか（MIDI のポートごと。演奏の画面で左ペダルの絵を沈めたままにする）
+    pedals: Vec<PedalHold>,
+    /// 押しているキー（LP のキーを押している間は、左ペダルの絵を沈めたままにする）
+    held_keys: HashSet<KeyCode>,
     /// 届いた MIDI の見張り（設定の画面に出す最後の打撃と、ログ）
     monitor: MidiMonitor,
     /// MIDI の機器がつながったか外れたかを最後に調べた時刻
@@ -803,6 +808,8 @@ impl App {
             message: None,
             menu_inputs,
             keys,
+            pedals: Vec::new(),
+            held_keys: HashSet::new(),
             monitor: MidiMonitor::default(),
             ports_checked: Instant::now(),
             last_hh_us: None,
@@ -1599,6 +1606,17 @@ impl App {
     fn refresh_pads(&mut self) {
         self.menu_inputs = inputs::normalizers(&self.config, self.ports());
         self.keys = inputs::keyboard_map(&self.config);
+        // ポートの並びや割り当てが変わったかもしれないので、ペダルは次に動いたときから読み直す
+        self.pedals.clear();
+    }
+
+    /// 左ペダルを踏み続けているか（ハイハットのペダルを踏んでいる機器がある、LP のキーを押している）
+    fn lp_held(&self) -> bool {
+        self.pedals.iter().any(PedalHold::down)
+            || self
+                .held_keys
+                .iter()
+                .any(|&k| self.key_lane(k) == Some(DrumLane::LP))
     }
 
     /// MIDI のポート（開いていないものも）
@@ -2311,6 +2329,17 @@ impl App {
                             m,
                             self.menu_inputs.get(raw.port).map(Normalizer::profile),
                         );
+                        // ハイハットのペダルは、どの画面にいても追う（踏んだまま演奏を始めても沈めて見せる）
+                        if let Some(v) = self
+                            .menu_inputs
+                            .get(raw.port)
+                            .and_then(|n| n.pedal_value(m))
+                        {
+                            if self.pedals.len() <= raw.port {
+                                self.pedals.resize(raw.port + 1, PedalHold::default());
+                            }
+                            self.pedals[raw.port].feed(v);
+                        }
                     }
                     (raw, msgs)
                 })
@@ -2416,9 +2445,12 @@ impl App {
         let mut quit_at = None;
         // 練習で 1 周叩かなかった（一時停止の板を出す）
         let mut rested = false;
+        let lp_held = self.lp_held();
         if let Screen::Play(play, view) = &mut self.screen
             && !closing
         {
+            // 踏んでいる間は左ペダルを沈めたままにする（リプレイは記録どおりに叩くので、今の足は見せない）
+            view.hold_pad(DrumLane::LP, lp_held && play.replay().is_none());
             if view.frozen_ms().is_some() {
                 // STAGE FAILED の途中は譜面を進めない
                 failed_out = view.failure_done();
@@ -4994,6 +5026,13 @@ impl ApplicationHandler for App {
             WindowEvent::HoveredFileCancelled => self.drop_hover.clear(),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
+                // 押しているキー（LP のキーを押している間は、左ペダルの絵を沈めたままにする）
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    match event.state {
+                        ElementState::Pressed => self.held_keys.insert(code),
+                        ElementState::Released => self.held_keys.remove(&code),
+                    };
+                }
                 if event.state == ElementState::Pressed
                     && let PhysicalKey::Code(code) = event.physical_key
                 {
@@ -5042,7 +5081,13 @@ impl ApplicationHandler for App {
                 self.redraw();
                 self.after_frame();
             }
-            WindowEvent::Focused(focused) => self.focused = focused,
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                // ほかの窓へ移ると、離したキーが届かないことがある
+                if !focused {
+                    self.held_keys.clear();
+                }
+            }
             _ => {}
         }
         if self.quit {
