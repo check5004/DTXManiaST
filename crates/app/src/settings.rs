@@ -137,6 +137,8 @@ pub const BACKGROUND_FPS: &str = "background_fps";
 /// FPS と遅延の表示（このアプリで足したもの。並びは [`crate::perf::Mode`] と同じ）
 pub const MONITOR: &str = "monitor";
 pub const AUTO_SAVE_RESULT: &str = "auto_save_result";
+/// 小さな更新（版の最後の数だけが上がるもの）も知らせる（[`crate::update`]）
+pub const SMALL_UPDATES: &str = "small_updates";
 
 /// ゲージの減り方（MISS の減りにかける数を選ぶ）
 pub const DAMAGE_LEVEL: &str = "damage_level";
@@ -1269,6 +1271,18 @@ pub const ALL: &[Def] = &[
         117,
         PEDAL_HIT_DESC,
     ),
+    Def {
+        key: SMALL_UPDATES,
+        group: Group::App,
+        section: EMPTY,
+        name: tr("Include Small Updates", "小さなアップデートも知らせる"),
+        kind: Kind::Toggle { default: false },
+        desc: tr(
+            "When ON, you're also told about small updates that only change the last number (like 0.15.3 → 0.15.4). With Automatic, they're downloaded.\nWhen OFF, only bigger ones (like 0.15 → 0.16).\nCheck for Updates always includes small updates.",
+            "ON にすると、最後の数だけが上がる小さなアップデート（0.15.3 → 0.15.4 など）も知らせます（「自動」ならダウンロードします）。\nOFF なら、1 つ目か 2 つ目の数が上がる大きなアップデート（0.15 → 0.16 など）だけを知らせます。\n「アップデートを確認」では、いつも小さなものも探します。",
+        ),
+        in_play: false,
+    },
 ];
 
 /// キーの項目。表に無いキーはプログラムの誤り

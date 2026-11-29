@@ -787,7 +787,10 @@ impl App {
         let keys = inputs::keyboard_map(&config);
         let history = History::open();
         songs.set_stats(history.chart_stats());
-        let updater = update::Updater::start(config.update_mode());
+        let updater = update::Updater::start(
+            config.update_mode(),
+            config.settings.flag(settings::SMALL_UPDATES),
+        );
         let mut title = TitleView::new();
         // 前と違う版で起動したら（更新したら）、タイトルで知らせる
         if let Some(previous) = config.remember_version(update::current_version()) {
@@ -1079,6 +1082,7 @@ impl App {
             &self.monitor,
             &self.songs,
             &self.monitor_list,
+            &self.updater,
         );
         info.import = Some(self.import.info());
         config_view::rows(config_view::Page::Cat(config_view::Cat::App), &info)
@@ -1190,6 +1194,8 @@ impl App {
         i18n::set_lang(self.config.lang());
         apply_volumes(&self.config);
         self.updater.set_mode(self.config.update_mode());
+        self.updater
+            .set_small(self.config.settings.flag(settings::SMALL_UPDATES));
         self.reopen_midi();
         if songs_changed {
             self.songs.rescan(self.config.song_dirs.clone());
@@ -1328,6 +1334,7 @@ impl App {
             &self.monitor,
             &self.songs,
             &self.monitor_list,
+            &self.updater,
         );
         if info.devices.is_empty() {
             rows.push(("MIDI".to_owned(), t("No devices", "機器なし").to_owned()));
@@ -2601,12 +2608,22 @@ impl App {
 
     /// タイトルの「更新」の行を決めた（落とし始める、もう一度落とす、再起動して入れ替える）
     fn title_update(&mut self) {
+        if self.start_update() {
+            self.sfx.play(Se::Decide);
+        }
+    }
+
+    /// 見つけてある新しい版を落とし始める（落とせなかったあとなら、もう一度）。落とし終えていれば
+    /// 再起動して入れ替える。何かしたら true
+    fn start_update(&mut self) -> bool {
         if self.updater.download() {
-            self.sfx.play(Se::Decide);
+            true
         } else if let Some(v) = self.updater.request_restart() {
-            self.sfx.play(Se::Decide);
             self.sfx.stop_title();
             self.applying = Some((v, Instant::now()));
+            true
+        } else {
+            false
         }
     }
 
@@ -2658,6 +2675,7 @@ impl App {
             &self.monitor,
             &self.songs,
             &self.monitor_list,
+            &self.updater,
         );
         info.timing = self.timing.as_ref().map(SongTiming::info);
         info.import = Some(self.import.info());
@@ -2784,6 +2802,7 @@ impl App {
             &self.monitor,
             &self.songs,
             &self.monitor_list,
+            &self.updater,
         );
         info.song = self.songs.selected_chart().is_some();
         info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -3130,6 +3149,10 @@ impl App {
                 if settings::VOLUMES.contains(&key) {
                     apply_volumes(&self.config);
                 }
+                if key == settings::SMALL_UPDATES {
+                    self.updater
+                        .set_small(self.config.settings.flag(settings::SMALL_UPDATES));
+                }
                 self.config.save();
             }
             ItemId::Practice(d) => {
@@ -3274,6 +3297,14 @@ impl App {
                     ));
                 }
             },
+            // 新しい版が無ければ確かめ、見つけてあれば落とし、落とし終えていれば再起動して入れ替える
+            ItemId::CheckUpdate => {
+                if self.updater.status() == &update::Status::Idle {
+                    self.updater.check_now();
+                } else {
+                    self.start_update();
+                }
+            }
             ItemId::Version => {
                 if self.config.developer {
                     self.config_toast(
@@ -4693,6 +4724,7 @@ impl App {
                     &self.monitor,
                     &self.songs,
                     &self.monitor_list,
+                    &self.updater,
                 );
                 info.timing = self.timing.as_ref().map(SongTiming::info);
                 info.import = Some(self.import.info());
@@ -4748,6 +4780,7 @@ impl App {
                         &self.monitor,
                         &self.songs,
                         &self.monitor_list,
+                        &self.updater,
                     );
                     info.song = self.songs.selected_chart().is_some();
                     info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -4793,6 +4826,7 @@ impl App {
                         &self.monitor,
                         &self.songs,
                         &self.monitor_list,
+                        &self.updater,
                     );
                     info.play = Some(play_pos(play));
                     info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -4855,6 +4889,7 @@ fn config_info<'a>(
     monitor: &MidiMonitor,
     songs: &SongList,
     monitors: &'a [window_mode::MonitorInfo],
+    updater: &update::Updater,
 ) -> ConfigInfo<'a> {
     let ports = midi.as_ref().map_or(&[][..], |m| m.ports.as_slice());
     let profiles = inputs::profiles(config, ports);
@@ -4890,6 +4925,7 @@ fn config_info<'a>(
         monitors,
         import: None,
         kit: None,
+        update: updater.view(),
     }
 }
 
