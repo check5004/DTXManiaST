@@ -6,6 +6,11 @@ set -euo pipefail
 tag=$1
 sha=$2
 export GH_REPO=${GH_REPO:-$GITHUB_REPOSITORY}
+# リリースの名前。1.0 になるまで（メジャーが 0 の間）は BETA を付ける（タグは v0.15.3 のまま）
+title="DTXmaniaNXT $tag"
+if [[ $tag =~ ^v0\. ]]; then
+  title="$title BETA"
+fi
 
 if gh release view "$tag" > /dev/null 2>&1; then
   gh release upload "$tag" dist/* --clobber
@@ -16,10 +21,10 @@ if gh release view "$tag" > /dev/null 2>&1; then
     echo
     gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$tag" --jq .body
   } > notes-full.md
-  gh release edit "$tag" --notes-file notes-full.md
+  gh release edit "$tag" --title "$title" --notes-file notes-full.md
 else
   # --generate-notes はこのリリースまでに入った PR の一覧を notes.md の後ろに足す
-  gh release create "$tag" dist/* --target "$sha" --title "DTXmaniaNXT $tag" \
+  gh release create "$tag" dist/* --target "$sha" --title "$title" \
     --notes-file notes.md --generate-notes
 fi
 gh release view "$tag"

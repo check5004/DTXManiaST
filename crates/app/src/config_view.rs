@@ -40,6 +40,7 @@ use crate::takeover::{self, Part};
 use crate::text::Style;
 use crate::title_view::draw_scanning;
 use crate::update::UpdateMode;
+use crate::version;
 use crate::window_mode::{self, MonitorInfo};
 use i18n::{Lang, Tr, count, t, tf, tr};
 
@@ -1209,6 +1210,24 @@ pub const LANES: [DrumLane; 12] = {
     lanes
 };
 
+/// 「バージョン」の行の説明。1.0 になるまでは BETA の意味も書く
+fn version_help(developer: bool) -> String {
+    let mut lines = vec![t(
+        "The version of DTXmaniaNXT.",
+        "DTXmaniaNXT のバージョンです。",
+    )];
+    if version::current_is_beta() {
+        lines.push(t(
+            "It's a beta until version 1.0, so things may still change.",
+            "1.0 になるまではベータ版で、内容はこれからも変わることがあります。",
+        ));
+    }
+    if developer {
+        lines.push(t("Developer mode is ON.", "開発者モードは ON です。"));
+    }
+    lines.join("\n")
+}
+
 fn folder_name(p: &Path) -> String {
     p.file_name().map_or_else(
         || p.display().to_string(),
@@ -1595,19 +1614,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at(" ").push(action(
                 ItemId::Version,
                 t("Version", "バージョン"),
-                env!("CARGO_PKG_VERSION").to_owned(),
-                if c.developer {
-                    t(
-                        "The version of DTXmaniaNXT.\nDeveloper mode is ON.",
-                        "DTXmaniaNXT のバージョンです。\n開発者モードは ON です。",
-                    )
-                } else {
-                    t(
-                        "The version of DTXmaniaNXT.",
-                        "DTXmaniaNXT のバージョンです。",
-                    )
-                }
-                .to_owned(),
+                version::current().to_owned(),
+                version_help(c.developer),
                 None,
             ));
             if c.developer {
@@ -5174,7 +5182,7 @@ mod tests {
         let mut c = Config::default();
         let app = rows(Page::Cat(Cat::App), &info(&c));
         let i = find(&app, ItemId::Version);
-        assert_eq!(app[i].value, env!("CARGO_PKG_VERSION"));
+        assert_eq!(app[i].value, version::current());
         assert!(app.iter().all(|r| r.id != Some(ItemId::DevMenu)));
         let mut v = at(Page::Cat(Cat::App), &app, ItemId::Version);
         assert_eq!(

@@ -55,11 +55,6 @@ impl UpdateMode {
     }
 }
 
-/// 今の版（例: `0.5.1`）
-pub fn current_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
-
 /// インストール、アンインストール、更新の途中に Velopack から呼ばれたときは、その仕事をして終わる。
 /// ふつうに起動したときは何もしない。main の初めに呼ぶ
 pub fn run_hooks() {

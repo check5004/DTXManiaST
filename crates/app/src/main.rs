@@ -82,6 +82,7 @@ mod today;
 mod ui;
 mod update;
 mod update_view;
+mod version;
 mod window_mode;
 mod xa;
 
@@ -790,9 +791,9 @@ impl App {
         let updater = update::Updater::start(config.update_mode());
         let mut title = TitleView::new();
         // 前と違う版で起動したら（更新したら）、タイトルで知らせる
-        if let Some(previous) = config.remember_version(update::current_version()) {
+        if let Some(previous) = config.remember_version(version::CURRENT) {
             config.save_unless_broken();
-            title.set_updated(update::current_version(), previous);
+            title.set_updated(version::CURRENT, previous);
         }
         Self {
             window: None,
@@ -1277,7 +1278,7 @@ impl App {
                 "DTXmaniaNXT".to_owned(),
                 format!(
                     "{}{}",
-                    env!("CARGO_PKG_VERSION"),
+                    version::current(),
                     if cfg!(debug_assertions) {
                         " (debug)"
                     } else {
@@ -2616,14 +2617,20 @@ impl App {
             return;
         };
         let text = match event {
-            update::Event::Ready(v) => tf!(
-                "v{v} downloaded. It will be installed when you quit.",
-                "v{v} をダウンロードしました。終了するとアップデートします"
-            ),
-            update::Event::Failed(v) => tf!(
-                "Could not download v{v}",
-                "v{v} のダウンロードに失敗しました"
-            ),
+            update::Event::Ready(v) => {
+                let v = version::label(&v);
+                tf!(
+                    "v{v} downloaded. It will be installed when you quit.",
+                    "v{v} をダウンロードしました。終了するとアップデートします"
+                )
+            }
+            update::Event::Failed(v) => {
+                let v = version::label(&v);
+                tf!(
+                    "Could not download v{v}",
+                    "v{v} のダウンロードに失敗しました"
+                )
+            }
         };
         match self.screen {
             // タイトルは「更新」の行が変わるので知らせない（知らせはその行と重なる）
@@ -4588,11 +4595,12 @@ impl App {
     fn draw_update(&mut self, c: &Canvas) {
         let since = self.update_since;
         if let Some((v, at)) = &self.applying {
-            update_view::applying(c, &mut self.gfx, update::current_version(), v, *at);
+            update_view::applying(c, &mut self.gfx, version::CURRENT, v, *at);
             return;
         }
         if let Screen::End(_) = self.screen {
             if let Some(v) = self.updater.pending_on_exit() {
+                let v = version::label(v);
                 let text = tf!(
                     "v{v} will be installed after you quit",
                     "終了後に v{v} にアップデートします"
@@ -4614,10 +4622,15 @@ impl App {
             Screen::Result(..) => Corner::TopRight(1264.0, 16.0),
             _ => return,
         };
-        if let update::Status::Downloading { version, percent } = self.updater.status() {
+        if let update::Status::Downloading {
+            version: v,
+            percent,
+        } = self.updater.status()
+        {
+            let v = version::label(v);
             let text = tf!(
-                "Downloading v{version}… {percent}%",
-                "v{version} をダウンロード中 {percent}%"
+                "Downloading v{v}… {percent}%",
+                "v{v} をダウンロード中 {percent}%"
             );
             let p = f32::from(*percent) / 100.0;
             update_view::chip(c, &mut self.gfx, &text, Some(p), corner, since);
@@ -4923,7 +4936,7 @@ impl ApplicationHandler for App {
         // ボーダーレスは普通の窓で開いてから広げる（Windows では広げるまで隠しておく）
         let hide = mode == DisplayMode::Borderless && cfg!(windows);
         let mut attrs = Window::default_attributes()
-            .with_title("DTXmaniaNXT")
+            .with_title(version::app_name())
             .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0))
             .with_visible(!hide)
             .with_fullscreen(
