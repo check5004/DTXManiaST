@@ -194,6 +194,8 @@ Your drum hits are timestamped the moment they arrive and compared with where th
 
 When a new version is out, a row appears under the title menu (Windows, installed with the Setup.exe). Choose it, keep playing while it downloads, then restart to switch. Your settings and play records stay where they are.
 
+By default you're only told about bigger updates (like 0.15 → 0.16), and you always get the newest release. Turn on **Include Small Updates** in Settings > General to hear about small fixes (like 0.15.3 → 0.15.4) too, or use **Check for Updates** there any time.
+
 ## FAQ
 
 <details>

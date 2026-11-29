@@ -39,7 +39,7 @@ use crate::stretch::Pitch;
 use crate::takeover::{self, Part};
 use crate::text::Style;
 use crate::title_view::draw_scanning;
-use crate::update::UpdateMode;
+use crate::update::{self, Asked, UpdateMode};
 use crate::version;
 use crate::window_mode::{self, MonitorInfo};
 use i18n::{Lang, Tr, count, t, tf, tr};
@@ -282,6 +282,8 @@ pub enum ItemId {
     OpenEditor,
     /// クレジットの一覧をブラウザで開く
     OpenCredits,
+    /// 新しい版を自分で確かめる（見つけたら落とし、落とし終えたら再起動して入れ替える）
+    CheckUpdate,
     /// アプリの版（7 回続けて決定すると開発者モード）
     Version,
     /// 開発者メニューを開く（開発者モードのときだけ）
@@ -906,6 +908,97 @@ fn table_row(d: &'static settings::Def, v: &settings::Values) -> Row {
     )
 }
 
+/// 「アップデートを確認」の行。新しい版を見つけたら、決定でダウンロード、ダウンロードし終えたら再起動して
+/// アップデートする行になる（タイトルの「アップデート」の行と同じ）
+fn check_update_row(u: &update::View) -> Row {
+    let now = version::current();
+    // 見つけた新しい版（画面に出す形）
+    let v = u.status.version().map(version::label).unwrap_or_default();
+    let (name, value, desc) = match &u.status {
+        update::Status::Available(_) => (
+            tf!("Update to v{v}", "v{v} にアップデート"),
+            t("New Version", "新しいバージョン").to_owned(),
+            tf!(
+                "Downloads v{v}. You can keep playing while it downloads.\nWhen it's done, restart from here or the title screen, or just quit, to install it.",
+                "v{v} をダウンロードします。ダウンロード中も遊べます。\n終わったら、ここかタイトル画面から再起動するか、終了したときにアップデートします。"
+            ),
+        ),
+        update::Status::Downloading { percent, .. } => (
+            t("Downloading", "ダウンロード中").to_owned(),
+            format!("{percent}%"),
+            tf!(
+                "Downloading v{v}. You can keep playing while it downloads.",
+                "v{v} をダウンロードしています。ダウンロード中も遊べます。"
+            ),
+        ),
+        update::Status::Ready(_) => (
+            t("Restart to Update", "再起動してアップデート").to_owned(),
+            format!("v{v}"),
+            tf!(
+                "v{v} is downloaded. Select to close the game, install it, and start the new version.\nIt is also installed when you quit.",
+                "v{v} のダウンロードが終わりました。決定すると、いったん終了してアップデートし、新しいバージョンを起動します。\n終了したときにもアップデートします。"
+            ),
+        ),
+        update::Status::Failed(_) => (
+            t("Retry Download", "もう一度ダウンロード").to_owned(),
+            t("Failed", "失敗しました").to_owned(),
+            tf!(
+                "Couldn't download v{v}. Select to try again.",
+                "v{v} をダウンロードできませんでした。決定すると、もう一度ダウンロードします。"
+            ),
+        ),
+        update::Status::Idle => {
+            let (value, note) = match u.asked {
+                Asked::No | Asked::Found => (String::new(), None),
+                Asked::Checking => (t("Checking…", "確認中…").to_owned(), None),
+                Asked::Latest => (
+                    t("Up to Date", "最新です").to_owned(),
+                    Some(tf!(
+                        "v{now} is the newest version.",
+                        "v{now} は最新のバージョンです。"
+                    )),
+                ),
+                Asked::Failed => (
+                    t("Couldn't Check", "確認できませんでした").to_owned(),
+                    Some(
+                        t(
+                            "Couldn't reach GitHub. Check your internet connection and try again.",
+                            "GitHub につながりませんでした。インターネットにつながっているか確かめて、もう一度決定してください。",
+                        )
+                        .to_owned(),
+                    ),
+                ),
+                Asked::NotInstalled => (
+                    t("Unavailable", "使えません").to_owned(),
+                    Some(
+                        t(
+                            "This copy wasn't installed with Setup.exe, so it can't update itself. Download the new version from the GitHub releases page.",
+                            "Setup.exe でインストールしていないので、アップデートを確認できません。新しいバージョンは GitHub のリリースのページからダウンロードしてください。",
+                        )
+                        .to_owned(),
+                    ),
+                ),
+            };
+            let about = t(
+                "Looks for the newest version now, small updates included. If there is one, select again to download it.\nOnly works if you installed with Setup.exe.",
+                "今すぐ最新のバージョンを確認します。小さなアップデートも探します。見つかったら、もう一度決定するとダウンロードします。\nSetup.exe でインストールしたときだけ使えます。",
+            );
+            let desc = match note {
+                // Setup.exe で入れていなければ、確かめ方の説明は要らない
+                Some(n) if u.asked == Asked::NotInstalled => n,
+                Some(n) => format!("{n}\n{about}"),
+                None => about.to_owned(),
+            };
+            (
+                t("Check for Updates", "アップデートを確認").to_owned(),
+                value,
+                desc,
+            )
+        }
+    };
+    action(ItemId::CheckUpdate, &name, value, desc, None)
+}
+
 /// 音量ミキサーの行（全体の音量と、系統ごとの音量）
 fn volume_rows(c: &Config) -> Vec<Row> {
     let mut r = vec![value_row(Setting::MasterVolume, c)];
@@ -1013,6 +1106,8 @@ pub struct ConfigInfo<'a> {
     pub import: Option<ImportInfo<'a>>,
     /// 曲ごとの音源のキット（簡易設定だけ。対応している音源をつないでいなければ None）
     pub kit: Option<KitInfo>,
+    /// 更新のようす（「アップデートを確認」の行）
+    pub update: update::View,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1725,6 +1820,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at("").push(value_row(Setting::Language, c));
             s.at("").push(value_row(Setting::Update, c));
             s.table(Group::App, v);
+            s.at("").push(check_update_row(&info.update));
             s.at(" ").push(action(
                 ItemId::OpenCredits,
                 t("Credits", "クレジット"),
@@ -4633,6 +4729,7 @@ mod tests {
             monitors: &[],
             import: None,
             kit: None,
+            update: update::View::default(),
         }
     }
 
@@ -5348,6 +5445,46 @@ mod tests {
             v.input(ConfigInput::Decide, &app).action,
             Some(ConfigAction::Run(ItemId::OpenCredits))
         );
+    }
+
+    #[test]
+    fn updates_can_be_checked_from_general() {
+        // 「アップデート」「小さなアップデートも知らせる」「アップデートを確認」の順に並ぶ
+        let c = Config::default();
+        let app = rows(Page::Cat(Cat::App), &info(&c));
+        let mode = find(&app, ItemId::Value(Setting::Update));
+        let small = find(&app, ItemId::Table(settings::SMALL_UPDATES));
+        let check = find(&app, ItemId::CheckUpdate);
+        assert!(mode < small && small < check, "{mode} {small} {check}");
+        // 小さなアップデートは既定で知らせない
+        assert_eq!(
+            app[small].ctl,
+            Ctl::Toggle {
+                on: Some(false),
+                default: Some(false)
+            }
+        );
+        let mut v = at(Page::Cat(Cat::App), &app, ItemId::CheckUpdate);
+        assert_eq!(
+            v.input(ConfigInput::Decide, &app).action,
+            Some(ConfigAction::Run(ItemId::CheckUpdate))
+        );
+        // 確かめた結果と、見つけた新しい版で行が変わる
+        let row = |status: update::Status, asked: Asked| {
+            let mut i = info(&c);
+            i.update = update::View { status, asked };
+            let app = rows(Page::Cat(Cat::App), &i);
+            app[find(&app, ItemId::CheckUpdate)].clone()
+        };
+        let r = row(update::Status::Idle, Asked::No);
+        assert!(r.value.is_empty());
+        assert_ne!(row(update::Status::Idle, Asked::Checking).value, r.value);
+        assert_ne!(row(update::Status::Idle, Asked::Latest).value, r.value);
+        let found = row(update::Status::Available("9.0.0".to_owned()), Asked::Found);
+        assert!(found.name.contains("v9.0.0"), "{}", found.name);
+        let ready = row(update::Status::Ready("9.0.0".to_owned()), Asked::Found);
+        assert_ne!(ready.name, found.name);
+        assert_ne!(ready.name, r.name);
     }
 
     #[test]
