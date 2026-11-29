@@ -307,6 +307,16 @@ impl History {
             .unwrap_or_default()
     }
 
+    /// セッション `session_id` が譜面のランキングの何位か（1 から）。ランキングに入らないか読めなければ None
+    pub fn ranking_place(&self, path: &Path, session_id: i64) -> Option<usize> {
+        self.records
+            .as_ref()?
+            .ranking_place(&path.to_string_lossy(), session_id)
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .ok()
+            .flatten()
+    }
+
     /// リプレイに使う、普通のプレイ 1 回の打撃。無いか読めなければ None
     pub fn play_takes(&self, session_id: i64) -> Option<PlayTakes> {
         self.records

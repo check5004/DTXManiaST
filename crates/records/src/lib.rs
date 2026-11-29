@@ -10,7 +10,7 @@ use dtx::{DrumLane, NotePos};
 use engine::analysis::{NoteResult, TimedHit};
 use engine::input::Articulation;
 use engine::judge::{Judgement, Tally};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 mod progress;
 
@@ -859,6 +859,30 @@ impl Records {
         .collect()
     }
 
+    /// セッション `session_id` が譜面のランキング（[`Records::ranking`] と同じ並び）の何位か（1 から）。
+    /// ランキングに入らないプレイ（練習・基礎練習・スコアの無いプレイ・ほかの譜面）は None
+    pub fn ranking_place(&self, chart_path: &str, session_id: i64) -> Result<Option<usize>> {
+        self.conn
+            .query_row(
+                "SELECT place FROM (
+                     SELECT s.id,
+                         ROW_NUMBER() OVER (
+                             ORDER BY p.score DESC, p.rate DESC, s.started_at, s.id
+                         ) AS place
+                     FROM sessions s
+                     JOIN charts c ON c.id = s.chart_id
+                     JOIN laps l ON l.session_id = s.id AND l.lap = 0
+                     JOIN play_scores p ON p.session_id = s.id
+                     WHERE c.path = ?1 AND s.kind IN ('play', 'imported')
+                 )
+                 WHERE id = ?2",
+                params![chart_path, session_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map(|place| place.map(|p| p as usize))
+    }
+
     /// 普通のプレイ 1 回の、音符ごとの結果と空打ち（リプレイに使う）。無いか普通のプレイでなければ None
     pub fn play_takes(&self, session_id: i64) -> Result<Option<PlayTakes>> {
         let mut q = self.conn.prepare(
@@ -1422,7 +1446,7 @@ mod tests {
         imported.kind = SessionKind::Imported;
         let imported = r.save(&chart(7), &imported).unwrap();
         // 自動で叩くレーンがあったプレイ（スコアが無い）と練習は入れない
-        r.save(&chart(7), &play(300, 1.0, Vec::new())).unwrap();
+        let auto = r.save(&chart(7), &play(300, 1.0, Vec::new())).unwrap();
         let mut practice = scored(400, 2000, 20.0, vec![hit(5, Judgement::Perfect)]);
         practice.kind = SessionKind::Practice;
         let practice = r.save(&chart(7), &practice).unwrap();
@@ -1439,6 +1463,15 @@ mod tests {
         assert_eq!(list[0].entry.score.as_ref().map(|s| s.score), Some(1000));
         assert_eq!(r.ranking("songs/a/master.dtx", 1).unwrap().len(), 1);
         assert!(r.ranking("songs/b/master.dtx", 10).unwrap().is_empty());
+        // 何位かは、件数で切らない同じ並びで数える
+        let place = |id| r.ranking_place("songs/a/master.dtx", id).unwrap();
+        assert_eq!(
+            [new, imported, tie, low].map(place),
+            [Some(1), Some(2), Some(3), Some(4)]
+        );
+        // ランキングに入らないプレイとほかの譜面は None
+        assert_eq!([auto, practice].map(place), [None, None]);
+        assert_eq!(r.ranking_place("songs/b/master.dtx", new).unwrap(), None);
 
         let takes = r.play_takes(new).unwrap().unwrap();
         assert_eq!(takes.chart_path, "songs/a/master.dtx");
