@@ -14,6 +14,7 @@ use i18n::{t, tf};
 
 use crate::gfx::{Canvas, Gfx};
 use crate::settings_ui as ui;
+use crate::version;
 
 /// 落としているときの印などの橙（見本の `--accent`）
 pub const ACCENT: Color32 = Color32::from_rgb(255, 156, 46);
@@ -101,7 +102,7 @@ pub fn applying(c: &Canvas, g: &mut Gfx, from: &str, to: &str, since: Instant) {
     ui::text(
         c,
         g,
-        &format!("v{from} → v{to}"),
+        &format!("v{} → v{}", version::label(from), version::label(to)),
         tx,
         y + 68.0,
         &ui::bold(22.0, ACCENT),
@@ -135,7 +136,9 @@ pub fn applying(c: &Canvas, g: &mut Gfx, from: &str, to: &str, since: Instant) {
 
 /// 更新して起動し直したときの知らせ（左下、操作の案内の帯の上）。`previous` は前の版（分からなければ空）
 pub fn updated(c: &Canvas, g: &mut Gfx, current: &str, previous: &str, alpha: f32) {
+    let current = version::label(current);
     let main = tf!("Updated to v{current}", "v{current} になりました");
+    let previous = version::label(previous);
     let sub =
         (!previous.is_empty()).then(|| tf!("from v{previous}", "前のバージョンは v{previous}"));
     notice(c, g, &main, sub.as_deref(), OK, alpha, 0);

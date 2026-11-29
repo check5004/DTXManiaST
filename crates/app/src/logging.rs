@@ -39,7 +39,7 @@ pub fn init() -> Option<PathBuf> {
     install_panic_hook();
     log::info!(
         "DTXmaniaNXT {} ({} {})",
-        env!("CARGO_PKG_VERSION"),
+        crate::version::current(),
         std::env::consts::OS,
         std::env::consts::ARCH
     );
