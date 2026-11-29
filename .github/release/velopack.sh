@@ -5,6 +5,7 @@
 # - 前のリリースの更新の材料を落としてきて、前の版との差分（delta）も作る。落とせなければ全体だけ
 # - Setup.exe は管理者の権限なしで %LocalAppData%\DTXmaniaNXT に入れ、スタートメニューとデスクトップに置く
 # - Setup.exe と Update.exe（アプリと機能の一覧）のアイコンは --icon。ショートカットは exe に埋め込んだアイコン（crates/app/build.rs）
+# - インストール先には exe と、ライセンスの表記（LICENSE.txt・THIRD-PARTY-LICENSES.html）を入れる
 # - リリースに載せるのは package.sh（Setup.exe、この版の .nupkg、releases.win.json）
 set -euo pipefail
 
@@ -26,6 +27,12 @@ out=out/velopack
 rm -rf "$pack" "$out"
 mkdir -p "$pack" "$out"
 cp target/release/dtxmanianxt.exe "$pack/DTXmaniaNXT.exe"
+# ライセンスの表記もインストール先に置く（MIT などは、配る実行ファイルに表記を添える決まり）。
+# 中身は package.sh がリリースに載せるものと同じ（about.toml・about.hbs）
+command -v cargo-about > /dev/null || cargo install --locked cargo-about --features cli
+cargo about generate --locked --fail -m crates/app/Cargo.toml -c .github/release/about.toml \
+  -o "$pack/THIRD-PARTY-LICENSES.html" .github/release/about.hbs
+cp LICENSE "$pack/LICENSE.txt"
 
 # 前の版の材料（差分を作るのに使う）
 if ! vpk download github --repoUrl "$repo" -o "$out"; then

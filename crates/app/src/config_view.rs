@@ -1605,7 +1605,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 t("Credits", "クレジット"),
                 crate::credits::VOICE.to_owned(),
                 tf!(
-                    "Voice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds: DTXmaniaNXT (CC BY 4.0)\nSelect to open the full list in your browser.",
+                    "Voice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds: DTXmaniaNXT (CC BY 4.0)\nSelect to open the credits and rights in your browser.",
                     "声: {}\n曲: Google の Lyria 3 で作成\nスキンの絵と音: DTXmaniaNXT（CC BY 4.0）\n決定で、詳しい一覧をブラウザで開きます。",
                     crate::credits::VOICE
                 ),
