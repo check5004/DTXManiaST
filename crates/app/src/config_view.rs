@@ -5927,6 +5927,7 @@ mod tests {
                 "EFNOTE",
                 "Millenium",
                 "Simmons",
+                "GEWA",
                 "そのほか"
             ]
         );

@@ -870,6 +870,99 @@ pub const SIMMONS_TITAN90: DrumModel = model(
 );
 
 /// 対応している機種（一覧に出す順。メーカーごとにまとめる）。ポートの名前で探すときもこの順に見る
+// ---------------------------------------------------------------- GEWA
+
+/// GEWA G3・G5・G9 の工場出荷のノート番号（Owner's Manual の「Drum Kit Trigger List」。表の題は「GEWA G3 & G5 & G9」で、
+/// G3 と G5 の資料で同じ表）。ハイハットは開き 46・26、閉じ 42・22（資料では「前のハイハットの設定」の番号）、
+/// あいだの 2 段（23・24 と 20・25）とベル（19）は開き具合が書いていないので、HH と HHO のどちらの音符も取れるようにする。
+/// 22〜25 は表の並べ替えのほうでは AUX のベルとも書いてあるが、ハイハットとして読む。チョークはキーのアフタータッチ
+const GEWA_ZONES: &[Zone] = &[
+    z(36, Kick, Head),
+    z(38, Snare, Head),
+    z(40, Snare, Rim),
+    z(37, Snare, CrossStick),
+    z(48, Tom1, Head),
+    z(50, Tom1, Rim),
+    z(45, Tom2, Head),
+    z(47, Tom2, Rim),
+    z(43, Tom3, Head),
+    z(58, Tom3, Rim),
+    z(41, Tom4, Head),
+    z(39, Tom4, Rim),
+    open(46, Bow),
+    open(26, Edge),
+    half(23, Bow),
+    half(24, Edge),
+    half(20, Bow),
+    half(25, Edge),
+    z(42, HiHat, Bow),
+    z(22, HiHat, Edge),
+    half(19, Bell),
+    z(44, HiHatPedal, Head),
+    z(21, HiHatPedal, Head),
+    z(49, Crash1, Bow),
+    z(55, Crash1, Edge),
+    z(17, Crash1, Bell),
+    z(57, Crash2, Bow),
+    z(52, Crash2, Edge),
+    z(18, Crash2, Bell),
+    z(51, Ride, Bow),
+    z(59, Ride, Edge),
+    z(53, Ride, Bell),
+    z(88, Aux, Head),
+    z(89, Aux, Rim),
+    z(90, Aux, Head),
+    z(91, Aux, Rim),
+    z(92, Aux, Head),
+    z(93, Aux, Rim),
+    z(94, Aux, Head),
+    z(95, Aux, Rim),
+];
+
+const GEWA_MANUAL: Source = Source {
+    title: "GEWA G3 Owner's Manual (MIDI List: G3 & G5 & G9)",
+    url: "https://digitaldrums.gewamusic.com/manuals/gewadrums/01Digital%20Drums/01Module/g3/G3-OM-English_FINAL.pdf",
+};
+
+pub const GEWA_G3: DrumModel = model(
+    "gewa-g3",
+    "GEWA",
+    "G3",
+    &["G3 Studio"],
+    &["gewa", "gewag3"],
+    GEWA_ZONES,
+    true,
+    &[GEWA_MANUAL],
+);
+
+pub const GEWA_G5: DrumModel = model(
+    "gewa-g5",
+    "GEWA",
+    "G5",
+    &["G5 Studio", "G5 Pro"],
+    &["gewag5"],
+    GEWA_ZONES,
+    true,
+    &[
+        GEWA_MANUAL,
+        Source {
+            title: "GEWA G5 Owner's Manual",
+            url: "https://images.static-thomann.de/pics/atg/atgdata/document/manual/531698_g5_om_en_owners_manual.pdf",
+        },
+    ],
+);
+
+pub const GEWA_G9: DrumModel = model(
+    "gewa-g9",
+    "GEWA",
+    "G9",
+    &["G9 Studio", "G9 Pro 5", "G9 Pro 6"],
+    &["gewag9"],
+    GEWA_ZONES,
+    true,
+    &[GEWA_MANUAL],
+);
+
 pub const MODELS: &[&DrumModel] = &[
     &ROLAND_TD1,
     &ROLAND_TD02,
@@ -896,6 +989,9 @@ pub const MODELS: &[&DrumModel] = &[
     &SIMMONS_TITAN50,
     &SIMMONS_TITAN70,
     &SIMMONS_TITAN90,
+    &GEWA_G3,
+    &GEWA_G5,
+    &GEWA_G9,
 ];
 
 /// 設定に書いた名前から機種
@@ -993,6 +1089,9 @@ mod tests {
             ("Millenium MPS-150X", "millenium-mps150x"),
             ("Simmons Titan 70", "simmons-titan70"),
             ("SD500", "simmons-sd500"),
+            ("GEWA G5", "gewa-g5"),
+            ("GEWA G9 MIDI", "gewa-g9"),
+            ("GEWA", "gewa-g3"),
         ];
         for (port, key) in cases {
             assert_eq!(detect(port).map(|m| m.key), Some(key), "{port}");
