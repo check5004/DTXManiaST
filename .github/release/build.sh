@@ -4,14 +4,14 @@
 # Windows の exe に C のランタイムを入れる設定は .cargo/config.toml にある（RUSTFLAGS を設定するとそちらが効かなくなる）
 set -euo pipefail
 
-exe=dtxmanianxt
+exe=dtxmaniast
 case "${RUNNER_OS:-}" in
-  Windows) exe=dtxmanianxt.exe ;;
+  Windows) exe=dtxmaniast.exe ;;
   # cpal（音声）と midir（MIDI）は Linux では ALSA を使う
   Linux) sudo apt-get update && sudo apt-get install -y libasound2-dev ;;
 esac
 
-cargo build --release --locked -p dtxmanianxt
+cargo build --release --locked -p dtxmaniast
 mkdir -p out
 cp "target/release/$exe" out/
 # Windows はインストーラー（Setup.exe）と自動更新の材料も作る（out/velopack/）

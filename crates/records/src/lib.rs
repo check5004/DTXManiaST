@@ -388,7 +388,7 @@ pub struct PlayEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RankEntry {
     pub entry: PlayEntry,
-    /// リプレイを見られる（NXT で遊んだ普通のプレイ）。引き継いだ記録はスコアだけで見られない
+    /// リプレイを見られる（このアプリで遊んだ普通のプレイ）。引き継いだ記録はスコアだけで見られない
     pub replay: bool,
 }
 
@@ -1521,7 +1521,7 @@ mod tests {
     #[test]
     fn reopening_a_file_keeps_the_records() {
         let path = std::env::temp_dir().join(format!(
-            "dtxmanianxt-records-test-{}.sqlite",
+            "dtxmaniast-records-test-{}.sqlite",
             std::process::id()
         ));
         let _ = std::fs::remove_file(&path);

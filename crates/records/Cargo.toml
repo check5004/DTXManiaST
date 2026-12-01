@@ -1,6 +1,6 @@
 [package]
 name = "records"
-description = "Play and practice records (SQLite) for DTXmaniaNXT"
+description = "Play and practice records (SQLite) for DTXManiaST"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

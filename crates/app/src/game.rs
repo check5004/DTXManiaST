@@ -1700,7 +1700,7 @@ impl Play {
         self.hit(lane, 100, (at_us, at_us), None, (None, false));
     }
 
-    /// 開発用: キーボードで、電子ドラムと同じく強さのある打を送る（`DTXMANIANXT_KEY_VELOCITY=1`）。
+    /// 開発用: キーボードで、電子ドラムと同じく強さのある打を送る（`DTXMANIAST_KEY_VELOCITY=1`）。
     /// `strong`（Shift を押している）なら 112、ほかは 64
     pub fn on_dev_key(&mut self, lane: DrumLane, at_us: i64, strong: bool) {
         let velocity = if strong { 112 } else { 64 };

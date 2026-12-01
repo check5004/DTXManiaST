@@ -1,4 +1,4 @@
-//! プレイの記録。OS のデータのフォルダ（Windows は %APPDATA%\DTXmaniaNXT）の records.sqlite に残し、
+//! プレイの記録。OS のデータのフォルダ（Windows は %APPDATA%\DTXManiaST）の records.sqlite に残し、
 //! 結果の画面に出す苦手な小節、練習でクリアした区間の克服、叩き方のくせを、直近の記録から出す。
 //! 記録が開けないときは残さずに遊べるようにし、苦手な小節は今回のプレイだけから出す。
 
@@ -93,7 +93,7 @@ pub struct History {
 
 impl History {
     pub fn path() -> Option<PathBuf> {
-        Some(dirs::data_dir()?.join("DTXmaniaNXT").join("records.sqlite"))
+        Some(crate::app_dirs::data()?.join("records.sqlite"))
     }
 
     pub fn open() -> Self {

@@ -349,7 +349,7 @@ const HHO_GRAPHICS_CHOICES: &[Choice] = choices![
     "c" => tr("C (same as closed)", "C（クローズと同じ）"),
 ];
 
-/// 左バスドラムの出し方。先頭の 2 つは NXT のもの（BD のレーンに水色で出す、LP の右に水色のレーンを足す）、
+/// 左バスドラムの出し方。先頭の 2 つはこのアプリのもの（BD のレーンに水色で出す、LP の右に水色のレーンを足す）、
 /// あとの 2 つは上流 `eLBDGraphics.Drums`
 const LBD_GRAPHICS_CHOICES: &[Choice] = choices![
     "bd_lane" => tr("BD Lane (light blue)", "BD のレーン（水色）"),
@@ -507,7 +507,7 @@ const fn priority(key: &'static str, name: Tr, desc: Tr) -> Def {
 /// 音量と鳴らすもの（上流の ChipVolume、AutoVolume、BGM Sound、BGMAdjust、Metronome）
 pub const CHIP_VOLUME: &str = "chip_volume";
 pub const AUTO_VOLUME: &str = "auto_volume";
-/// メトロノームと練習の数え始めのクリックの音量、画面の効果音の音量（NXT で足した）
+/// メトロノームと練習の数え始めのクリックの音量、画面の効果音の音量（このアプリで足した）
 pub const METRONOME_VOLUME: &str = "metronome_volume";
 pub const SE_VOLUME: &str = "se_volume";
 pub const BGM_SOUND: &str = "bgm_sound";
@@ -870,8 +870,8 @@ pub const ALL: &[Def] = &[
         name: tr("Save New Record Screenshots", "記録更新時に結果画面を保存"),
         kind: Kind::Toggle { default: true },
         desc: tr(
-            "When you set a new record, the result screen is saved as a PNG in the chart's folder (chart name.date_DRUMS_rank.png).\nF12 saves a screenshot to DTXmaniaNXT in your Pictures folder at any time.",
-            "記録を更新したとき、結果画面を PNG 画像で譜面と同じフォルダに保存します（譜面の名前.日時_DRUMS_ランク.png）。\nF12 を押すと、いつでも画面を「ピクチャ」フォルダの DTXmaniaNXT に保存できます。",
+            "When you set a new record, the result screen is saved as a PNG in the chart's folder (chart name.date_DRUMS_rank.png).\nF12 saves a screenshot to DTXManiaST in your Pictures folder at any time.",
+            "記録を更新したとき、結果画面を PNG 画像で譜面と同じフォルダに保存します（譜面の名前.日時_DRUMS_ランク.png）。\nF12 を押すと、いつでも画面を「ピクチャ」フォルダの DTXManiaST に保存できます。",
         ),
         in_play: false,
     },

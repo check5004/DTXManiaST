@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use dtx::DrumLane;
 
-/// 読んだ Config.ini のうち NXT が使うもの
+/// 読んだ Config.ini のうち DTXManiaST が使うもの
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NxConfig {
     /// `[System] DTXPath`（`;` 区切り。書いてあるまま）

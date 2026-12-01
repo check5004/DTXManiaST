@@ -1720,7 +1720,7 @@ impl Run {
     pub fn to_dtx(&self, title: &str) -> String {
         let mut s = String::new();
         s += &format!(
-            "#TITLE: {title}\n#ARTIST: DTXmaniaNXT\n#BPM: {}\n",
+            "#TITLE: {title}\n#ARTIST: DTXManiaST\n#BPM: {}\n",
             self.bpms[0]
         );
         for (i, b) in self.bpms.iter().enumerate() {

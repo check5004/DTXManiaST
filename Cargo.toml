@@ -6,7 +6,7 @@ members = ["crates/dtx", "crates/engine", "crates/library", "crates/records", "c
 version = "0.17.1"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/check5004/DTXmaniaNXT"
+repository = "https://github.com/check5004/DTXManiaST"
 rust-version = "1.88"
 
 [workspace.lints.rust]

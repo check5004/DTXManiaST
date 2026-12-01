@@ -1,6 +1,6 @@
 [package]
 name = "engine"
-description = "Judgement, clocks and input normalization for DTXmaniaNXT"
+description = "Judgement, clocks and input normalization for DTXManiaST"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

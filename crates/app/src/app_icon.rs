@@ -42,7 +42,7 @@ pub fn apply(window: &Window) {
 
 /// アイコンの PNG（256×256）。.ico の一番大きい絵と同じ
 #[cfg(any(not(windows), test))]
-const PNG: &[u8] = include_bytes!("../../../assets/icon/dtxmanianxt.png");
+const PNG: &[u8] = include_bytes!("../../../assets/icon/dtxmaniast.png");
 
 #[cfg(not(windows))]
 fn png_icon() -> anyhow::Result<winit::window::Icon> {
@@ -71,7 +71,7 @@ mod tests {
     /// .ico の中身: 小さい所から 256 まで、そろった大きさが入っていること（exe とインストーラーに入れる絵）
     #[test]
     fn ico_has_every_size() {
-        let ico = include_bytes!("../../../assets/icon/dtxmanianxt.ico");
+        let ico = include_bytes!("../../../assets/icon/dtxmaniast.ico");
         assert_eq!(&ico[..4], &[0, 0, 1, 0], "ICO の見出し");
         let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
         let sides: Vec<u32> = (0..count)

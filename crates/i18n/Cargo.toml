@@ -1,6 +1,6 @@
 [package]
 name = "i18n"
-description = "UI language (English / Japanese) for DTXmaniaNXT"
+description = "UI language (English / Japanese) for DTXManiaST"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -740,7 +740,7 @@ pub fn is_echo(bytes: &[u8], arrival_us: i64) -> bool {
 
 /// 機種の名前の MIDI 出力ポートがあれば、その機種（無ければ、音源を探さない。ほかの機器に聞かないように）
 fn supported_port() -> Option<Model> {
-    let out = MidiOutput::new("DTXmaniaNXT").ok()?;
+    let out = MidiOutput::new("DTXManiaST").ok()?;
     out.ports()
         .iter()
         .filter_map(|p| out.port_name(p).ok())
@@ -788,7 +788,7 @@ fn save_names(model: Model, names: &[String]) -> Result<()> {
     })?;
     let m = model.name;
     let text = format!(
-        "# DTXmaniaNXT が {m} から読んだキットの名前です（キット 1 から順に）。\n\
+        "# DTXManiaST が {m} から読んだキットの名前です（キット 1 から順に）。\n\
          # Kit names read from the {m} (from kit 1).\n\n{body}"
     );
     fs::write(&path, text).with_context(|| path.display().to_string())

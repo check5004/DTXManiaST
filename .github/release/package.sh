@@ -5,7 +5,9 @@
 set -euo pipefail
 tag=$1
 here=.github/release
-repo=${GITHUB_REPOSITORY:-check5004/DTXmaniaNXT}
+repo=${GITHUB_REPOSITORY:-check5004/DTXManiaST}
+# Velopack の packId（velopack.sh。更新を続けるため前の名前のまま）。.nupkg の名前の頭になる
+pack_id=DTXmaniaNXT
 download="https://github.com/$repo/releases/download/$tag"
 
 rm -rf dist stage notes.md
@@ -17,11 +19,11 @@ cargo about generate --locked --fail -m crates/app/Cargo.toml -c "$here/about.to
   -o stage/THIRD-PARTY-LICENSES.html "$here/about.hbs"
 cp LICENSE stage/LICENSE.txt
 
-win=bin/bin-Windows/dtxmanianxt.exe
+win=bin/bin-Windows/dtxmaniast.exe
 velopack=bin/bin-Windows/velopack
 version=${tag#v}
-mac=bin/bin-macOS/dtxmanianxt
-linux=bin/bin-Linux/dtxmanianxt
+mac=bin/bin-macOS/dtxmaniast
+linux=bin/bin-Linux/dtxmaniast
 
 if [ ! -f "$win" ]; then
   echo "::error::Windows の exe ができていない。build (windows-latest) のログを見る"
@@ -33,32 +35,32 @@ if objdump -p "$win" | grep -i 'DLL Name' | tee /dev/stderr | grep -qi 'vcruntim
 fi
 
 # Windows: 落とすのはインストーラー 1 つだけ（どれを落とせばいいか迷わないように、exe 単体や zip は載せない）。
-# 名前は版によらず同じにして、releases/latest/download/DTXmaniaNXT-Setup.exe でいつも最新が落とせるようにする。
+# 名前は版によらず同じにして、releases/latest/download/DTXManiaST-Setup.exe でいつも最新が落とせるようにする。
 # ほかに自動更新の材料（この版の .nupkg と releases.win.json。アプリが GitHub から読む）を載せる。
 # vpk download で落とした前の版の .nupkg は前のリリースにあるので載せ直さない
-# （vpk の名前は DTXmaniaNXT-win-Setup.exe、DTXmaniaNXT-<版>-full.nupkg のような形。版によって少し違うので広めに探す）
+# （vpk の名前は DTXmaniaNXT-win-Setup.exe、DTXmaniaNXT-<版>-full.nupkg のような形（頭は packId）。版によって少し違うので広めに探す）
 setup=$(find "$velopack" -maxdepth 1 -name '*-Setup.exe' | head -n1)
-full=$(find "$velopack" -maxdepth 1 -name "DTXmaniaNXT-$version-*full.nupkg" | head -n1)
+full=$(find "$velopack" -maxdepth 1 -name "$pack_id-$version-*full.nupkg" | head -n1)
 if [ -z "$setup" ] || [ -z "$full" ] || [ ! -f "$velopack/releases.win.json" ]; then
   echo "::error::Windows のインストーラーか自動更新の材料ができていない。build (windows-latest) の velopack.sh のログを見る"
   ls -l "$velopack" || true
   exit 1
 fi
-cp "$setup" dist/DTXmaniaNXT-Setup.exe
+cp "$setup" dist/DTXManiaST-Setup.exe
 cp "$velopack/releases.win.json" "$full" dist/
-find "$velopack" -maxdepth 1 -name "DTXmaniaNXT-$version-*delta.nupkg" -exec cp {} dist/ \;
+find "$velopack" -maxdepth 1 -name "$pack_id-$version-*delta.nupkg" -exec cp {} dist/ \;
 # ライセンスの表記は exe と別のファイルで載せる（macOS と Linux はまとめの中にも入れる）
 cp stage/THIRD-PARTY-LICENSES.html dist/
 
 # macOS と Linux: 実行の権限を保つため tar.gz（build の成果物は権限が落ちているので付け直す）
 pack_unix() {
-  local bin=$1 label=$2 dir="DTXmaniaNXT-$tag-$2"
+  local bin=$1 label=$2 dir="DTXManiaST-$tag-$2"
   if [ ! -f "$bin" ]; then
     echo "::warning::$label の実行ファイルができなかったので載せない（あとで Run workflow で足せる）"
     return
   fi
   mkdir "stage/$dir"
-  install -m 755 "$bin" "stage/$dir/dtxmanianxt"
+  install -m 755 "$bin" "stage/$dir/dtxmaniast"
   cp stage/LICENSE.txt stage/THIRD-PARTY-LICENSES.html "stage/$dir/"
   tar -czf "dist/$dir.tar.gz" -C stage --owner=0 --group=0 "$dir"
 }
@@ -83,12 +85,12 @@ ls -l dist/
   fi
   echo "## ダウンロード"
   echo
-  echo "- **Windows（64 ビット）**: [DTXmaniaNXT-Setup.exe]($download/DTXmaniaNXT-Setup.exe)。Windows はこれ 1 つだけです。ダブルクリックするとインストールして起動します（管理者の権限は要りません）。次からはスタートメニューかデスクトップの DTXmaniaNXT から起動します。新しいバージョンが出ると、タイトル画面のメニューの下に表示され、そこからアップデートできます。"
-  if [ -f "dist/DTXmaniaNXT-$tag-macos-arm64.tar.gz" ]; then
-    echo "- macOS（Apple シリコン）: [DTXmaniaNXT-$tag-macos-arm64.tar.gz]($download/DTXmaniaNXT-$tag-macos-arm64.tar.gz)"
+  echo "- **Windows（64 ビット）**: [DTXManiaST-Setup.exe]($download/DTXManiaST-Setup.exe)。Windows はこれ 1 つだけです。ダブルクリックするとインストールして起動します（管理者の権限は要りません）。次からはスタートメニューかデスクトップの DTXManiaST から起動します。新しいバージョンが出ると、タイトル画面のメニューの下に表示され、そこからアップデートできます。"
+  if [ -f "dist/DTXManiaST-$tag-macos-arm64.tar.gz" ]; then
+    echo "- macOS（Apple シリコン）: [DTXManiaST-$tag-macos-arm64.tar.gz]($download/DTXManiaST-$tag-macos-arm64.tar.gz)"
   fi
-  if [ -f "dist/DTXmaniaNXT-$tag-linux-x64.tar.gz" ]; then
-    echo "- Linux（x86_64）: [DTXmaniaNXT-$tag-linux-x64.tar.gz]($download/DTXmaniaNXT-$tag-linux-x64.tar.gz)（ALSA の \`libasound2\` が要ります）"
+  if [ -f "dist/DTXManiaST-$tag-linux-x64.tar.gz" ]; then
+    echo "- Linux（x86_64）: [DTXManiaST-$tag-linux-x64.tar.gz]($download/DTXManiaST-$tag-linux-x64.tar.gz)（ALSA の \`libasound2\` が要ります）"
   fi
   echo
   echo "下の一覧のほかのファイルは、ダウンロードしなくてかまいません（\`.nupkg\` と \`releases.win.json\` はアプリがアップデートに使うファイル、\`THIRD-PARTY-LICENSES.html\` は使っているライブラリのライセンスの表記、\`SHA256SUMS.txt\` はダウンロードしたファイルの確認用、Source code は GitHub が自動で付けるソースです）。"

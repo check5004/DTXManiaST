@@ -98,6 +98,7 @@ thanks, back_w, random_w = [words_im.crop(b) for b in wb]
 
 # タイトルのロゴ（2_background.png は透明の上に重ねる 1 枚）とメニューの板（2_menu_plate.png。
 # アプリがメニューの行の数に合わせて真ん中を縦に伸ばして描く）
+# ロゴは 2026-12-01 にアプリ名とともに logo_st へ変えた。ロゴの入る 3 ファイルは、この後に build_logo.py を回して作り直す
 logo = Image.open(os.path.join(GEN, 'logo_a.png')).convert('RGBA')
 logo = logo.crop(logo.getchannel('A').point(lambda a: 255 if a > 8 else 0).getbbox())
 t = Image.new('RGBA', (1280, 720), (0, 0, 0, 0))

@@ -1,6 +1,6 @@
 //! NX が譜面の隣に書く `譜面の名前.score.ini`（上流 `CScoreIni`）のうち、ドラムの記録を読む。
 //!
-//! NXT の記録に引き継ぐのに使う。ギター・ベースと、遊んだときの設定（Risky や HID-SUD など）は読まない。
+//! DTXManiaST の記録に引き継ぐのに使う。ギター・ベースと、遊んだときの設定（Risky や HID-SUD など）は読まない。
 
 /// 1 回のプレイの記録（`[HiScore.Drums]`、`[HiSkill.Drums]` など）
 #[derive(Debug, Clone, PartialEq)]

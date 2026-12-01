@@ -156,10 +156,10 @@ fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d%H%M%S").to_string()
 }
 
-/// F12 で残す先：「ピクチャ」の DTXmaniaNXT（無ければ設定のフォルダの Capture_img）
+/// F12 で残す先：「ピクチャ」の DTXManiaST（無ければ設定のフォルダの Capture_img）
 pub fn screenshot_path() -> Option<PathBuf> {
     let dir = dirs::picture_dir()
-        .map(|d| d.join("DTXmaniaNXT"))
+        .map(|d| d.join(crate::app_dirs::NAME))
         .or_else(|| crate::config::Config::dir().map(|d| d.join("Capture_img")))?;
     Some(dir.join(format!("{}.png", stamp())))
 }

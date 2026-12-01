@@ -38,7 +38,7 @@ text{font-family:'Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic UI','Yu 
 <circle cx="101" cy="52" r="3" fill="#FF6B6B"/>
 <circle cx="111" cy="52" r="3" fill="#FFD54F"/>
 <circle cx="121" cy="52" r="3" fill="#66BB6A"/>
-<text x="161" y="81" font-size="10" fill="#9AA8BC" font-weight="600" text-anchor="middle" class="mono">DTXmaniaNXT-Setup.exe</text>
+<text x="161" y="81" font-size="10" fill="#9AA8BC" font-weight="600" text-anchor="middle" class="mono">DTXManiaST-Setup.exe</text>
 <rect x="109" y="97" width="104" height="10" rx="5" fill="#0A0F18" stroke="#2C3A52"/>
 <rect class="pg" x="111" y="99" height="6" rx="3" width="0" fill="#5CE1E6"/>
 <g class="w3"><circle cx="219" cy="43" r="13" fill="#7CF29A"/><path d="M213 43 l4 4 l8 -8" stroke="#06121B" stroke-width="3" fill="none" stroke-linecap="round"/></g>

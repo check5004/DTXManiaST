@@ -1,8 +1,8 @@
 //! ログの行き先と、エラーで終わるときの知らせ方。
 //!
 //! Windows のリリース版はコンソールの窓を出さない（main.rs の `windows_subsystem`）ので、ログと panic は
-//! 設定のフォルダ（Windows は %APPDATA%\DTXmaniaNXT）の `dtxmanianxt.log` にも書く。起動するたびに作り直し、
-//! 前回のぶんは `dtxmanianxt.prev.log` に 1 つだけ残す（落ちたあと起動し直しても、落ちたときのログが消えない）。
+//! 設定のフォルダ（Windows は %APPDATA%\DTXManiaST）の `dtxmaniast.log` にも書く。起動するたびに作り直し、
+//! 前回のぶんは `dtxmaniast.prev.log` に 1 つだけ残す（落ちたあと起動し直しても、落ちたときのログが消えない）。
 //! コンソールがあるとき（開発中や macOS・Linux の端末から）は、今までどおりそこにも出す。
 //! 起動できなかったときや落ちたときは、コンソールが無いと何も見えないので、ログの場所をダイアログで知らせる。
 
@@ -16,9 +16,9 @@ use i18n::tf;
 use crate::config::Config;
 
 /// ログのファイルの名前
-pub const LOG_FILE: &str = "dtxmanianxt.log";
+pub const LOG_FILE: &str = "dtxmaniast.log";
 /// 前回のログのファイルの名前
-pub const PREV_LOG_FILE: &str = "dtxmanianxt.prev.log";
+pub const PREV_LOG_FILE: &str = "dtxmaniast.prev.log";
 
 /// 主のスレッドで起きた panic の中身（落ちたことを知らせるダイアログに出す）
 static MAIN_PANIC: Mutex<Option<String>> = Mutex::new(None);
@@ -37,8 +37,11 @@ pub fn init() -> Option<PathBuf> {
         .target(env_logger::Target::Pipe(Box::new(Tee { file })))
         .init();
     install_panic_hook();
+    for n in crate::app_dirs::take_notes() {
+        log::info!("{n}");
+    }
     log::info!(
-        "DTXmaniaNXT {} ({} {})",
+        "DTXManiaST {} ({} {})",
         crate::version::current(),
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -115,7 +118,7 @@ pub fn tell_user(error: &str, log: Option<&Path>) {
     }
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
-        .set_title("DTXmaniaNXT")
+        .set_title("DTXManiaST")
         .set_description(message(error, log))
         .set_buttons(rfd::MessageButtons::Ok)
         .show();
@@ -147,7 +150,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let p = std::env::temp_dir().join(format!(
-            "dtxmanianxt-log-{name}-{}-{nanos}",
+            "dtxmaniast-log-{name}-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&p).unwrap();
@@ -201,7 +204,7 @@ mod tests {
 
     #[test]
     fn message_names_the_log() {
-        let log = Path::new("C:/Users/a/AppData/Roaming/DTXmaniaNXT/dtxmanianxt.log");
+        let log = Path::new("C:/Users/a/AppData/Roaming/DTXManiaST/dtxmaniast.log");
         let text = message("cannot start the GPU", Some(log));
         assert!(text.contains("cannot start the GPU"));
         assert!(text.contains(&log.display().to_string()));

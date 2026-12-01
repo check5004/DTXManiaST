@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/readme/hero.svg" width="960" alt="DTXmaniaNXT: play DTX drum charts and practice the parts you miss. Written from scratch in Rust, laid out like DTXManiaNX v2.0. Made for electronic drums. Windows first, macOS and Linux too.">
+  <img src="docs/readme/hero.svg" width="960" alt="DTXManiaST: play DTX drum charts and practice the parts you miss. Written from scratch in Rust, laid out like DTXManiaNX v2.0. Made for electronic drums. Windows first, macOS and Linux too.">
 </p>
 
 <p align="center">
-  <a href="https://github.com/check5004/DTXmaniaNXT/releases/latest/download/DTXmaniaNXT-Setup.exe"><img src="docs/readme/download.svg" width="384" alt="Download for Windows (free)"></a>
+  <a href="https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe"><img src="docs/readme/download.svg" width="384" alt="Download for Windows (free)"></a>
 </p>
 
 <p align="center">
@@ -12,9 +12,9 @@
 
 <p align="center">
   A free drum game and practice app for <b>DTX charts</b>, the song format of DTXMania.<br>
-  Windows (64-bit). macOS (Apple silicon) and Linux (x86_64) builds are on the <a href="https://github.com/check5004/DTXmaniaNXT/releases/latest">releases page</a>.<br>
-  <b>Beta:</b> it's a beta until version 1.0, so things may still change. Bug reports and feedback are welcome in <a href="https://github.com/check5004/DTXmaniaNXT/issues">issues</a>.<br>
-  <sub>In English and Japanese. An unofficial fan project: see <a href="#credits-and-rights">Credits and rights</a>.</sub>
+  Windows (64-bit). macOS (Apple silicon) and Linux (x86_64) builds are on the <a href="https://github.com/check5004/DTXManiaST/releases/latest">releases page</a>.<br>
+  <b>Beta:</b> it's a beta until version 1.0, so things may still change. Bug reports and feedback are welcome in <a href="https://github.com/check5004/DTXManiaST/issues">issues</a>.<br>
+  <sub>In English and Japanese. An unofficial fan project: see <a href="#credits-and-rights">Credits and rights</a>. Formerly called DTXmaniaNXT.</sub>
 </p>
 
 <p align="center">
@@ -72,9 +72,9 @@ Watch any past play again, from the result screen or the score ranking on song s
 
 ## Get started
 
-<p align="center"><img src="docs/readme/steps.svg" width="960" alt="1. Install: run DTXmaniaNXT-Setup.exe, no admin rights needed. 2. Add your songs: pick your DTX song folder or drop it on the window. 3. Plug in and play: connect your e-drum by USB-MIDI, it is found automatically."></p>
+<p align="center"><img src="docs/readme/steps.svg" width="960" alt="1. Install: run DTXManiaST-Setup.exe, no admin rights needed. 2. Add your songs: pick your DTX song folder or drop it on the window. 3. Plug in and play: connect your e-drum by USB-MIDI, it is found automatically."></p>
 
-1. **Install.** Download [DTXmaniaNXT-Setup.exe](https://github.com/check5004/DTXmaniaNXT/releases/latest/download/DTXmaniaNXT-Setup.exe) and run it. It installs for your Windows user only (no admin rights) and starts right away.
+1. **Install.** Download [DTXManiaST-Setup.exe](https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe) and run it. It installs for your Windows user only (no admin rights) and starts right away.
    The installer isn't code-signed yet, so Windows may say “Windows protected your PC”. Click **More info**, then **Run anyway**.
 2. **Add your songs.** On the title screen choose **Config** and add your song folder, or simply drop the folder onto the window. Any folder with DTX charts works, including your DTXManiaNX `Songs` folder. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
 3. **Plug in and play.** Connect your electronic drum kit by USB-MIDI before starting. It is found automatically. No kit? Use the keyboard.
@@ -167,7 +167,7 @@ Press <kbd>P</kbd> on song select or the result screen to open the practice menu
 
 ## Timing you can trust
 
-<p align="center"><img src="docs/readme/timing.svg" width="960" alt="Timing is measured, not guessed. Judging per screen frame can add up to 16.7 ms of error at 60 fps. DTXmaniaNXT stamps each MIDI hit when it arrives and compares it with the audio playback position."></p>
+<p align="center"><img src="docs/readme/timing.svg" width="960" alt="Timing is measured, not guessed. Judging per screen frame can add up to 16.7 ms of error at 60 fps. DTXManiaST stamps each MIDI hit when it arrives and compares it with the audio playback position."></p>
 
 Your drum hits are timestamped the moment they arrive and compared with where the song actually is in the audio. Window size and frame rate don't change your judgements.
 
@@ -207,7 +207,7 @@ No. Everything the app needs, including the screens and sounds, comes in the ins
 <details>
 <summary><b>Can I use my DTXManiaNX songs and scores?</b></summary>
 
-Yes. Add your NX song folder (or the NX folder itself). Best results from DTXManiaNX's `score.ini` files are imported once when the songs are scanned: achievement, score and the progress bar, so lamps, ranks and skill carry over. They don't include per-note results, so weak-spot analysis starts from your plays in DTXmaniaNXT.
+Yes. Add your NX song folder (or the NX folder itself). Best results from DTXManiaNX's `score.ini` files are imported once when the songs are scanned: achievement, score and the progress bar, so lamps, ranks and skill carry over. They don't include per-note results, so weak-spot analysis starts from your plays in DTXManiaST.
 
 Your settings can come along too: Config → General → **Import from Other DTXMania** reads DTXManiaNX, DTXManiaXG or DTXMania (pick its folder, `.exe` or shortcut) and lets you choose what to bring over, such as pad and MIDI mappings, song folders and scroll speed. You can undo it.
 </details>
@@ -215,7 +215,7 @@ Your settings can come along too: Config → General → **Import from Other DTX
 <details>
 <summary><b>Guitar and bass?</b></summary>
 
-No. DTXmaniaNXT is drums only.
+No. DTXManiaST is drums only.
 </details>
 
 <details>
@@ -227,7 +227,7 @@ Yes. The game starts in English. Change it under Config → General → Language
 <details>
 <summary><b>macOS and Linux?</b></summary>
 
-Download the `.tar.gz` for your system from the [releases page](https://github.com/check5004/DTXmaniaNXT/releases/latest) and extract it. On macOS, run `xattr -d com.apple.quarantine dtxmanianxt` in the extracted folder before the first start, because the app isn't signed. Linux needs ALSA (`libasound2`). Automatic updates are Windows only.
+Download the `.tar.gz` for your system from the [releases page](https://github.com/check5004/DTXManiaST/releases/latest) and extract it. On macOS, run `xattr -d com.apple.quarantine dtxmaniast` in the extracted folder before the first start, because the app isn't signed. Linux needs ALSA (`libasound2`). Automatic updates are Windows only.
 </details>
 
 <details>
@@ -239,7 +239,7 @@ On Windows, yes. They play behind the lanes, read by Windows' own Media Foundati
 <details>
 <summary><b>Where are my settings and records?</b></summary>
 
-In `%APPDATA%\DTXmaniaNXT` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmanianxt.log`). Updating or reinstalling keeps them. Uninstall from Windows Settings → Apps; your settings and records are left in place.
+In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmaniast.log`). Updating or reinstalling keeps them. If you used the app back when it was called DTXmaniaNXT, your `%APPDATA%\DTXmaniaNXT` folder is renamed to `DTXManiaST` the first time you start it, with everything inside. Uninstall from Windows Settings → Apps; your settings and records are left in place.
 </details>
 
 <details>
@@ -251,16 +251,16 @@ Use [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor), a free 
 <details>
 <summary><b>Something is wrong.</b></summary>
 
-Please open an [issue](https://github.com/check5004/DTXmaniaNXT/issues). Attaching `dtxmanianxt.log` from the folder above helps a lot.
+Please open an [issue](https://github.com/check5004/DTXManiaST/issues). Attaching `dtxmaniast.log` from the folder above helps a lot.
 </details>
 
 **The full guide** (every setting, practice rules and the files the app writes) is in Japanese: [docs/guide.ja.md](docs/guide.ja.md).
 
 ## Credits and rights
 
-DTXmaniaNXT is an **unofficial fan project**. It would not exist without more than twenty years of work by the DTXMania community. Thank you to everyone who has made and kept DTXMania and its forks going.
+DTXManiaST is an **unofficial fan project**. It would not exist without more than twenty years of work by the DTXMania community. Thank you to everyone who has made and kept DTXMania and its forks going.
 
-<p align="center"><img src="docs/readme/lineage.svg" width="960" alt="Where it comes from: DTXMania (FROM, DTXMania Group, since 2000), then DTXManiaXG verK (kairera0467), DTXManiaNX (limyz, fisyher), DTXManiaNX v2.0 (BocuD), and DTXmaniaNXT. NXT's code is written from scratch. It follows the v2.0 screen layout; its skin started from the v2.0 images and sounds and has since been fully replaced with its own artwork."></p>
+<p align="center"><img src="docs/readme/lineage.svg" width="960" alt="Where it comes from: DTXMania (FROM, DTXMania Group, since 2000), then DTXManiaXG verK (kairera0467), DTXManiaNX (limyz, fisyher), DTXManiaNX v2.0 (BocuD), and DTXManiaST. DTXManiaST's code is written from scratch. It follows the v2.0 screen layout; its skin started from the v2.0 images and sounds and has since been fully replaced with its own artwork."></p>
 
 ### The DTXMania family
 
@@ -270,10 +270,10 @@ DTXmaniaNXT is an **unofficial fan project**. It would not exist without more th
 | [DTXMania (OSDN)](https://osdn.net/projects/dtxmania) | yyagi | DTXMania as developed on OSDN, home of the [DTX data format wiki](https://osdn.net/projects/dtxmania/wiki/DTX%20data%20format). |
 | [DTXManiaXG verK](https://osdn.net/projects/dtxmaniaxg-verk) | kairera0467 | The fork that DTXManiaNX started from. |
 | [DTXManiaNX](https://github.com/limyz/DTXmaniaNX) | limyz / fisyher | This repository is a GitHub fork of it. |
-| [DTXManiaNX v2.0](https://github.com/BocuD/DTXmaniaNX) | BocuD | The screen layout comes from this version. NXT's skin started from this version's skin (now fully replaced). |
+| [DTXManiaNX v2.0](https://github.com/BocuD/DTXmaniaNX) | BocuD | The screen layout comes from this version. DTXManiaST's skin started from this version's skin (now fully replaced). |
 | [DTXMania AL](http://senamih.com/dtxal) | Sena | Another DTXMania fork, listed with the others in the DTXManiaNX README. |
 
-The names and the order above follow the DTXManiaNX READMEs and the projects' own pages. If something here is wrong, please tell us in an [issue](https://github.com/check5004/DTXmaniaNXT/issues).
+The names and the order above follow the DTXManiaNX READMEs and the projects' own pages. If something here is wrong, please tell us in an [issue](https://github.com/check5004/DTXManiaST/issues).
 
 ### What is in this repository
 
@@ -282,31 +282,31 @@ The names and the order above follow the DTXManiaNX READMEs and the projects' ow
 
   | Step | What | Now |
   | --- | --- | --- |
-  | 1 | Images that contained KONAMI's GITADORA artwork or logos (backgrounds, title logo, shutter, STAGE FAILED, ranks and more) | **Replaced** with artwork made for DTXmaniaNXT (23 files). Unused ones were deleted. |
-  | 2 | Sound effects and voices | **Replaced** with sounds made for DTXmaniaNXT (25 files). Unused ones were deleted. |
-  | 3 | All other images (lanes, notes, pads, judgement text, numbers, gauge, song bars, sort icons and more) | **Replaced** with artwork made for DTXmaniaNXT (116 files). Unused ones were deleted. |
+  | 1 | Images that contained KONAMI's GITADORA artwork or logos (backgrounds, title logo, shutter, STAGE FAILED, ranks and more) | **Replaced** with artwork made for DTXManiaST (23 files). Unused ones were deleted. |
+  | 2 | Sound effects and voices | **Replaced** with sounds made for DTXManiaST (25 files). Unused ones were deleted. |
+  | 3 | All other images (lanes, notes, pads, judgement text, numbers, gauge, song bars, sort icons and more) | **Replaced** with artwork made for DTXManiaST (116 files). Unused ones were deleted. |
 
-  - **Our artwork and sounds** are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); please credit “DTXmaniaNXT”. **The voices are the exception** (see below).
+  - **Our artwork and sounds** are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); please credit “DTXManiaST”. **The voices are the exception** (see below).
     - Images, step 1: made with an image-generation AI (OpenAI GPT Image 2.6 Sunburst, through OpenRouter), then cropped, resized and lettered (with IPA Gothic and Inter). The prompts are in `tools/skin/prompts.json`; they don't name any existing game or product.
     - Images, step 3: mostly drawn by `tools/skin/build_stage3.py` from shapes and fonts (Rubik Spray Paint and Inter, both SIL Open Font License). The result lettering, the sort icons and the practice medal come from two more images made with the same AI.
     - Menu sounds: synthesized by `tools/skin/ui_sounds.py`.
     - Title music and the short jingles (stage clear, full combo, game start, loading and others): made with Google's music model Lyria 3 (through OpenRouter). The prompts don't name any existing song or artist. Lyria's output carries an inaudible SynthID watermark.
-    - Voices (difficulty and sort names, and the voice over the jingles): **VOICEVOX:春日部つむぎ** (Kasukabe Tsumugi). They are under neither CC BY nor the MIT License; they follow the [VOICEVOX terms](https://voicevox.hiroshiba.jp/term/) and the [Kasukabe Tsumugi terms](https://tsumugi-official.studio.site/rule). They are only for use inside DTXmaniaNXT, so please don't extract them for other works or redistribute them. The credit is also shown in the app under Config → General → Credits.
+    - Voices (difficulty and sort names, and the voice over the jingles): **VOICEVOX:春日部つむぎ** (Kasukabe Tsumugi). They are under neither CC BY nor the MIT License; they follow the [VOICEVOX terms](https://voicevox.hiroshiba.jp/term/) and the [Kasukabe Tsumugi terms](https://tsumugi-official.studio.site/rule). They are only for use inside DTXManiaST, so please don't extract them for other works or redistribute them. The credit is also shown in the app under Config → General → Credits.
   - **Older releases** still contain files from the DTXManiaNX v2.0 skin (the `Runtime/System` folder of [BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) at tag `V2.0.0-20260121-5`): the step 1 images up to 0.8.0, the sounds up to 0.9.1 and the step 3 images up to 0.10.0. So do older commits. Those files are under neither the MIT License nor CC BY. Their rights stay with their original creators; there is no record of who made each image. The DTXManiaNX repositories have no license file, and DTXMania's own license (`Runtime/Licenses/dtxmania.txt`, MIT-style) covers the DTXMania software, not these files.
-- **The app icon** is DTXManiaNX's `dtx.ico` (an icon handed down from DTXMania) with its “DTX” lettering changed to “NXT”. It is not under the MIT License either.
+- **The app icon** is a remake of DTXManiaNX's `dtx.ico` (an icon handed down from DTXMania): redrawn with image generation on top of the original as an electronic drum kit, keeping its layout, with the “DTX” lettering changed to “ST”. Because it is based on that icon, it is not under the MIT License either.
 - **The `master` branch** keeps the upstream C# DTXManiaNX code for reference only. Our license doesn't apply to it.
 
 ### Trademarks
 
-GITADORA is a trademark of Konami Digital Entertainment Co., Ltd. The screen layout follows KONAMI's GITADORA series. Up to version 0.8.0, the bundled skin contained artwork and logos taken straight from GITADORA FUZZ-UP; step 1 replaced all of them. Up to version 0.10.0, some other parts from DTXManiaNX v2.0 were made to look like GITADORA's screens; step 3 replaced them too. DTXmaniaNXT is not affiliated with or endorsed by KONAMI, or by the developers of DTXMania or DTXManiaNX.
+GITADORA is a trademark of Konami Digital Entertainment Co., Ltd. The screen layout follows KONAMI's GITADORA series. Up to version 0.8.0, the bundled skin contained artwork and logos taken straight from GITADORA FUZZ-UP; step 1 replaced all of them. Up to version 0.10.0, some other parts from DTXManiaNX v2.0 were made to look like GITADORA's screens; step 3 replaced them too. DTXManiaST is not affiliated with or endorsed by KONAMI, or by the developers of DTXMania or DTXManiaNX.
 
-**If you hold rights to anything here and want it changed or removed, please open an [issue](https://github.com/check5004/DTXmaniaNXT/issues). We will act on it promptly.**
+**If you hold rights to anything here and want it changed or removed, please open an [issue](https://github.com/check5004/DTXManiaST/issues). We will act on it promptly.**
 
 ### Other credits
 
 - Voice: **VOICEVOX:春日部つむぎ** ([VOICEVOX](https://voicevox.hiroshiba.jp/)).
 - XA sound decoding was written from the format description in [bjxa](https://github.com/dridi/bjxa)'s `bjxa(5)` manual. No code was copied.
-- Built with [wgpu](https://wgpu.rs/), [egui](https://github.com/emilk/egui), [winit](https://github.com/rust-windowing/winit), [cpal](https://github.com/RustAudio/cpal), [midir](https://github.com/Boddlnagg/midir), [Symphonia](https://github.com/pdeljanov/Symphonia), [rusqlite](https://github.com/rusqlite/rusqlite), [timestretch](https://github.com/robmorgan/timestretch-rs), [Velopack](https://velopack.io/) and other open-source crates. Their licenses are listed in `THIRD-PARTY-LICENSES.html`, which comes with the app (in the install folder on Windows, in the archive on macOS and Linux) and is attached to every [release](https://github.com/check5004/DTXmaniaNXT/releases).
+- Built with [wgpu](https://wgpu.rs/), [egui](https://github.com/emilk/egui), [winit](https://github.com/rust-windowing/winit), [cpal](https://github.com/RustAudio/cpal), [midir](https://github.com/Boddlnagg/midir), [Symphonia](https://github.com/pdeljanov/Symphonia), [rusqlite](https://github.com/rusqlite/rusqlite), [timestretch](https://github.com/robmorgan/timestretch-rs), [Velopack](https://velopack.io/) and other open-source crates. Their licenses are listed in `THIRD-PARTY-LICENSES.html`, which comes with the app (in the install folder on Windows, in the archive on macOS and Linux) and is attached to every [release](https://github.com/check5004/DTXManiaST/releases).
 - Sister project: [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor), the chart editor.
 
 ### About the pictures
@@ -315,17 +315,17 @@ The screenshots and clips come from the current development build, so details ma
 
 ## For developers
 
-DTXmaniaNXT is a Cargo workspace. Rust stable is all you need (on Linux, also `libasound2-dev`).
+DTXManiaST is a Cargo workspace. Rust stable is all you need (on Linux, also `libasound2-dev`).
 
 ```sh
-cargo run -p dtxmanianxt                        # start at the title screen
-cargo run -p dtxmanianxt -- path/to/song.dtx    # play one chart right away
+cargo run -p dtxmaniast                        # start at the title screen
+cargo run -p dtxmaniast -- path/to/song.dtx    # play one chart right away
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all
 ```
 
-Set `DTXMANIANXT_AUTOPLAY=1` to have every note hit automatically while you check the screens.
+Set `DTXMANIAST_AUTOPLAY=1` to have every note hit automatically while you check the screens.
 
 | Path | What's in it |
 | --- | --- |
@@ -347,7 +347,7 @@ Set `DTXMANIANXT_AUTOPLAY=1` to have every note hit automatically while you chec
 - Releases: bump `version` in `Cargo.toml` on `main` and the Release workflow builds the installer, auto-update packages and the macOS / Linux archives. See [docs/releasing.md](docs/releasing.md) (Japanese).
 - README pictures: the animated SVGs are generated by `python3 tools/readme/make_svgs.py` (standard library only, English and Japanese). `tools/readme/player.py` plays a chart like a person by sending keys, for recording clips.
 
-Pull requests go to `main` of this repository (check5004/DTXmaniaNXT), not to the upstream it was forked from.
+Pull requests go to `main` of this repository (check5004/DTXManiaST), not to the upstream it was forked from.
 
 ## License
 

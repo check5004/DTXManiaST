@@ -44,7 +44,7 @@ pub enum LocateError {
     NoConfig { root: PathBuf },
     /// DTXMania のものではない
     NotDtxmania(PathBuf),
-    /// このアプリ（DTXmaniaNXT）のもの
+    /// このアプリ（DTXManiaST）のもの
     ItsUs(PathBuf),
     /// 中に DTXMania がいくつもある（どれか選んでもらう）
     Several(Vec<Found>),
@@ -63,8 +63,8 @@ pub fn locate(path: &Path) -> Result<Found, LocateError> {
         return via_desktop_entry(path);
     }
     locate_target(path).map_err(|e| match e {
-        // NXT 自身の設定のフォルダや exe
-        LocateError::NotDtxmania(p) if is_nxt(&p) => LocateError::ItsUs(p),
+        // このアプリ自身の設定のフォルダや exe
+        LocateError::NotDtxmania(p) if is_us(&p) => LocateError::ItsUs(p),
         e => e,
     })
 }
@@ -91,7 +91,7 @@ fn via_shortcut(lnk_path: &Path) -> Result<Found, LocateError> {
                     return Ok(with_shortcut(f));
                 }
                 return Err(match e {
-                    LocateError::NotDtxmania(p) if is_nxt(&p) => LocateError::ItsUs(p),
+                    LocateError::NotDtxmania(p) if is_us(&p) => LocateError::ItsUs(p),
                     e => e,
                 });
             }
@@ -145,7 +145,7 @@ fn locate_target(path: &Path) -> Result<Found, LocateError> {
             "config.ini" => Ok(found(&root, path.to_owned(), Format::Ini)),
             "config.xml" => Ok(found(&root, path.to_owned(), Format::Xml)),
             _ if extension(path) == "exe" => {
-                if is_nxt(path) {
+                if is_us(path) {
                     return Err(LocateError::ItsUs(path.to_owned()));
                 }
                 match in_folder(&root) {
@@ -241,17 +241,24 @@ fn exe_in(dir: &Path) -> Option<String> {
     names.into_iter().next()
 }
 
-/// DTXMania の exe の名前か（`DTXManiaNX.exe`、`DTXManiaGR.exe`、`DTXMania.exe` など。小文字で渡す）
+/// DTXMania の exe の名前か（`DTXManiaNX.exe`、`DTXManiaGR.exe`、`DTXMania.exe` など。このアプリの exe は除く。
+/// 小文字で渡す）
 fn is_dtxmania_exe(lower: &str) -> bool {
-    lower.starts_with("dtxmania") && !lower.contains("nxt") && lower.ends_with(".exe")
+    lower.starts_with("dtxmania") && !is_our_name(lower) && lower.ends_with(".exe")
 }
 
-/// このアプリ（DTXmaniaNXT）のものか
-fn is_nxt(path: &Path) -> bool {
-    path.ancestors().take(3).any(|p| {
-        let n = file_name(p).to_lowercase();
-        n.contains("dtxmanianxt")
-    }) || (path.is_dir() && find_file(path, "config.toml").is_some())
+/// このアプリの名前が入っているか（小文字で渡す）。今の名前の DTXManiaST と、前の名前の DTXmaniaNXT。
+/// Windows のインストール先（%LocalAppData%\DTXmaniaNXT）は、更新を続けるため前の名前のまま
+fn is_our_name(lower: &str) -> bool {
+    lower.contains("dtxmaniast") || lower.contains("dtxmanianxt")
+}
+
+/// このアプリ（DTXManiaST）のものか
+fn is_us(path: &Path) -> bool {
+    path.ancestors()
+        .take(3)
+        .any(|p| is_our_name(&file_name(p).to_lowercase()))
+        || (path.is_dir() && find_file(path, "config.toml").is_some())
 }
 
 fn file_name(p: &Path) -> String {
@@ -388,11 +395,23 @@ mod tests {
             Err(LocateError::NotDtxmania(other.join("Game.exe")))
         );
         assert_eq!(locate(&other), Err(LocateError::NotDtxmania(other.clone())));
-        // NXT 自身
-        let nxt = t.join("DTXmaniaNXT");
-        std::fs::create_dir_all(&nxt).unwrap();
-        std::fs::write(nxt.join("config.toml"), "").unwrap();
-        assert!(matches!(locate(&nxt), Err(LocateError::ItsUs(_))));
+        // このアプリ自身（設定のフォルダと、前の名前のインストール先に入った exe）
+        let us = t.join("DTXManiaST");
+        std::fs::create_dir_all(&us).unwrap();
+        std::fs::write(us.join("config.toml"), "").unwrap();
+        assert!(matches!(locate(&us), Err(LocateError::ItsUs(_))));
+        let installed = t.join("DTXmaniaNXT").join("current");
+        std::fs::create_dir_all(&installed).unwrap();
+        for exe in ["DTXManiaST.exe", "DTXmaniaNXT.exe"] {
+            std::fs::write(installed.join(exe), b"MZ").unwrap();
+            assert!(matches!(
+                locate(&installed.join(exe)),
+                Err(LocateError::ItsUs(_))
+            ));
+        }
+        assert!(!is_dtxmania_exe("dtxmaniast.exe"));
+        assert!(!is_dtxmania_exe("dtxmanianxt.exe"));
+        assert!(is_dtxmania_exe("dtxmanianx.exe"));
         std::fs::remove_dir_all(&t).unwrap();
     }
 

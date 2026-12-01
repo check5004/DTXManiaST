@@ -42,12 +42,12 @@ pub fn current() -> &'static str {
     &LABEL
 }
 
-/// アプリの名前。ウィンドウのタイトルに使う（ベータの間は `DTXmaniaNXT BETA`）
+/// アプリの名前。ウィンドウのタイトルに使う（ベータの間は `DTXManiaST BETA`）
 pub fn app_name() -> &'static str {
     if current_is_beta() {
-        "DTXmaniaNXT BETA"
+        "DTXManiaST BETA"
     } else {
-        "DTXmaniaNXT"
+        "DTXManiaST"
     }
 }
 
@@ -87,10 +87,10 @@ mod tests {
         assert!(current().starts_with(CURRENT));
         if major == 0 {
             assert_eq!(current(), format!("{CURRENT} BETA"));
-            assert_eq!(app_name(), "DTXmaniaNXT BETA");
+            assert_eq!(app_name(), "DTXManiaST BETA");
         } else {
             assert_eq!(current(), CURRENT);
-            assert_eq!(app_name(), "DTXmaniaNXT");
+            assert_eq!(app_name(), "DTXManiaST");
         }
     }
 }
