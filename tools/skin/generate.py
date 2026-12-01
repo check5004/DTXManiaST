@@ -3,8 +3,8 @@
 
 使い方: OPENROUTER_API_KEY=... python3 tools/skin/generate.py <名前> <出力.png> [<元の絵.png>]
 <名前> は prompts.json の name。同じ指示文でも毎回ちがう絵になる。
-prompts.json に edit_of があるもの（logo_st など）は、その元の絵を 3 つ目に渡して描き換えてもらう
-（送る大きさを抑えるため 1152×768 に縮めて送る。2026-12-01 の logo_st もそうした）。
+prompts.json に edit_of（元にする絵の name）があるものは、その元の絵を 3 つ目に渡して描き換えてもらう
+（送る大きさを抑えるため 1152×768 に縮めて送る）。
 出力の横に、送った内容と費用（usage.cost）を .json で残す。
 """
 import base64, io, json, os, sys, time, urllib.error, urllib.request
