@@ -52,7 +52,7 @@ impl MidiIn {
     /// ポートが 1 つも無くてもエラーにはしない
     pub fn open(decide: impl FnOnce(&[(&str, &str)]) -> Vec<bool>) -> Result<Self> {
         let (tx, rx) = channel::<RawMidi>();
-        let probe = MidiInput::new("DTXmaniaNXT")?;
+        let probe = MidiInput::new("DTXManiaST")?;
         let found: Vec<(midir::MidiInputPort, String, String)> = probe
             .ports()
             .into_iter()
@@ -183,7 +183,7 @@ pub fn tapped_ports() -> Vec<String> {
 
 /// 今 OS が見せている入力ポートの名前と ID（開かずに調べる。つないだり外したりを見つけるのに使う）
 pub fn list_ports() -> Vec<(String, String)> {
-    let Ok(probe) = MidiInput::new("DTXmaniaNXT") else {
+    let Ok(probe) = MidiInput::new("DTXManiaST") else {
         return Vec::new();
     };
     probe
@@ -259,7 +259,7 @@ fn open_port(
     index: usize,
     tx: Sender<RawMidi>,
 ) -> Result<MidiInputConnection<()>> {
-    let mut input = MidiInput::new("DTXmaniaNXT")?;
+    let mut input = MidiInput::new("DTXManiaST")?;
     let name = input
         .port_name(port)
         .map(|n| display_name(&n))
@@ -271,7 +271,7 @@ fn open_port(
     let conn = input
         .connect(
             port,
-            "dtxmanianxt-in",
+            "dtxmaniast-in",
             move |stamp_us, bytes, _| {
                 if bytes.contains(&0xF0) || sysex.in_progress() {
                     for m in sysex.feed(bytes) {

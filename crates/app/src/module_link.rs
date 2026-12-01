@@ -87,7 +87,7 @@ impl ModuleLink {
         let session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
         let rx = midi::subscribe_sysex();
         let inputs = open_inputs(note);
-        let probe = MidiOutput::new("DTXmaniaNXT")?;
+        let probe = MidiOutput::new("DTXManiaST")?;
         let mut ports: Vec<(midir::MidiOutputPort, String)> = probe
             .ports()
             .into_iter()
@@ -105,8 +105,8 @@ impl ModuleLink {
         // 機種の名前のポートから試す
         ports.sort_by_key(|(_, n)| port_model(n).is_none());
         for (port, name) in &ports {
-            let out = MidiOutput::new("DTXmaniaNXT")?;
-            let mut conn = match out.connect(port, "dtxmanianxt-module") {
+            let out = MidiOutput::new("DTXManiaST")?;
+            let mut conn = match out.connect(port, "dtxmaniast-module") {
                 Ok(c) => c,
                 Err(e) => {
                     note(format!("{name}: {e}"));
@@ -413,8 +413,8 @@ fn save_journal(journal: &Journal) -> Result<()> {
     {
         let mut f = fs::File::create(&tmp).with_context(|| tmp.display().to_string())?;
         f.write_all(
-            "# DTXmaniaNXT が音源（V71・V51・V31）の値を書き換える前の値です。次に起動したときに、同じ機種へ書き戻します。\n\
-             # Values the drum module had before DTXmaniaNXT changed them. They are written back to the same model on the next start.\n\n"
+            "# DTXManiaST が音源（V71・V51・V31）の値を書き換える前の値です。次に起動したときに、同じ機種へ書き戻します。\n\
+             # Values the drum module had before DTXManiaST changed them. They are written back to the same model on the next start.\n\n"
                 .as_bytes(),
         )?;
         f.write_all(journal.to_toml().as_bytes())?;
@@ -427,7 +427,7 @@ fn save_journal(journal: &Journal) -> Result<()> {
 /// 返事を受ける入力を開く。ゲームの入力（[`crate::midi::MidiIn`]）が開いていない、機種の名前のポートだけ。
 /// 機種の名前のポートが無ければ、開いていないポートをすべて開く
 fn open_inputs(note: &mut dyn FnMut(String)) -> Vec<MidiInputConnection<()>> {
-    let Ok(probe) = MidiInput::new("DTXmaniaNXT") else {
+    let Ok(probe) = MidiInput::new("DTXManiaST") else {
         return Vec::new();
     };
     let tapped = midi::tapped_ports();
@@ -457,13 +457,13 @@ fn open_inputs(note: &mut dyn FnMut(String)) -> Vec<MidiInputConnection<()>> {
 }
 
 fn open_input(port: &midir::MidiInputPort, name: String) -> Result<MidiInputConnection<()>> {
-    let mut input = MidiInput::new("DTXmaniaNXT")?;
+    let mut input = MidiInput::new("DTXManiaST")?;
     input.ignore(midir::Ignore::TimeAndActiveSense);
     let mut sysex = SysexAssembler::default();
     input
         .connect(
             port,
-            "dtxmanianxt-module-in",
+            "dtxmaniast-module-in",
             move |_, bytes, _| {
                 for m in sysex.feed(bytes) {
                     midi::publish_sysex(&name, m);

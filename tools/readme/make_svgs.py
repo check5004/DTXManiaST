@@ -153,7 +153,7 @@ def hero(lang: str) -> Svg:
         lang,
         960,
         420,
-        "DTXmaniaNXT",
+        "DTXManiaST",
         "A drum game and practice app for DTX charts. Notes fall into the NX-style lanes and are judged as you hit."
         if en
         else "DTX 譜面で遊べるドラムゲーム兼練習ソフト。DTXManiaNX と同じレーンにチップが流れてきて、叩くと判定が出る。",
@@ -165,7 +165,7 @@ def hero(lang: str) -> Svg:
         f'<linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{CYAN}"/>'
         f'<stop offset="1" stop-color="{MAGENTA}"/></linearGradient>'
     )
-    s.add(f'<text x="52" y="122" font-size="58" font-weight="800" fill="{INK}" letter-spacing="-1">DTXmania<tspan fill="url(#{gid})">NXT</tspan></text>')
+    s.add(f'<text x="52" y="122" font-size="58" font-weight="800" fill="{INK}" letter-spacing="-1">DTXMania<tspan fill="url(#{gid})">ST</tspan></text>')
     if en:
         s.add(text(54, 160, "Play DTX drum charts.", 25, INK, 700))
         s.add(text(54, 192, "Practice the parts you miss.", 25, INK, 700))
@@ -263,7 +263,7 @@ def hero(lang: str) -> Svg:
 def download(lang: str) -> Svg:
     en = lang == "en"
     label = "Download for Windows" if en else "Windows 版をダウンロード"
-    s = Svg(lang, 384, 64, label, "Downloads DTXmaniaNXT-Setup.exe" if en else "DTXmaniaNXT-Setup.exe をダウンロードする")
+    s = Svg(lang, 384, 64, label, "Downloads DTXManiaST-Setup.exe" if en else "DTXManiaST-Setup.exe をダウンロードする")
     gid = s.uid("bt")
     s.defs.append(
         f'<linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{CYAN}"/>'
@@ -300,7 +300,7 @@ def steps(lang: str) -> Svg:
     )
     period = 6.0
     cards = [
-        ("Install" if en else "インストール", ["Run DTXmaniaNXT-Setup.exe.", "No admin rights, no NX needed."] if en else ["Setup.exe を実行するだけ。", "管理者権限も NX も不要です。"]),
+        ("Install" if en else "インストール", ["Run DTXManiaST-Setup.exe.", "No admin rights, no NX needed."] if en else ["Setup.exe を実行するだけ。", "管理者権限も NX も不要です。"]),
         ("Add your songs" if en else "曲を追加", ["Pick your DTX song folder", "or drop it on the window."] if en else ["DTX の曲フォルダを選ぶか、", "ウィンドウにドロップします。"]),
         ("Plug in and play" if en else "つないで遊ぶ", ["Connect your e-drum by USB-MIDI.", "Found automatically."] if en else ["電子ドラムを USB-MIDI で", "つなげば自動で認識します。"]),
     ]
@@ -318,7 +318,7 @@ def steps(lang: str) -> Svg:
             s.add(f'<rect x="{cx - 70}" y="{cy - 40}" width="140" height="18" rx="8" fill="#1B2638"/>')
             for k, c in enumerate(("#FF6B6B", "#FFD54F", "#66BB6A")):
                 s.add(f'<circle cx="{cx - 60 + k * 10}" cy="{cy - 31}" r="3" fill="{c}"/>')
-            s.add(text(cx, cy - 2, "DTXmaniaNXT-Setup.exe", 10, SUB, 600, "middle", "mono"))
+            s.add(text(cx, cy - 2, "DTXManiaST-Setup.exe", 10, SUB, 600, "middle", "mono"))
             s.add(f'<rect x="{cx - 52}" y="{cy + 14}" width="104" height="10" rx="5" fill="#0A0F18" stroke="#2C3A52"/>')
             s.css.append(f"@keyframes prog{{0%{{width:0}}25%{{width:100px}}100%{{width:100px}}}}.pg{{animation:prog {period}s ease-in-out infinite}}")
             s.add(f'<rect class="pg" x="{cx - 50}" y="{cy + 16}" height="6" rx="3" width="0" fill="{CYAN}"/>')
@@ -389,7 +389,7 @@ def timing(lang: str) -> Svg:
     )
     rows = [
         (130, "If judged per frame" if en else "フレーム単位の判定", False),
-        (226, "DTXmaniaNXT", True),
+        (226, "DTXManiaST", True),
     ]
     frame_ms = 1000 / 60
     for y, label, ours in rows:
@@ -747,10 +747,10 @@ def lineage(lang: str) -> Svg:
         lang,
         960,
         300,
-        "Where DTXmaniaNXT comes from" if en else "DTXmaniaNXT の系譜",
-        "DTXMania, DTXManiaXG verK, DTXManiaNX by limyz, DTXManiaNX v2.0 by BocuD, and DTXmaniaNXT. NXT is new code. It follows the v2.0 screen layout; its skin started from v2.0's and is now all its own artwork."
+        "Where DTXManiaST comes from" if en else "DTXManiaST の系譜",
+        "DTXMania, DTXManiaXG verK, DTXManiaNX by limyz, DTXManiaNX v2.0 by BocuD, and DTXManiaST. DTXManiaST is new code. It follows the v2.0 screen layout; its skin started from v2.0's and is now all its own artwork."
         if en
-        else "DTXMania、DTXManiaXG verK、limyz 版 DTXManiaNX、BocuD 版 DTXManiaNX v2.0、DTXmaniaNXT の順。NXT のソースコードは新規。画面の配置は v2.0 にならい、スキンは v2.0 のものから始めて、すべて自前の素材に置き換えた。",
+        else "DTXMania、DTXManiaXG verK、limyz 版 DTXManiaNX、BocuD 版 DTXManiaNX v2.0、DTXManiaST の順。DTXManiaST のソースコードは新規。画面の配置は v2.0 にならい、スキンは v2.0 のものから始めて、すべて自前の素材に置き換えた。",
     )
     card_bg(s)
     nodes = [
@@ -758,7 +758,7 @@ def lineage(lang: str) -> Svg:
         ("DTXManiaXG verK", "kairera0467", "", "#8FA3BF"),
         ("DTXManiaNX", "limyz · fisyher", "", "#8FA3BF"),
         ("DTXManiaNX v2.0", "BocuD", "", MAGENTA),
-        ("DTXmaniaNXT", "this project · Rust" if en else "本作 · Rust", "2026 –", CYAN),
+        ("DTXManiaST", "this project · Rust" if en else "本作 · Rust", "2026 –", CYAN),
     ]
     w, gap, y = 166, 22, 92
     for i, (name, who, when, col) in enumerate(nodes):
@@ -771,23 +771,23 @@ def lineage(lang: str) -> Svg:
         if i < 3:
             ax = x + w + 2
             s.add(f'<path d="M{ax} {y + 39} h{gap - 6} m-6 -5 l6 5 l-6 5" stroke="#8FA3BF" stroke-width="2" fill="none"/>')
-    # v2.0 → NXT は、画面の配置とスキンの出発点だけ（点線）
+    # v2.0 → DTXManiaST は、画面の配置とスキンの出発点だけ（点線）
     x3 = 30 + 3 * (w + gap) + w
     s.add(f'<path d="M{x3 + 2} {y + 39} h{gap - 6} m-6 -5 l6 5 l-6 5" stroke="{MAGENTA}" stroke-width="2" fill="none" stroke-dasharray="4 3"/>')
-    s.add(text(40, 44, "Where it comes from" if en else "DTXmaniaNXT の系譜", 20, INK, 800))
+    s.add(text(40, 44, "Where it comes from" if en else "DTXManiaST の系譜", 20, INK, 800))
     s.add(text(40, 68, "Code lineage of the DTXMania family, as described in the DTXManiaNX READMEs." if en else "DTXManiaNX の README の記載をもとにした、DTXMania から続く派生の流れ。", 13, SUB))
     # 下の説明
     notes = (
         [
             ("— code", "Each project was forked from the one before it.", "#8FA3BF", False),
-            ("- - screens", "NXT follows the v2.0 screen layout. Its skin started from v2.0's and is now all its own artwork.", MAGENTA, True),
-            ("", "NXT's code is written from scratch in Rust. No upstream code is copied.", CYAN, False),
+            ("- - screens", "DTXManiaST follows the v2.0 screen layout. Its skin started from v2.0's and is now all its own artwork.", MAGENTA, True),
+            ("", "DTXManiaST's code is written from scratch in Rust. No upstream code is copied.", CYAN, False),
         ]
         if en
         else [
             ("— コード", "各プロジェクトは、左隣のプロジェクトからのフォークです。", "#8FA3BF", False),
-            ("- - 画面のみ", "NXT は v2.0 の画面の配置にならっています。スキンは v2.0 のものから始め、今はすべて自前の素材です。", MAGENTA, True),
-            ("", "NXT のソースコードは Rust で新規に書いたもので、上流のコードは含みません。", CYAN, False),
+            ("- - 画面のみ", "DTXManiaST は v2.0 の画面の配置にならっています。スキンは v2.0 のものから始め、今はすべて自前の素材です。", MAGENTA, True),
+            ("", "DTXManiaST のソースコードは Rust で新規に書いたもので、上流のコードは含みません。", CYAN, False),
         ]
     )
     for k, (lab, body, col, dashed) in enumerate(notes):

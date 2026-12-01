@@ -38,14 +38,14 @@ text{font-family:'Segoe UI','Inter','Helvetica Neue',Arial,'Hiragino Sans','Yu G
 <circle cx="101" cy="52" r="3" fill="#FF6B6B"/>
 <circle cx="111" cy="52" r="3" fill="#FFD54F"/>
 <circle cx="121" cy="52" r="3" fill="#66BB6A"/>
-<text x="161" y="81" font-size="10" fill="#9AA8BC" font-weight="600" text-anchor="middle" class="mono">DTXmaniaNXT-Setup.exe</text>
+<text x="161" y="81" font-size="10" fill="#9AA8BC" font-weight="600" text-anchor="middle" class="mono">DTXManiaST-Setup.exe</text>
 <rect x="109" y="97" width="104" height="10" rx="5" fill="#0A0F18" stroke="#2C3A52"/>
 <rect class="pg" x="111" y="99" height="6" rx="3" width="0" fill="#5CE1E6"/>
 <g class="w3"><circle cx="219" cy="43" r="13" fill="#7CF29A"/><path d="M213 43 l4 4 l8 -8" stroke="#06121B" stroke-width="3" fill="none" stroke-linecap="round"/></g>
 <circle cx="42" cy="178" r="14" fill="none" stroke="#5CE1E6" stroke-width="2"/>
 <text x="42" y="183" font-size="14" fill="#5CE1E6" font-weight="800" text-anchor="middle">1</text>
 <text x="66" y="184" font-size="19" fill="#E8EEF7" font-weight="800" text-anchor="start">Install</text>
-<text x="30" y="210" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">Run DTXmaniaNXT-Setup.exe.</text>
+<text x="30" y="210" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">Run DTXManiaST-Setup.exe.</text>
 <text x="30" y="229" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">No admin rights, no NX needed.</text>
 <rect x="327" y="7" width="304" height="236" rx="16" fill="url(#bg4)" stroke="#263247"/>
 <rect x="342" y="22" width="274" height="122" rx="10" fill="#0E1522" stroke="#1F2A3D"/>

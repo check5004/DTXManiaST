@@ -988,6 +988,7 @@ for name, col in (("Screen font dfp.png", WHITE), ("Screen font dfp em.png", LIM
     save(s, name)
 
 # ---- シャッターに出る小さいロゴ logo_small.png（1588×275 を 412×71 に縮めて描かれる）
+# （2026-12-01 からロゴは logo_st。この後に build_logo.py を回して作り直す）
 logo = crop_alpha(Image.open(os.path.join(RAW1, "logo_a.png")).convert("RGBA"))
 ls = Image.new("RGBA", (1588, 275), (0, 0, 0, 0))
 paste_center(ls, fit(logo, 1560, 268), 794, 137)

@@ -805,7 +805,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "dtxmanianxt"
+name = "dtxmaniast"
 version = "0.17.1"
 dependencies = [
  "ab_glyph",

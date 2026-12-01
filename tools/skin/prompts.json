@@ -12,7 +12,7 @@
  },
  {
   "name": "logo_a",
-  "use": "タイトルのロゴ「DTXmaniaNXT」とジャケットの代わりのロゴ",
+  "use": "もとのタイトルのロゴ「DTXmaniaNXT」（2026-12-01 に logo_st へ置き換え。logo_st の材料）",
   "date": "2026-11-22",
   "model": "openai/gpt-image-2.6-sunburst",
   "size": "1536x1024",
@@ -20,6 +20,18 @@
   "background": "transparent",
   "cost_usd": 0.0348,
   "prompt": "A game title logo on a fully transparent background. The logo text reads exactly \"DTXmaniaNXT\" as one word (capital D, T, X, then lowercase m, a, n, i, a, then capital N, X, T). Spell it exactly; no other words, no tagline, no symbols except abstract decoration. Main colors white, vivid green and violet so it stands out on a very dark background. Centered, wide horizontal composition, nothing touching the image edges. Style: hand-painted street lettering. Thick bold slanted letters painted with spray paint and a wide brush, white fill with green and violet spray outlines, paint drips and a few splatters, a rough dark painted shape behind the letters like a torn tape patch. Energetic and hand-made."
+ },
+ {
+  "name": "logo_st",
+  "use": "タイトルのロゴ「DTXManiaST」とジャケットの代わり・シャッターのロゴ（build_logo.py）",
+  "date": "2026-12-01",
+  "model": "openai/gpt-image-2.6-sunburst",
+  "size": "1536x1024",
+  "quality": "medium",
+  "background": "transparent",
+  "edit_of": "logo_a",
+  "cost_usd": 0.041627,
+  "prompt": "Edit this game title logo. Change the lettering so it reads exactly \"DTXManiaST\" as one word (capital D, T, X, M, then lowercase a, n, i, a, then capital S, T): make the lowercase m a capital M, and replace the last three letters N, X, T with the two letters S and T. Keep everything else exactly the same: the same hand-painted spray lettering style, white fill with green and violet spray outlines, drips, splatters, the dark torn-tape patch behind the letters, colors, slant and centered wide composition on a fully transparent background. No other words."
  },
  {
   "name": "ranks",

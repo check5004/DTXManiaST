@@ -7,7 +7,7 @@ tag=$1
 sha=$2
 export GH_REPO=${GH_REPO:-$GITHUB_REPOSITORY}
 # リリースの名前。1.0 になるまで（メジャーが 0 の間）は BETA を付ける（タグは v0.15.3 のまま）
-title="DTXmaniaNXT $tag"
+title="DTXManiaST $tag"
 if [[ $tag =~ ^v0\. ]]; then
   title="$title BETA"
 fi

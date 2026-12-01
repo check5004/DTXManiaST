@@ -32,12 +32,12 @@ jobs:
       # 実機で試せる実行ファイル（Actions の実行結果の Artifacts からダウンロードできる）。
       # テストが通った OS ごとに作るので、ほかの OS の実行機が混んでいても待たない
       - if: runner.os != 'Linux'
-        run: cargo build --release -p dtxmanianxt
+        run: cargo build --release -p dtxmaniast
       - if: runner.os != 'Linux'
         uses: actions/upload-artifact@v7
         with:
-          name: dtxmanianxt-${{ runner.os }}
+          name: dtxmaniast-${{ runner.os }}
           path: |
-            target/release/dtxmanianxt.exe
-            target/release/dtxmanianxt
+            target/release/dtxmaniast.exe
+            target/release/dtxmaniast
           if-no-files-found: error

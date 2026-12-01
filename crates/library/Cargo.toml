@@ -1,6 +1,6 @@
 [package]
 name = "library"
-description = "Song folder scanner for DTXmaniaNXT"
+description = "Song folder scanner for DTXManiaST"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

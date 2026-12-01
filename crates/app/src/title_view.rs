@@ -250,7 +250,7 @@ impl TitleView {
             c.draw(&t, 0.0, 0.0);
         }
         // 版（v2 は左上 (0, 0) に 12 ピクセルの縁取りした白い文字で出す。1.0 までは後ろに BETA）
-        let label = format!("DTXmaniaNXT {}", version::current());
+        let label = format!("DTXManiaST {}", version::current());
         let style = Style::edged(12.0, Color32::WHITE, Color32::BLACK, 1.0);
         if let Some(t) = g.texts.get(&label, &style) {
             t.draw(c, 0.0, 0.0, 1.0, 1.0);

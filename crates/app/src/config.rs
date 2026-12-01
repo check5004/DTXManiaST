@@ -1,4 +1,4 @@
-//! 設定。OS の設定のフォルダ（Windows は %APPDATA%\DTXmaniaNXT）の config.toml に置く。
+//! 設定。OS の設定のフォルダ（Windows は %APPDATA%\DTXManiaST）の config.toml に置く。
 //! 読めないときは既定の値で始め、ファイルは壊さない（書くのは値を変えたときだけ）。
 
 use std::path::PathBuf;
@@ -251,9 +251,9 @@ impl Default for Config {
 }
 
 impl Config {
-    /// 設定のフォルダ（Windows は %APPDATA%\DTXmaniaNXT）
+    /// 設定のフォルダ（Windows は %APPDATA%\DTXManiaST。前の名前のフォルダの引き継ぎは [`crate::app_dirs`]）
     pub fn dir() -> Option<PathBuf> {
-        Some(dirs::config_dir()?.join("DTXmaniaNXT"))
+        crate::app_dirs::config()
     }
 
     pub fn path() -> Option<PathBuf> {
@@ -590,7 +590,7 @@ impl Config {
     }
 
     /// ドロップした曲を写す先。選んだ曲のフォルダ、無ければ 1 つ目、曲のフォルダが 1 つも無ければ
-    /// ドキュメントの DTXmaniaNXT\Songs（写したときに曲のフォルダに足す）
+    /// ドキュメントの DTXManiaST\Songs（写したときに曲のフォルダに足す）
     pub fn add_dest(&self) -> PathBuf {
         self.add_songs_to
             .as_ref()
@@ -612,11 +612,11 @@ impl Config {
     }
 }
 
-/// 曲のフォルダが無いときにドロップした曲を写す先（ドキュメントの DTXmaniaNXT\Songs。
+/// 曲のフォルダが無いときにドロップした曲を写す先（ドキュメントの DTXManiaST\Songs。
 /// ドキュメントのフォルダが分からなければ設定のフォルダの Songs）
 fn default_add_dir() -> PathBuf {
     dirs::document_dir()
-        .map(|d| d.join("DTXmaniaNXT"))
+        .map(|d| d.join(crate::app_dirs::NAME))
         .or_else(Config::dir)
         .map_or_else(|| PathBuf::from("Songs"), |d| d.join("Songs"))
 }

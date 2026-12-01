@@ -1,6 +1,6 @@
 [package]
 name = "nx"
-description = "Reads a DTXManiaNX install (Config.ini and skin folders) for DTXmaniaNXT"
+description = "Reads a DTXManiaNX install (Config.ini and skin folders) for DTXManiaST"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

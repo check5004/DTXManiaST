@@ -8,10 +8,10 @@ pub const VOICE: &str = "VOICEVOX:春日部つむぎ";
 
 /// 英語の画面で開くページ（README のクレジットと権利の節）
 const URL_EN: &str =
-    "https://github.com/check5004/DTXmaniaNXT/blob/main/README.md#credits-and-rights";
+    "https://github.com/check5004/DTXManiaST/blob/main/README.md#credits-and-rights";
 
 /// 日本語の画面で開くページ（スキンのファイルごとの出どころと権利）
-const URL_JA: &str = "https://github.com/check5004/DTXmaniaNXT/blob/main/assets/README.md";
+const URL_JA: &str = "https://github.com/check5004/DTXManiaST/blob/main/assets/README.md";
 
 /// 今の言語で開くページ
 pub fn url() -> &'static str {

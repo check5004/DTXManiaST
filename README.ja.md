@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/readme/hero.ja.svg" width="960" alt="DTXmaniaNXT。DTX 譜面で遊んで、苦手なフレーズを集中練習。画面の配置は DTXManiaNX v2.0、中身は Rust でゼロから作り直したドラムゲーム。電子ドラム向けで、Windows 版のほか macOS・Linux 版もあります。">
+  <img src="docs/readme/hero.ja.svg" width="960" alt="DTXManiaST。DTX 譜面で遊んで、苦手なフレーズを集中練習。画面の配置は DTXManiaNX v2.0、中身は Rust でゼロから作り直したドラムゲーム。電子ドラム向けで、Windows 版のほか macOS・Linux 版もあります。">
 </p>
 
 <p align="center">
-  <a href="https://github.com/check5004/DTXmaniaNXT/releases/latest/download/DTXmaniaNXT-Setup.exe"><img src="docs/readme/download.ja.svg" width="384" alt="Windows 版をダウンロード（無料）"></a>
+  <a href="https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe"><img src="docs/readme/download.ja.svg" width="384" alt="Windows 版をダウンロード（無料）"></a>
 </p>
 
 <p align="center">
@@ -12,9 +12,9 @@
 
 <p align="center">
   DTX 譜面で遊べる、無料のドラムゲーム兼練習ソフトです。<br>
-  対応 OS は Windows（64bit）。macOS 版・Linux 版も<a href="https://github.com/check5004/DTXmaniaNXT/releases/latest">リリースページ</a>にあります。<br>
-  <b>ベータ版</b>です。1.0 になるまでは開発中で、内容はこれからも変わることがあります。不具合やご意見は <a href="https://github.com/check5004/DTXmaniaNXT/issues">Issue</a> でお寄せください。<br>
-  <sub>英語と日本語に対応。非公式のファンメイド作品です。詳しくは<a href="#クレジットと権利">クレジットと権利</a>をご覧ください。</sub>
+  対応 OS は Windows（64bit）。macOS 版・Linux 版も<a href="https://github.com/check5004/DTXManiaST/releases/latest">リリースページ</a>にあります。<br>
+  <b>ベータ版</b>です。1.0 になるまでは開発中で、内容はこれからも変わることがあります。不具合やご意見は <a href="https://github.com/check5004/DTXManiaST/issues">Issue</a> でお寄せください。<br>
+  <sub>英語と日本語に対応。非公式のファンメイド作品です。詳しくは<a href="#クレジットと権利">クレジットと権利</a>をご覧ください。以前の名前は DTXmaniaNXT です。</sub>
 </p>
 
 <p align="center">
@@ -74,7 +74,7 @@ USB-MIDI でつなげばすぐに叩けます。ハイハットの開き具合�
 
 <p align="center"><img src="docs/readme/steps.ja.svg" width="960" alt="1. インストール：Setup.exe を実行するだけで、管理者権限は不要。2. 曲を追加：DTX の曲フォルダを選ぶか、ウィンドウにドロップ。3. つないで遊ぶ：電子ドラムを USB-MIDI でつなげば自動で認識"></p>
 
-1. **インストール**　[DTXmaniaNXT-Setup.exe](https://github.com/check5004/DTXmaniaNXT/releases/latest/download/DTXmaniaNXT-Setup.exe) をダウンロードして実行すると、インストールが終わってそのまま起動します。ユーザーごとのインストールなので、管理者権限は要りません。
+1. **インストール**　[DTXManiaST-Setup.exe](https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe) をダウンロードして実行すると、インストールが終わってそのまま起動します。ユーザーごとのインストールなので、管理者権限は要りません。
    まだコード署名をしていないため、「Windows によって PC が保護されました」と表示されることがあります。その場合は「詳細情報」→「実行」と進んでください。
    初めて起動したときは英語の画面です。**Config** →「General」→「Language」で「日本語」を選ぶと、日本語の表示に切り替わります。
 2. **曲を追加**　タイトル画面の **Config** から曲フォルダを追加するか、フォルダをウィンドウにドラッグ＆ドロップします。DTX 譜面が入ったフォルダならどこでもよく、DTXManiaNX の `Songs` フォルダもそのまま使えます。あとから増やす曲は、ダウンロードした zip や曲のフォルダをウィンドウにドロップすれば曲フォルダにコピーされます。
@@ -168,7 +168,7 @@ DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベ
 
 ## 判定のしくみ
 
-<p align="center"><img src="docs/readme/timing.ja.svg" width="960" alt="フレーム単位ではなく、叩いた瞬間で判定。フレーム単位の判定では 60fps で最大 16.7ms の誤差が出る。DTXmaniaNXT は MIDI 入力を受け取った時刻と曲の再生位置を比べて判定する"></p>
+<p align="center"><img src="docs/readme/timing.ja.svg" width="960" alt="フレーム単位ではなく、叩いた瞬間で判定。フレーム単位の判定では 60fps で最大 16.7ms の誤差が出る。DTXManiaST は MIDI 入力を受け取った時刻と曲の再生位置を比べて判定する"></p>
 
 電子ドラムからの入力は、受け取った瞬間に時刻を記録し、曲が実際にどこまで再生されているかと比べて判定します。ウィンドウサイズやフレームレートによって判定が変わることはありません。
 
@@ -208,7 +208,7 @@ DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベ
 <details>
 <summary><b>DTXManiaNX の曲や記録は使えますか？</b></summary>
 
-使えます。NX の曲フォルダ（または NX のフォルダごと）を追加してください。曲の読み込み時に、DTXManiaNX の `score.ini` から自己ベスト（達成率・スコア・進み具合のバー）を一度だけ取り込むので、ランプ・ランク・スキルも引き継がれます。チップごとの結果は `score.ini` に入っていないため、苦手の分析は DTXmaniaNXT で遊んだ分から始まります。
+使えます。NX の曲フォルダ（または NX のフォルダごと）を追加してください。曲の読み込み時に、DTXManiaNX の `score.ini` から自己ベスト（達成率・スコア・進み具合のバー）を一度だけ取り込むので、ランプ・ランク・スキルも引き継がれます。チップごとの結果は `score.ini` に入っていないため、苦手の分析は DTXManiaST で遊んだ分から始まります。
 
 設定も引き継げます。Config の「全般」にある **「他の DTXMania から引き継ぐ」** で DTXManiaNX・DTXManiaXG・DTXMania（フォルダ、`.exe`、ショートカットのどれか）を選ぶと、パッドと MIDI の割り当て、曲フォルダ、譜面の速さなど、引き継ぐものを選べます。引き継ぐ前の状態にも戻せます。
 </details>
@@ -222,13 +222,13 @@ DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベ
 <details>
 <summary><b>ギターやベースは遊べますか？</b></summary>
 
-遊べません。DTXmaniaNXT はドラム専用です。
+遊べません。DTXManiaST はドラム専用です。
 </details>
 
 <details>
 <summary><b>macOS や Linux で使うには？</b></summary>
 
-[リリースページ](https://github.com/check5004/DTXmaniaNXT/releases/latest)から OS に合った `.tar.gz` をダウンロードして展開します。macOS ではアプリに署名していないため、初回起動の前に、展開したフォルダで `xattr -d com.apple.quarantine dtxmanianxt` を実行してください。Linux では ALSA（`libasound2`）が必要です。自動アップデートは Windows 版だけの機能です。
+[リリースページ](https://github.com/check5004/DTXManiaST/releases/latest)から OS に合った `.tar.gz` をダウンロードして展開します。macOS ではアプリに署名していないため、初回起動の前に、展開したフォルダで `xattr -d com.apple.quarantine dtxmaniast` を実行してください。Linux では ALSA（`libasound2`）が必要です。自動アップデートは Windows 版だけの機能です。
 </details>
 
 <details>
@@ -240,28 +240,28 @@ Windows 版なら再生できます。Windows の Media Foundation を使って�
 <details>
 <summary><b>設定や記録はどこに保存されますか？</b></summary>
 
-Windows では `%APPDATA%\DTXmaniaNXT` に保存されます（設定の `config.toml`、チップ 1 つ 1 つまで残るプレイ記録の `records.sqlite`、ログの `dtxmanianxt.log`）。アップデートや再インストールをしても消えません。アンインストールは Windows の「設定」→「アプリ」から行えます。このときも設定と記録は残ります。
+Windows では `%APPDATA%\DTXManiaST` に保存されます（設定の `config.toml`、チップ 1 つ 1 つまで残るプレイ記録の `records.sqlite`、ログの `dtxmaniast.log`）。アップデートや再インストールをしても消えません。DTXmaniaNXT という名前だったころから使っている場合は、初めて起動したときに `%APPDATA%\DTXmaniaNXT` のフォルダが中身ごと `DTXManiaST` に名前を変えて引き継がれます。アンインストールは Windows の「設定」→「アプリ」から行えます。このときも設定と記録は残ります。
 </details>
 
 <details>
 <summary><b>自分で譜面を作りたいときは？</b></summary>
 
-同じ作者による、ブラウザで使える無料のドラム譜面エディタ [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor) をどうぞ。設定の「曲」→「譜面エディタを開く」からも開けます。保存した曲フォルダは、DTXmaniaNXT でも DTXMania でもそのまま遊べます。直した譜面は「曲を再読み込み」で一覧に反映されます。
+同じ作者による、ブラウザで使える無料のドラム譜面エディタ [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor) をどうぞ。設定の「曲」→「譜面エディタを開く」からも開けます。保存した曲フォルダは、DTXManiaST でも DTXMania でもそのまま遊べます。直した譜面は「曲を再読み込み」で一覧に反映されます。
 </details>
 
 <details>
 <summary><b>うまく動かないときは？</b></summary>
 
-[Issue](https://github.com/check5004/DTXmaniaNXT/issues) でお知らせください。上のフォルダにある `dtxmanianxt.log` を添えていただけると助かります。
+[Issue](https://github.com/check5004/DTXManiaST/issues) でお知らせください。上のフォルダにある `dtxmaniast.log` を添えていただけると助かります。
 </details>
 
 **詳しい使い方**（設定項目の一覧、練習モードのルール、保存されるファイルなど）は [docs/guide.ja.md](docs/guide.ja.md) にまとめています。
 
 ## クレジットと権利
 
-DTXmaniaNXT は**非公式のファンメイド作品**です。2000 年から続く DTXMania と、その派生版を作り育ててきた方々の積み重ねがあってこそ生まれました。DTXMania に関わってきたすべての皆さまに感謝します。
+DTXManiaST は**非公式のファンメイド作品**です。2000 年から続く DTXMania と、その派生版を作り育ててきた方々の積み重ねがあってこそ生まれました。DTXMania に関わってきたすべての皆さまに感謝します。
 
-<p align="center"><img src="docs/readme/lineage.ja.svg" width="960" alt="DTXmaniaNXT の系譜。DTXMania（FROM・DTXMania Group、2000 年〜）、DTXManiaXG verK（kairera0467）、DTXManiaNX（limyz・fisyher）、DTXManiaNX v2.0（BocuD）、DTXmaniaNXT の順。NXT のソースコードは新規に書いたもの。画面の配置は v2.0 にならい、スキンは v2.0 の画像と効果音から始めて、すべて自前の素材に置き換えた"></p>
+<p align="center"><img src="docs/readme/lineage.ja.svg" width="960" alt="DTXManiaST の系譜。DTXMania（FROM・DTXMania Group、2000 年〜）、DTXManiaXG verK（kairera0467）、DTXManiaNX（limyz・fisyher）、DTXManiaNX v2.0（BocuD）、DTXManiaST の順。DTXManiaST のソースコードは新規に書いたもの。画面の配置は v2.0 にならい、スキンは v2.0 の画像と効果音から始めて、すべて自前の素材に置き換えた"></p>
 
 ### DTXMania と派生版
 
@@ -271,10 +271,10 @@ DTXmaniaNXT は**非公式のファンメイド作品**です。2000 年から�
 | [DTXMania（OSDN）](https://osdn.net/projects/dtxmania) | yyagi | OSDN で開発されていた DTXMania です。DTX 形式を解説した [Wiki](https://osdn.net/projects/dtxmania/wiki/DTX%20data%20format) もここにあります。 |
 | [DTXManiaXG verK](https://osdn.net/projects/dtxmaniaxg-verk) | kairera0467 | DTXManiaNX のフォーク元です。 |
 | [DTXManiaNX](https://github.com/limyz/DTXmaniaNX) | limyz / fisyher | このリポジトリは、GitHub 上でこれをフォークしています。 |
-| [DTXManiaNX v2.0](https://github.com/BocuD/DTXmaniaNX) | BocuD | 画面レイアウトはこのバージョンにならっています。NXT のスキンは、このバージョンのスキンから始めました（今はすべて置き換え済み）。 |
+| [DTXManiaNX v2.0](https://github.com/BocuD/DTXmaniaNX) | BocuD | 画面レイアウトはこのバージョンにならっています。DTXManiaST のスキンは、このバージョンのスキンから始めました（今はすべて置き換え済み）。 |
 | [DTXMania AL](http://senamih.com/dtxal) | Sena | DTXManiaNX の README で、ほかの派生版と並んで紹介されている派生版です。 |
 
-プロジェクト名と並び順は、DTXManiaNX の README と各プロジェクトのページに合わせています。誤りがあれば [Issue](https://github.com/check5004/DTXmaniaNXT/issues) でお知らせください。
+プロジェクト名と並び順は、DTXManiaNX の README と各プロジェクトのページに合わせています。誤りがあれば [Issue](https://github.com/check5004/DTXManiaST/issues) でお知らせください。
 
 ### このリポジトリの中身
 
@@ -283,31 +283,31 @@ DTXmaniaNXT は**非公式のファンメイド作品**です。2000 年から�
 
   | 段階 | 範囲 | 状態 |
   | --- | --- | --- |
-  | 1 | KONAMI の「GITADORA」の絵やロゴが入っていた画像（背景、タイトルのロゴ、シャッター、STAGE FAILED、ランクなど） | DTXmaniaNXT のために作った素材に**置き換え済み**（23 ファイル）。使っていなかったものは削除 |
-  | 2 | 効果音とボイス | DTXmaniaNXT のために作った音に**置き換え済み**（25 ファイル）。使っていなかったものは削除 |
-  | 3 | そのほかの画像（レーン、チップ、パッド、判定の文字、数字、ゲージ、選曲の帯、並べ替えのアイコンなど） | DTXmaniaNXT のために作った素材に**置き換え済み**（116 ファイル）。使っていなかったものは削除 |
+  | 1 | KONAMI の「GITADORA」の絵やロゴが入っていた画像（背景、タイトルのロゴ、シャッター、STAGE FAILED、ランクなど） | DTXManiaST のために作った素材に**置き換え済み**（23 ファイル）。使っていなかったものは削除 |
+  | 2 | 効果音とボイス | DTXManiaST のために作った音に**置き換え済み**（25 ファイル）。使っていなかったものは削除 |
+  | 3 | そのほかの画像（レーン、チップ、パッド、判定の文字、数字、ゲージ、選曲の帯、並べ替えのアイコンなど） | DTXManiaST のために作った素材に**置き換え済み**（116 ファイル）。使っていなかったものは削除 |
 
-  - **自前の素材**は [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja) です。使うときは「DTXmaniaNXT」と表記してください。ただし、**ボイスは扱いが異なります**（下を参照）。
+  - **自前の素材**は [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja) です。使うときは「DTXManiaST」と表記してください。ただし、**ボイスは扱いが異なります**（下を参照）。
     - 画像（段階 1）: 画像生成 AI（OpenAI の GPT Image 2.6 Sunburst を OpenRouter 経由で使用）で絵を作り、切り抜き・縮小・文字入れ（IPA ゴシックと Inter）をしています。生成の指示文は `tools/skin/prompts.json` にあり、既存のゲームや製品の名前は入れていません。
     - 画像（段階 3）: ほとんどは `tools/skin/build_stage3.py` で図形とフォント（Rubik Spray Paint と Inter。どちらも SIL Open Font License）から描きました。結果の文字、並べ替えのアイコン、練習の合格のメダルは、同じ画像生成 AI で作った 2 枚の絵から切り出しています。
     - 操作音: `tools/skin/ui_sounds.py` で合成しました。
     - タイトル曲と、クリア・フルコンボ・開始・読み込み中などの短い曲: Google の音楽生成モデル Lyria 3（OpenRouter 経由）で作りました。指示文に既存の曲や演奏者の名前は入れていません。Lyria の出力には、耳では聞こえない透かし（SynthID）が入っています。
-    - ボイス（難易度や並べ替えの読み上げと、短い曲に重ねた声）: **VOICEVOX:春日部つむぎ**。CC BY 4.0 も MIT ライセンスも適用されず、[VOICEVOX の利用規約](https://voicevox.hiroshiba.jp/term/)と[春日部つむぎの利用規約](https://tsumugi-official.studio.site/rule)に従います。DTXmaniaNXT の中で鳴らすためのものなので、取り出してほかの作品に使ったり、配布したりしないでください。アプリでも、Config の「全般」にある「クレジット」に表示しています。
+    - ボイス（難易度や並べ替えの読み上げと、短い曲に重ねた声）: **VOICEVOX:春日部つむぎ**。CC BY 4.0 も MIT ライセンスも適用されず、[VOICEVOX の利用規約](https://voicevox.hiroshiba.jp/term/)と[春日部つむぎの利用規約](https://tsumugi-official.studio.site/rule)に従います。DTXManiaST の中で鳴らすためのものなので、取り出してほかの作品に使ったり、配布したりしないでください。アプリでも、Config の「全般」にある「クレジット」に表示しています。
   - **過去のリリース**には、DTXManiaNX v2.0 のスキン（[BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) のタグ `V2.0.0-20260121-5` にある `Runtime/System` フォルダ）のファイルが残っています。段階 1 の画像は 0.8.0 まで、音は 0.9.1 まで、段階 3 の画像は 0.10.0 までのリリースで、過去のコミットも同じです。これらのファイルには MIT ライセンスも CC BY 4.0 も適用されません。権利は元の制作者にありますが、絵ごとの制作者の記録は残っていません。DTXManiaNX のリポジトリにはライセンスファイルがなく、上流に含まれている DTXMania の使用許諾書（`Runtime/Licenses/dtxmania.txt`、MIT ライセンスと同等の内容）は DTXMania 本体のソフトウェアを対象としたもので、これらのファイルには及びません。
-- **アプリのアイコン**は、DTXManiaNX の `dtx.ico`（DTXMania から受け継がれてきたアイコン）の「DTX」の文字を「NXT」に描き換えたものです。こちらも MIT ライセンスの対象外です。
+- **アプリのアイコン**は、DTXManiaNX の `dtx.ico`（DTXMania から受け継がれてきたアイコン）の「DTX」の文字を「ST」に描き換えたものです。こちらも MIT ライセンスの対象外です。
 - **`master` ブランチ**には、参考として上流の C# 版 DTXManiaNX のコードを残しています。このリポジトリのライセンスは適用されません。
 
 ### 商標について
 
-「GITADORA」は株式会社コナミデジタルエンタテインメントの商標です。画面の配置は KONAMI の「GITADORA」シリーズにならっています。0.8.0 までの同梱スキンには、「GITADORA FUZZ-UP」の絵やロゴがそのまま入った画像がありましたが、段階 1 ですべて置き換えました。0.10.0 までは、DTXManiaNX v2.0 から残っていた部品の中に GITADORA の画面に似せたものがありましたが、段階 3 で置き換えました。DTXmaniaNXT は KONAMI とは一切関係がなく、KONAMI や DTXMania・DTXManiaNX の開発者による公認を受けたものでもありません。
+「GITADORA」は株式会社コナミデジタルエンタテインメントの商標です。画面の配置は KONAMI の「GITADORA」シリーズにならっています。0.8.0 までの同梱スキンには、「GITADORA FUZZ-UP」の絵やロゴがそのまま入った画像がありましたが、段階 1 ですべて置き換えました。0.10.0 までは、DTXManiaNX v2.0 から残っていた部品の中に GITADORA の画面に似せたものがありましたが、段階 3 で置き換えました。DTXManiaST は KONAMI とは一切関係がなく、KONAMI や DTXMania・DTXManiaNX の開発者による公認を受けたものでもありません。
 
-**権利者の方で、修正や削除をご希望のものがありましたら、[Issue](https://github.com/check5004/DTXmaniaNXT/issues) でお知らせください。速やかに対応します。**
+**権利者の方で、修正や削除をご希望のものがありましたら、[Issue](https://github.com/check5004/DTXManiaST/issues) でお知らせください。速やかに対応します。**
 
 ### その他のクレジット
 
 - ボイス: **VOICEVOX:春日部つむぎ**（[VOICEVOX](https://voicevox.hiroshiba.jp/)）
 - XA 形式の音声のデコードは、[bjxa](https://github.com/dridi/bjxa) のマニュアル `bjxa(5)` にある形式の解説をもとに実装しました。コードは流用していません。
-- [wgpu](https://wgpu.rs/)・[egui](https://github.com/emilk/egui)・[winit](https://github.com/rust-windowing/winit)・[cpal](https://github.com/RustAudio/cpal)・[midir](https://github.com/Boddlnagg/midir)・[Symphonia](https://github.com/pdeljanov/Symphonia)・[rusqlite](https://github.com/rusqlite/rusqlite)・[timestretch](https://github.com/robmorgan/timestretch-rs)・[Velopack](https://velopack.io/) などのオープンソースソフトウェアを使用しています。各ライセンスは `THIRD-PARTY-LICENSES.html` に記載しています。このファイルはアプリと一緒に入っていて（Windows はインストール先のフォルダ、macOS・Linux は配布ファイルの中）、[リリース](https://github.com/check5004/DTXmaniaNXT/releases)ごとにも添付しています。
+- [wgpu](https://wgpu.rs/)・[egui](https://github.com/emilk/egui)・[winit](https://github.com/rust-windowing/winit)・[cpal](https://github.com/RustAudio/cpal)・[midir](https://github.com/Boddlnagg/midir)・[Symphonia](https://github.com/pdeljanov/Symphonia)・[rusqlite](https://github.com/rusqlite/rusqlite)・[timestretch](https://github.com/robmorgan/timestretch-rs)・[Velopack](https://velopack.io/) などのオープンソースソフトウェアを使用しています。各ライセンスは `THIRD-PARTY-LICENSES.html` に記載しています。このファイルはアプリと一緒に入っていて（Windows はインストール先のフォルダ、macOS・Linux は配布ファイルの中）、[リリース](https://github.com/check5004/DTXManiaST/releases)ごとにも添付しています。
 - 姉妹プロジェクト：ドラム譜面エディタ [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor)
 
 ### 画像について
@@ -319,14 +319,14 @@ DTXmaniaNXT は**非公式のファンメイド作品**です。2000 年から�
 Cargo のワークスペース構成です。Rust（stable）があればビルドできます（Linux では `libasound2-dev` も必要です）。
 
 ```sh
-cargo run -p dtxmanianxt                        # タイトル画面から起動
-cargo run -p dtxmanianxt -- path/to/song.dtx    # 指定した譜面をすぐに遊ぶ
+cargo run -p dtxmaniast                        # タイトル画面から起動
+cargo run -p dtxmaniast -- path/to/song.dtx    # 指定した譜面をすぐに遊ぶ
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all
 ```
 
-`DTXMANIANXT_AUTOPLAY=1` を付けて起動すると、すべてのチップを自動で叩きます（画面の確認用）。
+`DTXMANIAST_AUTOPLAY=1` を付けて起動すると、すべてのチップを自動で叩きます（画面の確認用）。
 
 | ディレクトリ | 内容 |
 | --- | --- |
@@ -348,7 +348,7 @@ cargo test --all
 - リリース：`main` の `Cargo.toml` の `version` を上げると、Release ワークフローがインストーラー・自動アップデート用のファイル・macOS／Linux 版を作成します。手順は [docs/releasing.md](docs/releasing.md) を参照してください。
 - README の図：アニメーション SVG は `python3 tools/readme/make_svgs.py` で生成します（標準ライブラリのみ、英語版と日本語版）。演奏の動画は、`tools/readme/player.py` で譜面どおりにキー入力を送って撮影しています。
 
-PR はフォーク元の上流ではなく、このリポジトリ（check5004/DTXmaniaNXT）の `main` に向けて出してください。
+PR はフォーク元の上流ではなく、このリポジトリ（check5004/DTXManiaST）の `main` に向けて出してください。
 
 ## ライセンス
 

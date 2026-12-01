@@ -800,7 +800,7 @@ impl DevView {
             &tf!(
                 "Reports go to github.com/{}",
                 "送り先: github.com/{}",
-                "check5004/DTXmaniaNXT"
+                "check5004/DTXManiaST"
             ),
             1240.0,
             22.0,

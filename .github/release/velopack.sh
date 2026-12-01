@@ -4,13 +4,16 @@
 #
 # - 前のリリースの更新の材料を落としてきて、前の版との差分（delta）も作る。落とせなければ全体だけ
 # - Setup.exe は管理者の権限なしで %LocalAppData%\DTXmaniaNXT に入れ、スタートメニューとデスクトップに置く
+#   （フォルダの名前は packId。アプリの名前を DTXManiaST に変えても、入っているアプリの更新が続くように packId は
+#   前の名前の DTXmaniaNXT のまま変えない。名前が変わるのは exe（mainExe）とショートカット（packTitle）だけで、
+#   前の版から更新すると Velopack がショートカットの行き先と名前を直す）
 # - Setup.exe と Update.exe（アプリと機能の一覧）のアイコンは --icon。ショートカットは exe に埋め込んだアイコン（crates/app/build.rs）
 # - インストール先には exe と、ライセンスの表記（LICENSE.txt・THIRD-PARTY-LICENSES.html）を入れる
 # - リリースに載せるのは package.sh（Setup.exe、この版の .nupkg、releases.win.json）
 set -euo pipefail
 
 version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' Cargo.toml)
-repo="https://github.com/${GITHUB_REPOSITORY:-check5004/DTXmaniaNXT}"
+repo="https://github.com/${GITHUB_REPOSITORY:-check5004/DTXManiaST}"
 # vpk はアプリの velopack クレートと同じ版にそろえる（Cargo.lock）
 vpk_version=$(sed -n '/^name = "velopack"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
 if [ -z "$vpk_version" ]; then
@@ -26,7 +29,7 @@ pack=stage/velopack
 out=out/velopack
 rm -rf "$pack" "$out"
 mkdir -p "$pack" "$out"
-cp target/release/dtxmanianxt.exe "$pack/DTXmaniaNXT.exe"
+cp target/release/dtxmaniast.exe "$pack/DTXManiaST.exe"
 # ライセンスの表記もインストール先に置く（MIT などは、配る実行ファイルに表記を添える決まり）。
 # 中身は package.sh がリリースに載せるものと同じ（about.toml・about.hbs）
 command -v cargo-about > /dev/null || cargo install --locked cargo-about --features cli
@@ -51,10 +54,10 @@ vpk pack \
   --packId DTXmaniaNXT \
   --packVersion "$version" \
   --packDir "$pack" \
-  --mainExe DTXmaniaNXT.exe \
-  --packTitle DTXmaniaNXT \
+  --mainExe DTXManiaST.exe \
+  --packTitle DTXManiaST \
   --packAuthors check5004 \
-  --icon assets/icon/dtxmanianxt.ico \
+  --icon assets/icon/dtxmaniast.ico \
   --noPortable \
   --outputDir "$out"
 ls -l "$out"

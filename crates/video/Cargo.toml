@@ -1,6 +1,6 @@
 [package]
 name = "video"
-description = "Reads the movies of DTX charts (#AVI) for DTXmaniaNXT"
+description = "Reads the movies of DTX charts (#AVI) for DTXManiaST"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

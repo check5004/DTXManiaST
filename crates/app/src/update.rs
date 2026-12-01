@@ -76,11 +76,11 @@ fn manager() -> Option<UpdateManager> {
     }
 }
 
-/// 画面を確かめるための見せかけの新しい版（開発用。`DTXMANIANXT_FAKE_UPDATE=0.9.0`。
+/// 画面を確かめるための見せかけの新しい版（開発用。`DTXMANIAST_FAKE_UPDATE=0.9.0`。
 /// 落とすのは数秒で終わる見せかけで、何も入れ替えない。版に `fail` を含めると（`0.16.0-fail`）途中で落とせなくなる。
 /// 今の版より新しくなければ、確かめた結果は「最新」）
 fn fake_version() -> Option<String> {
-    std::env::var("DTXMANIANXT_FAKE_UPDATE")
+    std::env::var("DTXMANIAST_FAKE_UPDATE")
         .ok()
         .filter(|v| !v.is_empty())
 }
@@ -588,7 +588,7 @@ mod tests {
 
     #[test]
     fn updates_come_from_this_repository() {
-        assert_eq!(REPO, "https://github.com/check5004/DTXmaniaNXT");
+        assert_eq!(REPO, "https://github.com/check5004/DTXManiaST");
     }
 
     #[test]

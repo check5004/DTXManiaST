@@ -1343,8 +1343,8 @@ pub const LANES: [DrumLane; 12] = {
 /// 「バージョン」の行の説明。1.0 になるまでは BETA の意味も書く
 fn version_help(developer: bool) -> String {
     let mut lines = vec![t(
-        "The version of DTXmaniaNXT.",
-        "DTXmaniaNXT のバージョンです。",
+        "The version of DTXManiaST.",
+        "DTXManiaST のバージョンです。",
     )];
     if version::current_is_beta() {
         lines.push(t(
@@ -1946,8 +1946,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 t("Credits", "クレジット"),
                 crate::credits::VOICE.to_owned(),
                 tf!(
-                    "Voice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds: DTXmaniaNXT (CC BY 4.0)\nSelect to open the credits and rights in your browser.",
-                    "声: {}\n曲: Google の Lyria 3 で作成\nスキンの絵と音: DTXmaniaNXT（CC BY 4.0）\n決定で、詳しい一覧をブラウザで開きます。",
+                    "Voice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds: DTXManiaST (CC BY 4.0)\nSelect to open the credits and rights in your browser.",
+                    "声: {}\n曲: Google の Lyria 3 で作成\nスキンの絵と音: DTXManiaST（CC BY 4.0）\n決定で、詳しい一覧をブラウザで開きます。",
                     crate::credits::VOICE
                 ),
                 None,

@@ -3,11 +3,11 @@
 //! - `Config.ini`（UTF-16LE）から曲のフォルダ（`DTXPath`）、スキン（`SkinPath`）、パッドの割り当て（`[DrumsKeyAssign]`）、表示の設定
 //! - 使うスキンのフォルダ（`System/<スキン>/`）を上流 DTXManiaNX（`CSkin.cs`）と同じ順で選ぶ
 //! - 大文字・小文字を区別せずにファイルを探す（曲のフォルダの中のファイルにも使う）
-//! - 譜面の隣の `score.ini` のドラムの記録（NXT の記録に引き継ぐ）
+//! - 譜面の隣の `score.ini` のドラムの記録（DTXManiaST の記録に引き継ぐ）
 //! - ほかの DTXMania（NX・XG・本家）の場所をショートカット・exe・フォルダから探し、Config.ini をそのまま読む
 //!   （設定の画面の「他の DTXMania から引き継ぐ」）
 //!
-//! NXT の画面の画像と音はアプリに入れてあるので（`assets/skin`）、NX は要らない。
+//! DTXManiaST の画面の画像と音はアプリに入れてあるので（`assets/skin`）、NX は要らない。
 //! ここは 0.1 で NX のフォルダを選んでいた人の設定を引き継ぐのに使う。
 
 mod config;

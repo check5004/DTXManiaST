@@ -27,7 +27,7 @@ pub mod ch {
     pub const BPM_EX: u8 = 0x08;
     /// 動画（`#AVIzz`）をこの時刻から流す（上流 `EChannel.Movie`）
     pub const MOVIE: u8 = 0x54;
-    /// 動画を画面いっぱいに流す（上流 `EChannel.MovieFull`。NXT は 0x54 と同じに扱う）
+    /// 動画を画面いっぱいに流す（上流 `EChannel.MovieFull`。DTXManiaST は 0x54 と同じに扱う）
     pub const MOVIE_FULL: u8 = 0x5A;
 }
 

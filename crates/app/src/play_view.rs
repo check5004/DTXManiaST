@@ -673,10 +673,10 @@ pub enum HhoLook {
     Closed,
 }
 
-/// 左バスドラムのチップの出し方（NXT の 2 つと、上流 `eLBDGraphics`）
+/// 左バスドラムのチップの出し方（このアプリの 2 つと、上流 `eLBDGraphics`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LbdLook {
-    /// BD のレーンに、BD の絵を水色にして出す（NXT の既定）
+    /// BD のレーンに、BD の絵を水色にして出す（このアプリの既定）
     BdLane,
     /// LP の右に足したレーンに、LP の絵を水色にして出す
     OwnLane,

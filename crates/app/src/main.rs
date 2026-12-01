@@ -1,4 +1,4 @@
-//! DTXmaniaNXT 本体。
+//! DTXManiaST 本体。
 //!
 //! - 曲のフォルダを探して選曲し、BGM を鳴らし、落ちてくる音符を叩いて判定する
 //! - 曲の区間（小節の範囲）を選んで繰り返し練習できる。遊んだ記録から苦手な小節を出す
@@ -8,11 +8,12 @@
 //! - 画面は DTXManiaNX と同じ画像と配置で描く。画像と音はアプリに入れた NX のスキン（`assets/skin`）
 //! - 起動するとタイトル。そこから選曲と設定へ進む
 //! - Setup.exe で入れたときは、起動したときに GitHub のリリースから新しい版を落とし、終えるときに入れ替える
-//! - Windows のリリース版はコンソールの窓を出さない。ログは設定のフォルダの dtxmanianxt.log にも書く（`logging`）
+//! - Windows のリリース版はコンソールの窓を出さない。ログは設定のフォルダの dtxmaniast.log にも書く（`logging`）
 
 // 開発中（debug）は、ログが見えるようにコンソールを残す
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod app_dirs;
 mod app_icon;
 mod audio;
 mod band;
@@ -581,9 +582,9 @@ struct App {
     reveal_ready: bool,
     /// ウィンドウに重ねているファイル（ドロップする前。重ねているあいだ画面に案内を出す）
     drop_hover: Vec<PathBuf>,
-    /// 音符をすべて自動で叩く（開発用。`DTXMANIANXT_AUTOPLAY=1`。設定の自動演奏より優先）
+    /// 音符をすべて自動で叩く（開発用。`DTXMANIAST_AUTOPLAY=1`。設定の自動演奏より優先）
     autoplay: bool,
-    /// キーボードで叩いた音に強さを付ける（開発用。`DTXMANIANXT_KEY_VELOCITY=1`。Shift を押していれば強く）。
+    /// キーボードで叩いた音に強さを付ける（開発用。`DTXMANIAST_KEY_VELOCITY=1`。Shift を押していれば強く）。
     /// 電子ドラムの無い所で、アクセントと強さの表示を確かめるため
     key_velocity: bool,
     /// 新しい版を確かめ、頼まれたら落とし、終えるときか再起動で入れ替える
@@ -853,8 +854,8 @@ impl App {
             rescanning_for_add: false,
             reveal_ready: false,
             drop_hover: Vec::new(),
-            autoplay: std::env::var_os("DTXMANIANXT_AUTOPLAY").is_some_and(|v| v == "1"),
-            key_velocity: std::env::var_os("DTXMANIANXT_KEY_VELOCITY").is_some_and(|v| v == "1"),
+            autoplay: std::env::var_os("DTXMANIAST_AUTOPLAY").is_some_and(|v| v == "1"),
+            key_velocity: std::env::var_os("DTXMANIAST_KEY_VELOCITY").is_some_and(|v| v == "1"),
             updater,
             applying: None,
             update_since: Instant::now(),
@@ -1286,7 +1287,7 @@ impl App {
     fn dev_environment(&self) -> dev_report::Environment {
         let mut rows: Vec<(String, String)> = vec![
             (
-                "DTXmaniaNXT".to_owned(),
+                "DTXManiaST".to_owned(),
                 format!(
                     "{}{}",
                     version::current(),
@@ -1751,7 +1752,7 @@ impl App {
     fn rules(&self) -> Rules {
         let v = &self.config.settings;
         Rules {
-            // 開発用の DTXMANIANXT_AUTOPLAY=1 なら全部
+            // 開発用の DTXMANIAST_AUTOPLAY=1 なら全部
             auto: if self.autoplay {
                 DrumLane::ALL.to_vec()
             } else {
