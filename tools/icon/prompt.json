@@ -1,12 +1,26 @@
-{
- "name": "icon_ekit_pixel",
- "use": "アプリのアイコン（assets/icon、build_icon.py）。DTXManiaNX の dtx.ico の帯の文字を ST にした 32×32 の絵を、点のまま 1024 に拡大して下敷きに渡し、電子ドラムのドット絵として描き直してもらった",
- "date": "2026-12-01",
- "model": "openai/gpt-image-2.6-sunburst",
- "size": "1024x1024",
- "quality": "medium",
- "background": "transparent",
- "edit_of": "assets/icon の前の絵（dtx.ico の帯の文字を ST にしたもの）",
- "cost_usd": 0.052867,
- "prompt": "Remake this tiny 32x32 retro pixel-art app icon as a cleaner, more detailed pixel-art icon while keeping its look and feel. Keep the same overall layout so it still feels like the same icon: a drum set seen at an angle filling the upper part, and a royal-blue rectangular label with a dark navy border across the bottom left, with the bold white letters \"ST\" on it. Make it clearly an ELECTRONIC drum kit, not an acoustic one: flat round drum pads with black mesh heads and thin colored rims, thin flat black rubber cymbal pads, a black and chrome tube rack frame holding everything, and a small drum sound module with a glowing display mounted on the rack at the right. Grays, black and chrome with small accents of lime green and violet light on the module and pad rims. The label text reads exactly \"ST\"; no other text, letters or logos. Fully transparent background. Square app icon, the artwork fills most of the frame, readable at small sizes. Crisp square pixels on a 64 by 64 pixel grid, limited retro palette, no blur."
-}
+[
+ {
+  "name": "icon_ekit_pixel",
+  "use": "1 枚目（下敷きを作る段）。DTXManiaNX の dtx.ico の帯の文字を ST にした 32×32 の絵を、点のまま 1024 に拡大して下敷きに渡し、電子ドラムのドット絵として描き直してもらった",
+  "date": "2026-12-01",
+  "model": "openai/gpt-image-2.6-sunburst",
+  "size": "1024x1024",
+  "quality": "medium",
+  "background": "transparent",
+  "edit_of": "assets/icon の前の絵（dtx.ico の帯の文字を ST にしたもの）",
+  "cost_usd": 0.052867,
+  "prompt": "Remake this tiny 32x32 retro pixel-art app icon as a cleaner, more detailed pixel-art icon while keeping its look and feel. Keep the same overall layout so it still feels like the same icon: a drum set seen at an angle filling the upper part, and a royal-blue rectangular label with a dark navy border across the bottom left, with the bold white letters \"ST\" on it. Make it clearly an ELECTRONIC drum kit, not an acoustic one: flat round drum pads with black mesh heads and thin colored rims, thin flat black rubber cymbal pads, a black and chrome tube rack frame holding everything, and a small drum sound module with a glowing display mounted on the rack at the right. Grays, black and chrome with small accents of lime green and violet light on the module and pad rims. The label text reads exactly \"ST\"; no other text, letters or logos. Fully transparent background. Square app icon, the artwork fills most of the frame, readable at small sizes. Crisp square pixels on a 64 by 64 pixel grid, limited retro palette, no blur."
+ },
+ {
+  "name": "icon_ekit2_pixel",
+  "use": "2 枚目（アイコンに使う絵。assets/icon、build_icon.py）。1 枚目の絵のドラムの部分だけを左右反転して（叩く人から見た並びにするため）1.22 倍に寄せ、帯は元の位置に戻したものを下敷きに渡し、描き直してもらった",
+  "date": "2026-12-01",
+  "model": "openai/gpt-image-2.6-sunburst",
+  "size": "1024x1024",
+  "quality": "medium",
+  "background": "transparent",
+  "edit_of": "1 枚目の絵を左右反転して寄せたもの（帯は反転しない）",
+  "cost_usd": 0.052992,
+  "prompt": "Redraw this app icon as a finished, clean version, keeping its style, colors and zoomed-in framing. It shows an ELECTRONIC drum kit as the drummer sees it from the drum seat: the drum sound module with its glowing display and the hi-hat cymbal pad on the LEFT side, the snare pad left of center, two tom pads across the middle, the kick pad with its pedal beater at the lower center-right, and the floor tom pad and the ride cymbal on the right. Flat round pads with black mesh heads and thin lime-green or violet rims, thin flat black rubber cymbal pads, black and chrome tube rack. Close-up framing: the pads and cymbals are drawn large and fill the upper part of the icon; the outer cymbals and the rack may be cut off at the icon edges. Keep the royal-blue rectangular label with a dark navy border across the bottom left with the bold white letters \"ST\" exactly as shown. The label text reads exactly \"ST\"; no other text, letters or logos. Fully transparent background. Square app icon, readable at small sizes. Crisp square pixel art on a 64 by 64 pixel grid, limited retro palette, no blur."
+ }
+]
