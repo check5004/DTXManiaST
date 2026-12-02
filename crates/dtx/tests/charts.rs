@@ -21,6 +21,15 @@ struct Expected {
     hidden: Option<Vec<ExpectedLaneSound>>,
     /// スネアの音符の音のうち、リムの音らしいもの（省略できる）
     rim_wavs: Option<Vec<String>>,
+    /// ドラムのレーンに無い音（スプラッシュ・クラップなど）の音符の、音の番号とレーンの組ごとの種類（省略できる）
+    sound_kinds: Option<Vec<ExpectedKind>>,
+}
+
+#[derive(Deserialize)]
+struct ExpectedKind {
+    wav: String,
+    lane: String,
+    kind: String,
 }
 
 #[derive(Deserialize)]
@@ -164,6 +173,20 @@ fn shared_test_charts() {
             got.sort_unstable();
             let want: Vec<u16> = want.iter().map(|w| wav(w)).collect();
             assert_eq!(got, want, "{name}: rim wavs");
+        }
+        if let Some(want) = &expected.sound_kinds {
+            let mut got: Vec<(u16, &str, &str)> = chart
+                .sound_kinds(&notes)
+                .into_iter()
+                .map(|((w, lane), k)| (w, lane.name(), k.key()))
+                .collect();
+            got.sort_unstable();
+            let mut want: Vec<(u16, &str, &str)> = want
+                .iter()
+                .map(|k| (wav(&k.wav), k.lane.as_str(), k.kind.as_str()))
+                .collect();
+            want.sort_unstable();
+            assert_eq!(got, want, "{name}: sound kinds");
         }
         checked += 1;
     }

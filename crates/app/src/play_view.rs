@@ -205,8 +205,8 @@ pub fn accent_mark(c: &Canvas, tip_x: f32, y: f32, alpha: f32) {
 }
 
 /// スプラッシュの札の色（水色）とチャイナの札の色（橙）
-const SPLASH_TAG: Color32 = Color32::from_rgb(90, 220, 255);
-const CHINA_TAG: Color32 = Color32::from_rgb(255, 140, 60);
+pub(crate) const SPLASH_TAG: Color32 = Color32::from_rgb(90, 220, 255);
+pub(crate) const CHINA_TAG: Color32 = Color32::from_rgb(255, 140, 60);
 
 /// レーン `lane` の y にあるチップのすぐ上に、スプラッシュ・チャイナの札を 1 枚。
 /// 札の文字はレーンの名前（HH・CY）と同じく、どの言葉でも英字のまま

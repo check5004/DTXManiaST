@@ -36,6 +36,7 @@ use crate::model_check::{self, Check, Outcome};
 use crate::settings::{self, Group, Kind};
 use crate::settings_ui::{self as ui, Icon, Pad};
 use crate::sfx::Se;
+use crate::sound_kinds::{self, KindCount};
 use crate::stretch::Pitch;
 use crate::takeover::{self, Part};
 use crate::text::Style;
@@ -155,8 +156,8 @@ impl Cat {
                 "譜面の速さと流れ方、音符を隠す、レーンと音符、画面の表示。",
             ),
             Cat::Pads => t(
-                "Auto play, pad grouping, and which sound plays when pads are grouped.",
-                "自動演奏、叩き分け、叩き分けないときに鳴らす音。",
+                "Auto play, pad grouping, which sound plays when pads are grouped, and special sounds like splash and clap.",
+                "自動演奏、叩き分け、叩き分けないときに鳴らす音、スプラッシュやクラップなどの特殊な音。",
             ),
             Cat::Timing => t(
                 "Offsets for input, display, and BGM.",
@@ -208,6 +209,8 @@ pub enum Page {
     Pause,
     /// 音量ミキサー（全体と系統ごとの音量。よく使う・簡易設定・一時停止から開く）
     Mixer,
+    /// 選んでいる曲の特殊な音（スプラッシュ・クラップなど）の扱い（簡易設定から開く）
+    SongSounds,
     /// 他の DTXMania から引き継ぐ: どの DTXMania から（見つけたものと、自分で選ぶ）
     Import,
     /// 他の DTXMania から引き継ぐ: 引き継ぐ項目を選ぶ
@@ -305,6 +308,8 @@ pub enum ItemId {
     PracticeSong,
     /// 簡易設定から、選んでいる曲の上達の記録へ
     SongRecords,
+    /// 簡易設定から、選んでいる曲の特殊な音の扱いへ
+    SongSounds,
     /// 簡易設定から、設定の画面へ
     AllSettings,
     /// 一時停止をやめて演奏に戻る
@@ -1123,6 +1128,8 @@ pub struct ConfigInfo<'a> {
     pub update: update::View,
     /// 叩いて確かめているところか、その結果（設定の画面だけ）
     pub check: Option<&'a Check>,
+    /// 選んでいる曲にある特殊な音（簡易設定だけ。開いたときに譜面から数える）
+    pub song_kinds: &'a [KindCount],
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1663,6 +1670,19 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     .to_owned(),
                     None,
                 ));
+                if !info.song_kinds.is_empty() {
+                    r.push(page_row(
+                        ItemId::SongSounds,
+                        t("This Song's Special Sounds", "この曲の特殊な音"),
+                        Page::SongSounds,
+                        sound_kinds::summary(info.song_kinds, &c.settings.auto_kinds()),
+                        t(
+                            "Choose whether to play splash, china and similar sounds yourself, or let sounds like clap play automatically.\nYou can also choose whether to ask before such songs start, here and in Settings > Auto & Grouping > Special Sounds.",
+                            "スプラッシュ・チャイナなどを叩くか、クラップなどを自動で鳴らすかを選びます。\n曲を始める前に聞くかどうかも、ここと 設定 ＞ 自動・叩き分け ＞ 特殊な音 で変えられます。",
+                        )
+                        .to_owned(),
+                    ));
+                }
                 if let Some(k) = &info.kit {
                     r.push(kit_row(k));
                 }
@@ -1813,6 +1833,34 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.table(Group::Sound, v);
         }
         Page::Mixer => s.at("").extend(volume_rows(c)),
+        Page::SongSounds => {
+            let r = s.at("");
+            // 説明は板の下の 2 行に収まるよう、設定の画面より短く（この曲のどこにいくつあるかも）
+            for k in info.song_kinds {
+                let mut row =
+                    table_row(settings::def(settings::sound_kind_key(k.kind)), &c.settings);
+                let at = sound_kinds::where_text(k);
+                row.desc = if k.kind.is_cymbal() {
+                    tf!(
+                        "{at}. Play: hit them on an extra cymbal or their lane's pad. Auto: they play by themselves and don't count.",
+                        "{at}。叩く: 追加のシンバルか、置かれたレーンのパッドで叩きます。自動: 音だけ鳴らし、判定に入れません。"
+                    )
+                } else {
+                    tf!(
+                        "{at}. Play: hit them on their lane's pad or an assigned pad. Auto: they play by themselves and don't count.",
+                        "{at}。叩く: 置かれたレーンのパッドか、割り当てたパッドで叩きます。自動: 音だけ鳴らし、判定に入れません。"
+                    )
+                };
+                r.push(row);
+            }
+            let mut ask = table_row(settings::def(settings::ASK_SOUND_KINDS), &c.settings);
+            ask.desc = t(
+                "Choose how to handle special sounds before such a song starts. When OFF, hit HH twice on the loading screen to choose.",
+                "特殊な音がある曲を始める前に、扱いを選ぶ板を出します。OFF でも、読み込みの画面で HH を 2 回叩くと選べます。",
+            )
+            .to_owned();
+            r.push(ask);
+        }
         Page::Cat(Cat::Input) => {
             let assigned = PADS.iter().filter(|l| info.lanes.contains_key(l)).count();
             s.at("").push(page_row(
@@ -2590,6 +2638,7 @@ fn page_title(page: Page, info: &ConfigInfo<'_>) -> String {
         Page::Quick => t("Quick Settings", "簡易設定").to_owned(),
         Page::Pause => t("Paused", "一時停止").to_owned(),
         Page::Mixer => t("Volume", "音量").to_owned(),
+        Page::SongSounds => t("This Song's Special Sounds", "この曲の特殊な音").to_owned(),
         Page::Import => t("Import from Other DTXMania", "他の DTXMania から引き継ぐ").to_owned(),
         Page::ImportItems => match info.import.as_ref().and_then(|i| i.plan) {
             Some(p) => tf!("From {}", "{} から", p.title),
@@ -5000,6 +5049,7 @@ mod tests {
     fn info(config: &Config) -> ConfigInfo<'_> {
         ConfigInfo {
             config,
+            song_kinds: &[],
             kinds: BTreeMap::new(),
             lanes: BTreeMap::from([(
                 DrumLane::SD,
@@ -5501,6 +5551,66 @@ mod tests {
             !rows(Page::Quick, &no_song)
                 .iter()
                 .any(|r| r.id == Some(ItemId::SongKit))
+        );
+    }
+
+    #[test]
+    fn quick_settings_open_this_songs_special_sounds() {
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        let mut c = Config::default();
+        c.settings.set_auto_kind(SoundKind::Clap, true);
+        let kinds = [
+            KindCount {
+                kind: SoundKind::China,
+                notes: 48,
+                lanes: vec![DrumLane::CY, DrumLane::LC],
+            },
+            KindCount {
+                kind: SoundKind::Clap,
+                notes: 32,
+                lanes: vec![DrumLane::HT],
+            },
+        ];
+        // 特殊な音が無い曲には行を出さない
+        let plain = ConfigInfo {
+            song: true,
+            ..info(&c)
+        };
+        assert!(!ids(&rows(Page::Quick, &plain)).contains(&ItemId::SongSounds));
+        let with_kinds = ConfigInfo {
+            song: true,
+            song_kinds: &kinds,
+            ..info(&c)
+        };
+        let list = rows(Page::Quick, &with_kinds);
+        let i = find(&list, ItemId::SongSounds);
+        // 曲の行（区間練習・記録）のすぐ下に、今の扱いを出す
+        assert_eq!(list[i - 1].id, Some(ItemId::SongRecords));
+        assert_eq!(list[i].name, "この曲の特殊な音");
+        assert_eq!(list[i].value, "チャイナ 叩く・クラップ 自動");
+        // 開くと、この曲にある種類と「曲を始める前に聞く」
+        let mut v = ConfigView::panel(Page::Quick);
+        *v.cursor_mut() = i;
+        v.input(ConfigInput::Decide, &list);
+        assert_eq!(v.page(), Page::SongSounds);
+        let page = rows(Page::SongSounds, &with_kinds);
+        assert_eq!(
+            ids(&page),
+            [
+                ItemId::Table("sound_china"),
+                ItemId::Table("sound_clap"),
+                ItemId::Table(settings::ASK_SOUND_KINDS),
+            ]
+        );
+        assert!(
+            page[0]
+                .desc
+                .starts_with("CY・LC に 48 個。叩く: 追加のシンバル")
+        );
+        assert_eq!(page[1].value, "自動");
+        assert_eq!(
+            page_title(Page::SongSounds, &with_kinds),
+            "この曲の特殊な音"
         );
     }
 
