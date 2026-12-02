@@ -70,13 +70,17 @@ fn ms_text(v: f64) -> String {
 
 /// スコアの場所：ミスなしで叩けた一番速いテンポと、最高を更新したか
 pub fn draw_headline(c: &Canvas, g: &mut Gfx, o: &DrillOutcome) {
-    g.heading(c, 30.0, 28.0, t("Drill Result", "基礎練習の結果"));
+    let head_w = g.heading(c, 30.0, 28.0, t("Drill Result", "基礎練習の結果"));
     let (text, color) = match o.best_now() {
         // テンポを上げない回（クリックの消えるドリル、上げ幅 0）は「まで」と言わない
-        Some(b) if o.run.bpms.iter().all(|&v| v == b) => {
-            (tf!("Clean at {b} ✓", "{b} でミスなし ✓"), Color32::WHITE)
-        }
-        Some(b) => (tf!("Clean up to {b} ✓", "{b} まで ✓"), Color32::WHITE),
+        Some(b) if o.run.bpms.iter().all(|&v| v == b) => (
+            tf!("Clean at {b} BPM ✓", "{b} BPM でミスなし ✓"),
+            Color32::WHITE,
+        ),
+        Some(b) => (
+            tf!("Clean up to {b} BPM ✓", "{b} BPM までミスなし ✓"),
+            Color32::WHITE,
+        ),
         None if matches!(o.run.way, Way::Endurance(_)) => (
             t("No clean part this time", "ミスなしの区切りはありません").to_owned(),
             Color32::from_gray(220),
@@ -88,15 +92,11 @@ pub fn draw_headline(c: &Canvas, g: &mut Gfx, o: &DrillOutcome) {
     };
     let style = Style {
         bold: true,
-        ..Style::edged(36.0, color, Color32::BLACK, 3.0)
+        ..Style::edged(34.0, color, Color32::BLACK, 3.0)
     };
-    let w = match g.texts.get(&text, &style) {
-        Some(tx) => {
-            tx.draw_fit(c, 30.0, 56.0, 250.0);
-            tx.w.min(250.0)
-        }
-        None => 0.0,
-    };
+    if let Some(tx) = g.texts.get(&text, &style) {
+        tx.draw_fit(c, 30.0, 56.0, 430.0);
+    }
     if let Some(rate) = o.summary.strength.as_ref().and_then(|s| s.total().rate()) {
         let p = (rate * 100.0).round() as u32;
         ui::text(
@@ -128,9 +128,10 @@ pub fn draw_headline(c: &Canvas, g: &mut Gfx, o: &DrillOutcome) {
         Some(b) => tf!("New best (was {b})", "最高を更新（前は {b}）"),
         None => t("First clean record", "初めての記録").to_owned(),
     };
+    // 見出しの右に（大きな文字の横は、長い言葉だと入らないので）
     let st = pill_text(15.0, Color32::from_rgb(40, 24, 0));
     let pw = ui::text_width(g, &label, &st) + 20.0;
-    let (px, py) = (40.0 + w, 64.0);
+    let (px, py) = (44.0 + head_w, 28.0);
     ui::round_fill(c, px, py, pw, 28.0, 14.0, ACCENT);
     ui::text(c, g, &label, px + 10.0, py + 5.0, &st, pw);
 }
@@ -249,7 +250,7 @@ pub fn draw(c: &Canvas, g: &mut Gfx, o: &DrillOutcome, name: &str, perfect_ms: f
     let legend = match run.way {
         Way::Limit => t(
             "◎ no misses   ○ 1–2 misses   × 3 (the end)",
-            "◎ ミスなし　○ ミス 1〜2　× 3 つで終わり",
+            "◎ ミスなし　○ ミス 1〜2　× 3 回で終わり",
         ),
         Way::Endurance(_) => t(
             "Bar height = spread (lower is steadier)",
@@ -257,7 +258,7 @@ pub fn draw(c: &Canvas, g: &mut Gfx, o: &DrillOutcome, name: &str, perfect_ms: f
         ),
         _ => t(
             "◎ no misses   ○ 1–2 misses   × 3 or more",
-            "◎ ミスなし　○ ミス 1〜2　× 3 つ以上",
+            "◎ ミスなし　○ ミス 1〜2 回　× 3 回以上",
         ),
     };
     let legend = if strength.is_some() {

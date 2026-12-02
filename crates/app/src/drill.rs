@@ -170,6 +170,531 @@ pub fn name(d: &Drill) -> &'static str {
     }
 }
 
+/// 何の練習かのひとこと（基礎練習の画面の名前の下）。教本の説明にはせず、ねらいかコツを 1 行で
+pub fn about(d: &Drill) -> &'static str {
+    match d.id {
+        // タイミング
+        "quarter" => t(
+            "Land right on the click. The base of everything.",
+            "クリックとぴったり重ねる。すべての基本です",
+        ),
+        "eighth" => t(
+            "Alternate hands and keep both sides even.",
+            "左右交互に。両手の音の大きさと間隔をそろえる",
+        ),
+        "sixteenth" => t(
+            "Keep the spacing even as the tempo climbs.",
+            "左右交互の 16 分。速くなっても間隔を均等に",
+        ),
+        "triplet" => t(
+            "Three per beat. The beat lands on alternating hands.",
+            "1 拍を 3 つに。拍の頭が右手と左手で入れ替わる",
+        ),
+        "upbeat" => t(
+            "Play only the &s. Feel the space between clicks.",
+            "拍の裏だけを叩く。クリックとクリックの間を感じる",
+        ),
+        "sixteenth_e" => t(
+            "Only the \"e\". Count the beat in your head.",
+            "16 分の 2 つ目だけ。拍の頭は心の中で数える",
+        ),
+        "sixteenth_a" => t(
+            "Only the \"a\". Don't rush into the next beat.",
+            "16 分の 4 つ目だけ。次の拍に早く入りすぎない",
+        ),
+        "dotted_sixteenth" => t(
+            "Long-short bounce. Keep the 16th from drifting.",
+            "長い・短いの跳ねるリズム。短い音を遅らせない",
+        ),
+        "sixteenth_dotted" => t(
+            "Short-long. Don't let the first two run together.",
+            "短い・長いの形。前の 2 つがつぶれないように",
+        ),
+        "dotted_eighths" => t(
+            "Dotted 8ths cycle over three bars. Don't lose the beat.",
+            "3 小節で一回りする。拍の頭を見失わない",
+        ),
+        "quarter_triplet" => t(
+            "Three even notes across two beats.",
+            "2 拍に 3 つを均等に。キメやフィルでよく出る",
+        ),
+        "swung_eighths" => t(
+            "The bounce in jazz and shuffles.",
+            "3 連の 1 つ目と 3 つ目。ジャズやシャッフルのハネ",
+        ),
+        "quintuplet" => t(
+            "Five per beat. Get used to an odd split.",
+            "1 拍に 5 つ。数えにくい割り方に慣れる",
+        ),
+        "sextuplet" => t(
+            "Six per beat. The base of fast fills.",
+            "1 拍に 6 つ。速いフィルの土台になる",
+        ),
+        "subdivisions" => t(
+            "Quarters, 8ths, triplets, 16ths, all at one tempo.",
+            "4 分・8 分・3 連・16 分と細かく。テンポは同じまま",
+        ),
+        "eighth_sixteenth" => t(
+            "A bar of each. Don't rush the switch.",
+            "1 小節ずつ切り替え。16 分に入るときに走らない",
+        ),
+        "triplet_sixteenth" => t(
+            "Close in speed, but keep them clearly apart.",
+            "似た細かさの 2 つを、はっきり叩き分ける",
+        ),
+        // ルーディメンツ
+        "single_stroke" => t(
+            "RLRL. Match both hands in volume and spacing.",
+            "RLRL の連打。左右の大きさと間隔をそろえる",
+        ),
+        "double_stroke" => t(
+            "RRLL. Keep the second stroke as strong as the first.",
+            "RRLL。2 打目が弱くならないように",
+        ),
+        "triple_stroke" => t(
+            "Three per hand. The lead hand switches every beat.",
+            "同じ手で 3 つずつ。拍ごとに右手と左手が入れ替わる",
+        ),
+        "five_stroke" => t(
+            "Two doubles into an accent. The basic short roll.",
+            "ダブル 2 つからアクセント。短いロールの基本",
+        ),
+        "six_stroke" => t(
+            "Accents around doubles. A handy fill sticking.",
+            "アクセントでダブルをはさむ。フィルで使いやすい",
+        ),
+        "seven_stroke" => t(
+            "Three doubles into an accent.",
+            "ダブル 3 つからアクセント。ロールを長く保つ",
+        ),
+        "nine_stroke" => t(
+            "Four doubles into an accent. Stay even to the end.",
+            "ダブル 4 つからアクセント。最後まで粒をそろえる",
+        ),
+        "paradiddle" => t(
+            "RLRR LRLL. The switch opens up fills and hi-hat parts.",
+            "RLRR LRLL。手の入れ替えがフィルや刻みに生きる",
+        ),
+        "inverted_paradiddle" => t(
+            "The double moves to the middle: RLLR LRRL.",
+            "真ん中で同じ手が続く形（RLLR LRRL）",
+        ),
+        "reverse_paradiddle" => t(
+            "The double comes first: RRLR LLRL.",
+            "同じ手が先に続く形（RRLR LLRL）",
+        ),
+        "double_paradiddle" => t(
+            "RLRLRR. A paradiddle stretched over triplets.",
+            "RLRLRR。3 連の流れで手を入れ替える",
+        ),
+        "triple_paradiddle" => t(
+            "A long run of singles, then the switch.",
+            "長い交互のあとで手を入れ替える",
+        ),
+        "paradiddle_diddle" => t(
+            "RLRRLL. Great around the toms.",
+            "RLRRLL。タム回しと組み合わせやすい",
+        ),
+        "paradiddle_triplets" => t(
+            "Paradiddles in triplets. The accent keeps shifting.",
+            "パラディドルを 3 連で。アクセントの位置がずれていく",
+        ),
+        "single_stroke_four" => t(
+            "Four quick singles. A classic fill phrase.",
+            "速い 4 打。フィルの決まった形",
+        ),
+        "single_stroke_seven" => t(
+            "Seven quick singles. Great for ending a fill.",
+            "速い 7 打。フィルの締めに",
+        ),
+        "double_triplets" => t(
+            "Doubles over triplets. The beat lands on alternating hands.",
+            "3 連にダブルを乗せる。拍の頭が左右で入れ替わる",
+        ),
+        // アクセント
+        "accent_eighths" => t(
+            "Loud on the beat, soft on the &. Make the gap clear.",
+            "表を強く、裏を弱く。差をはっきりつける",
+        ),
+        "accent_upbeats" => t(
+            "Accent the &s without leaning on the beat.",
+            "裏を強く。表につられて強くならないように",
+        ),
+        "accent_sixteenth_1" => t(
+            "Accent the start of each beat.",
+            "拍の頭を強く。手で拍の位置を感じる",
+        ),
+        "accent_sixteenth_2" => t(
+            "Accent the \"e\", always with the left hand.",
+            "2 つ目を強く。いつも左手のアクセント",
+        ),
+        "accent_sixteenth_3" => t(
+            "Accent the \"&\". The offbeat 8ths pop out.",
+            "3 つ目を強く。8 分の裏が浮き出る",
+        ),
+        "accent_sixteenth_4" => t(
+            "Accent the \"a\" without rushing the next beat.",
+            "4 つ目を強く。次の拍につられない",
+        ),
+        "accent_moving" => t(
+            "The accent moves one 16th later each bar.",
+            "小節ごとにアクセントが 1 つずつ後ろへ動く",
+        ),
+        "accent_triplets" => t(
+            "Accent the start of each triplet.",
+            "3 連の頭を強く。拍の頭が左右で入れ替わる",
+        ),
+        "accent_threes" => t(
+            "An accent every three notes, cutting across the beat.",
+            "3 つおきのアクセントが、拍とずれて回っていく",
+        ),
+        "accent_doubles" => t(
+            "Strong first stroke, soft second.",
+            "ダブルの 1 打目を強く、2 打目を弱く",
+        ),
+        "hats_accent_upbeats" => t(
+            "Accent the hi-hat on the &s to lift an 8-beat.",
+            "ハイハットの裏を強く。8 ビートに動きが出る",
+        ),
+        // ビート
+        "eight_beat_basic" => t(
+            "The most basic 8-beat. Start here.",
+            "いちばん基本の 8 ビート。まずはここから",
+        ),
+        "eight_beat" => t(
+            "The everyday 8-beat. Place the kick on 3& exactly.",
+            "よく使う 8 ビート。3 拍目の裏のバスドラを正確に",
+        ),
+        "kick_and_of_2" => t(
+            "Kick on 2&. Don't crowd the snare.",
+            "2 拍目の裏のバスドラ。スネアの前で詰まらない",
+        ),
+        "kick_and_of_4" => t(
+            "Kick on 4& to push into the next bar.",
+            "4 拍目の裏のバスドラ。次の小節へつなぐ",
+        ),
+        "kick_sixteenth" => t(
+            "A 16th-note kick. Keep the feet apart from the hands.",
+            "16 分の位置のバスドラ。手につられない",
+        ),
+        "quarter_hats" => t(
+            "Quarter-note hi-hat for laid-back songs.",
+            "ハイハットを 4 分で。ゆったりした曲の刻み",
+        ),
+        "sixteen_beat" => t(
+            "16-beat with both hands on the hi-hat.",
+            "両手でハイハットを 16 分で刻む",
+        ),
+        "sixteen_beat_kick" => t(
+            "16-beat with a busy kick. Hands and feet work apart.",
+            "バスドラが多い 16 ビート。手と足を別々に動かす",
+        ),
+        "sixteen_one_hand" => t(
+            "16ths with one hand. Let the accents show the beat.",
+            "片手で 16 分を刻む。アクセントで拍を出す",
+        ),
+        "half_time" => t(
+            "Snare on 3 only. A big, slow feel.",
+            "スネアは 3 拍目だけ。ゆったり大きく感じる",
+        ),
+        "two_beat" => t(
+            "Kick and snare trading every beat at a fast tempo.",
+            "速いテンポでバスドラとスネアを交互に",
+        ),
+        "snare_every_beat" => t(
+            "Snare on every beat, like a fast chorus.",
+            "毎拍スネア。速い曲のサビで使う",
+        ),
+        "four_on_the_floor" => t(
+            "Kick on every beat. The base of dance music.",
+            "毎拍バスドラ。ダンス系の曲の基本",
+        ),
+        "shuffle" => t(
+            "Swing the hi-hat in triplets.",
+            "3 連のハネで刻むシャッフル",
+        ),
+        "hand_foot_triplet" => t(
+            "Two hands and a kick in triplets. Works as a fill too.",
+            "手 2 つと足 1 つの 3 連。フィルにも使える",
+        ),
+        // ジャンル
+        "funk_ghost" => t(
+            "Funk with soft snare ghost notes.",
+            "スネアの小さな音（ゴースト）を混ぜる",
+        ),
+        "linear" => t(
+            "No two notes at once. Get the order exactly right.",
+            "どの音も重ならない。手足の順番を正確に",
+        ),
+        "disco" => t(
+            "Four on the floor with open hi-hats on the &s.",
+            "4 つ打ちに、裏のオープンハイハット",
+        ),
+        "hip_hop" => t(
+            "A laid-back beat with a heavy kick.",
+            "重めのバスドラで、後ろに乗るビート",
+        ),
+        "half_time_shuffle" => t(
+            "Half-time shuffle with ghost notes.",
+            "ハネとゴーストを混ぜるハーフタイム",
+        ),
+        "twelve_eight" => t(
+            "Three hi-hats per beat for a slow ballad.",
+            "1 拍を 3 つで刻むゆっくりのバラード",
+        ),
+        "one_drop" => t(
+            "Kick and snare only on 3. The reggae basic.",
+            "3 拍目にだけバスドラとスネア。レゲエの基本",
+        ),
+        "bossa_nova" => t(
+            "The two-bar bossa nova pattern.",
+            "2 小節で一回りするボサノバのリズム",
+        ),
+        "samba" => t("Samba with a busy kick.", "バスドラが細かく動くサンバ"),
+        "jazz_ride" => t(
+            "Ride pattern with the hi-hat foot on 2 and 4.",
+            "ライドの刻みに、2・4 拍目のハイハットペダル",
+        ),
+        "jazz_comping" => t(
+            "Jazz ride with snare comping on top.",
+            "ジャズのライドに、スネアの合いの手を入れる",
+        ),
+        "drum_and_bass" => t(
+            "Fast breakbeat drum and bass.",
+            "速いテンポのブレイクビーツ",
+        ),
+        "blast_beat" => t(
+            "Cymbal, snare and kick, fast and relentless.",
+            "シンバル・スネア・バスドラを速く刻み続ける",
+        ),
+        // タム回しとフィル
+        "toms_eighths" => t(
+            "8ths from the snare down to the floor tom.",
+            "スネアからフロアタムへ、8 分で回る",
+        ),
+        "toms_sixteenths" => t(
+            "16ths from high to low. Stay even while moving.",
+            "16 分で上から下へ。移っても粒をそろえる",
+        ),
+        "toms_upward" => t(
+            "From the floor tom up to the snare.",
+            "フロアタムからスネアへ、下から上に回る",
+        ),
+        "toms_triplets" => t(
+            "Triplets around the toms. The moves don't line up with the beat.",
+            "3 連で回る。タムを移る所と拍の頭がずれる",
+        ),
+        "toms_sextuplets" => t("Fast sextuplets around the toms.", "6 連で速く回る"),
+        "snare_and_toms" => t(
+            "Right hand on the snare, left hand moving across the toms.",
+            "右手はスネア、左手でタムを行き来する",
+        ),
+        "rll_fill" => t(
+            "RLL triplets across toms and snare. A go-to fill.",
+            "RLL の 3 連でタムとスネアを回る。定番のフィル",
+        ),
+        "hand_hand_foot" => t(
+            "Hand-hand-kick triplets. A powerful fill.",
+            "手・手・足の 3 連。迫力のあるフィル",
+        ),
+        "fill_one_beat" => t(
+            "A 1-beat fill out of the groove and back in.",
+            "ビートから 1 拍のフィルを入れて、頭に戻る",
+        ),
+        "fill_two_beats" => t(
+            "A 2-beat fill. Land the return cleanly.",
+            "2 拍のフィル。ビートに戻る頭をそろえる",
+        ),
+        "fill_four_bars" => t(
+            "Three bars of groove, one bar of fill, like a song.",
+            "3 小節ビートを叩いて 1 小節フィル。曲と同じ流れ",
+        ),
+        // 足
+        "kick_eighths" => t(
+            "8th-note kicks. Keep them even.",
+            "バスドラを 8 分で。踏む強さと間隔をそろえる",
+        ),
+        "kick_upbeats" => t(
+            "Kicks on the &s, between the hi-hats.",
+            "裏拍のバスドラ。ハイハットの間に入れる",
+        ),
+        "kick_doubles" => t(
+            "Two quick kicks. Make the second one clear.",
+            "速い 2 連のバスドラ。2 つ目をはっきり",
+        ),
+        "hihat_foot" => t(
+            "Hi-hat foot on every beat while the hands play.",
+            "手を叩きながら、ハイハットペダルを毎拍踏む",
+        ),
+        "hihat_foot_2_4" => t(
+            "Hi-hat foot on 2 and 4 under the kick.",
+            "バスドラに合わせて、ハイハットペダルを 2・4 拍目で",
+        ),
+        "kick_and_hihat_foot" => t(
+            "Kick and hi-hat foot taking turns.",
+            "バスドラとハイハットペダルを交互に",
+        ),
+        "double_bass_eighths" => t(
+            "Double bass basics with a twin pedal. Alternate your feet.",
+            "ツインペダルで左右の足を交互に。ツーバスの入門",
+        ),
+        "double_bass_triplets" => t(
+            "Double bass triplets. Keep the feet even.",
+            "ツーバスの 3 連。左右の足をそろえる",
+        ),
+        "double_bass_sixteenths" => t(
+            "Double bass 16ths. A metal staple.",
+            "ツーバスの 16 分。メタルの基本",
+        ),
+        "gallop" => t(
+            "The galloping kick heard all over metal.",
+            "駆けるようなバスドラ。メタルでよく出る",
+        ),
+        // シンバルとハイハット
+        "open_hihat_four" => t(
+            "Open the hi-hat on 4& to close out the bar.",
+            "4 拍目の裏で開いて、小節を締める",
+        ),
+        "open_hihat_upbeats" => t(
+            "Open on the &s, close on the beat.",
+            "裏で開いて、表で閉じる",
+        ),
+        "ride_and_crash" => t(
+            "Crash on 1, then keep time on the ride.",
+            "頭でクラッシュ、そのあとはライドで刻む",
+        ),
+        "hats_to_ride" => t(
+            "Switch between hi-hat and ride every bar.",
+            "1 小節ずつハイハットとライドを持ち替える",
+        ),
+        "left_right_crash" => t(
+            "Hit the left and right crashes in turn.",
+            "左右のクラッシュを打ち分ける",
+        ),
+        "crash_every_beat" => t(
+            "Crash on every beat, like a big chorus.",
+            "毎拍クラッシュ。サビの盛り上がりで使う",
+        ),
+        "kicks_and_crashes" => t(
+            "Crash and kick hits, locked together.",
+            "クラッシュとバスドラをそろえて決める",
+        ),
+        // 拍子とポリリズム
+        "waltz" => t(
+            "The basic 3/4. Make beat 1 clear.",
+            "3 拍子の基本。1 拍目をはっきり",
+        ),
+        "three_four" => t(
+            "A 3/4 groove. Don't drift back into four.",
+            "3 拍子のビート。4 拍子に戻らない",
+        ),
+        "six_eight" => t(
+            "A 6/8 groove, felt in two.",
+            "6/8 のビート。大きく 2 つで感じる",
+        ),
+        "five_four" => t(
+            "Five beats a bar. Count it as 3 + 2.",
+            "5 拍子。3＋2 で数えると迷わない",
+        ),
+        "seven_eight" => t(
+            "7/8 as 2 + 2 + 3. Don't rush the last three.",
+            "7/8 を 2＋2＋3 で。最後の 3 で慌てない",
+        ),
+        "three_against_two" => t(
+            "Right hand plays 3 while the left plays 2.",
+            "右手は 2 拍に 3 つ、左手は 2 つ",
+        ),
+        "four_against_three" => t(
+            "Right hand plays 4 while the left plays 3.",
+            "同じ長さに、右手は 4 つ、左手は 3 つ",
+        ),
+        "triplets_over_kick" => t(
+            "Triplets in the hands over quarter-note kicks.",
+            "4 分のバスドラの上で、手は 3 連",
+        ),
+        "dotted_quarter_kick" => t(
+            "Dotted-quarter kicks cycling over three bars.",
+            "付点 4 分のバスドラが、3 小節で一回りする",
+        ),
+        // 体内時計
+        "gap_1" => t(
+            "Hold the tempo while the click is gone.",
+            "クリックが消えても、同じテンポのまま",
+        ),
+        "gap_2" => t(
+            "Keep going through the silence and land with the click.",
+            "消えている間もそのまま。戻ったクリックと合うか",
+        ),
+        "gap_4" => t(
+            "Four bars on your own. Don't speed up.",
+            "自分だけで 4 小節。走らないように",
+        ),
+        "gap_long" => t(
+            "Two bars of click, then six on your own.",
+            "クリックは 2 小節だけ。あとの 6 小節は自分で",
+        ),
+        "groove_gap" => t(
+            "Keep an 8-beat steady while the click drops out.",
+            "クリックが消えても、8 ビートを同じテンポで",
+        ),
+        "click_two_four" => t(
+            "Hear the click as the backbeat on 2 and 4.",
+            "クリックを 2・4 拍目のスネアの位置で聞く",
+        ),
+        "click_one" => t(
+            "Click on 1 only. Fill in the rest yourself.",
+            "クリックは小節の頭だけ。あとは自分で数える",
+        ),
+        "click_upbeats" => t(
+            "The click is on the &s. Don't mistake it for the beat.",
+            "クリックが裏で鳴る。表と取り違えない",
+        ),
+        _ => "",
+    }
+}
+
+/// 難しさの星（★★☆）
+pub fn level_stars(level: u8) -> String {
+    (1..=3u8)
+        .map(|i| if i <= level { '★' } else { '☆' })
+        .collect()
+}
+
+/// 難しさの名前（やさしい・ふつう・むずかしい）
+pub fn level_name(level: u8) -> &'static str {
+    match level {
+        1 => t("Easy", "やさしい"),
+        2 => t("Normal", "ふつう"),
+        _ => t("Hard", "むずかしい"),
+    }
+}
+
+/// やり方のひとこと（基礎練習の画面のやり方の札の下）。どう進むかと、何が記録に残るかを 1 行で
+pub fn way_about(w: Way) -> &'static str {
+    match w {
+        Way::Climb => t(
+            "Speeds up a little each step. Your best clean tempo is saved.",
+            "段ごとに少しずつ速く。ミスなしで叩けたテンポが記録に残ります",
+        ),
+        Way::Limit => t(
+            "Keeps speeding up until you miss 3 in one step.",
+            "どこまで速くできるか。同じ段で 3 回ミスするまで続きます",
+        ),
+        Way::Endurance(_) => t(
+            "One tempo for a few minutes. Stay steady to the end.",
+            "同じテンポで数分間。最後までずれずに叩けるか",
+        ),
+        Way::Blind(_) => t(
+            "Learn it in step 1, then play from memory.",
+            "1 段目で覚えて、2 段目からは音符を見ずに叩きます",
+        ),
+        Way::Echo => t(
+            "Hear a bar, then play it back.",
+            "お手本を 1 小節聞いて、次の 1 小節でまねて叩きます",
+        ),
+    }
+}
+
 /// 分け方の名前
 pub fn category_name(c: Category) -> &'static str {
     match c {
@@ -205,9 +730,9 @@ pub fn way_name(w: Way) -> String {
 /// 手順の名前（右から・左から）
 pub fn lead_name(lefty: bool) -> &'static str {
     if lefty {
-        t("Left Lead", "左から")
+        t("Left Lead", "左手から")
     } else {
-        t("Right Lead", "右から")
+        t("Right Lead", "右手から")
     }
 }
 
@@ -627,6 +1152,27 @@ mod tests {
             assert_ne!(en, d.id, "{}", d.id);
             assert_ne!(en, ja, "{}", d.id);
         }
+    }
+
+    #[test]
+    fn every_drill_says_what_it_is_for_in_one_short_line() {
+        for d in engine::drill::DRILLS {
+            let en = {
+                let _en = i18n::scoped(i18n::Lang::En);
+                about(d)
+            };
+            let ja = {
+                let _ja = i18n::scoped(i18n::Lang::Ja);
+                about(d)
+            };
+            assert!(!en.is_empty() && !ja.is_empty(), "{}", d.id);
+            assert_ne!(en, ja, "{}", d.id);
+            // 右のパネルに 1 行で収まる長さ
+            assert!(ja.chars().count() <= 30, "{}: {ja}", d.id);
+            assert!(en.chars().count() <= 66, "{}: {en}", d.id);
+        }
+        assert_eq!(level_stars(1), "★☆☆");
+        assert_eq!(level_stars(3), "★★★");
     }
 
     #[test]

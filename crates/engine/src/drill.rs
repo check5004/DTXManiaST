@@ -1448,6 +1448,87 @@ impl Drill {
         self.lanes.iter().any(|(_, t)| lane_has_accents(t))
     }
 
+    /// 難しさ（1 やさしい・2 ふつう・3 むずかしい）。テンポは選べるので、手足の組み合わせと拍の取りにくさで決める。
+    /// 基礎練習の画面でやさしい順に並べ、今日のメニューで記録の少ない人に出す型を選ぶのに使う
+    pub fn level(&self) -> u8 {
+        match self.id {
+            // タイミング
+            "quarter" | "eighth" | "sixteenth" | "triplet" | "upbeat" => 1,
+            "sixteenth_e" | "sixteenth_a" | "dotted_sixteenth" | "sixteenth_dotted"
+            | "swung_eighths" | "sextuplet" | "subdivisions" | "eighth_sixteenth"
+            | "triplet_sixteenth" => 2,
+            "dotted_eighths" | "quarter_triplet" | "quintuplet" => 3,
+            // ルーディメンツ
+            "single_stroke" => 1,
+            "double_stroke"
+            | "triple_stroke"
+            | "five_stroke"
+            | "paradiddle"
+            | "single_stroke_four"
+            | "single_stroke_seven" => 2,
+            "six_stroke"
+            | "seven_stroke"
+            | "nine_stroke"
+            | "inverted_paradiddle"
+            | "reverse_paradiddle"
+            | "double_paradiddle"
+            | "triple_paradiddle"
+            | "paradiddle_diddle"
+            | "paradiddle_triplets"
+            | "double_triplets" => 3,
+            // アクセント
+            "accent_eighths" => 1,
+            "accent_upbeats"
+            | "accent_sixteenth_1"
+            | "accent_sixteenth_3"
+            | "accent_triplets"
+            | "hats_accent_upbeats" => 2,
+            "accent_sixteenth_2" | "accent_sixteenth_4" | "accent_moving" | "accent_threes"
+            | "accent_doubles" => 3,
+            // ビート
+            "eight_beat_basic" | "eight_beat" | "quarter_hats" | "half_time"
+            | "snare_every_beat" | "four_on_the_floor" => 1,
+            "kick_and_of_2" | "kick_and_of_4" | "kick_sixteenth" | "sixteen_beat" | "two_beat"
+            | "shuffle" | "hand_foot_triplet" => 2,
+            "sixteen_beat_kick" | "sixteen_one_hand" => 3,
+            // ジャンル
+            "disco" | "hip_hop" | "twelve_eight" | "one_drop" | "jazz_ride" => 2,
+            "funk_ghost" | "linear" | "half_time_shuffle" | "bossa_nova" | "samba"
+            | "jazz_comping" | "drum_and_bass" | "blast_beat" => 3,
+            // タム回しとフィル
+            "toms_eighths" => 1,
+            "toms_sixteenths" | "toms_upward" | "toms_triplets" | "snare_and_toms"
+            | "fill_one_beat" | "fill_two_beats" | "fill_four_bars" => 2,
+            "toms_sextuplets" | "rll_fill" | "hand_hand_foot" => 3,
+            // 足
+            "hihat_foot" | "hihat_foot_2_4" => 1,
+            "kick_eighths" | "kick_upbeats" | "kick_and_hihat_foot" | "double_bass_eighths" => 2,
+            "kick_doubles" | "double_bass_triplets" | "double_bass_sixteenths" | "gallop" => 3,
+            // シンバルとハイハット
+            "ride_and_crash" | "crash_every_beat" => 1,
+            "open_hihat_four" | "open_hihat_upbeats" | "hats_to_ride" | "left_right_crash"
+            | "kicks_and_crashes" => 2,
+            // 拍子とポリリズム
+            "waltz" | "three_four" => 1,
+            "six_eight" | "triplets_over_kick" => 2,
+            "five_four"
+            | "seven_eight"
+            | "three_against_two"
+            | "four_against_three"
+            | "dotted_quarter_kick" => 3,
+            // 体内時計
+            "gap_1" => 1,
+            "gap_2" | "gap_4" | "groove_gap" | "click_two_four" | "click_one" => 2,
+            "gap_long" | "click_upbeats" => 3,
+            _ => 2,
+        }
+    }
+
+    /// ツインペダル（左のバスドラ）を使う型か。今日のメニューでは、まだ叩いたことのない人に出さない
+    pub fn needs_twin_pedal(&self) -> bool {
+        self.lanes.iter().any(|&(l, _)| l == DrumLane::LBD)
+    }
+
     /// テンポを上げないドリルか（クリックが消える小節があると、新しいテンポが分からないので）
     pub fn fixed_tempo(&self) -> bool {
         self.gap.is_some()
@@ -2215,6 +2296,33 @@ mod tests {
             assert!(DRILLS.iter().any(|d| d.category == c), "{c:?}");
         }
         assert_eq!(DRILLS.len(), 118);
+    }
+
+    #[test]
+    fn every_drill_has_its_own_level_and_each_category_starts_easy() {
+        // 表に書き忘れた型は既定の 2 になるので、表に名前があるかを数えて確かめる
+        let src = include_str!("drill.rs");
+        let table = &src[src.find("pub fn level(&self)").unwrap()
+            ..src.find("pub fn needs_twin_pedal").unwrap()];
+        for d in DRILLS {
+            assert!(table.contains(&format!("\"{}\"", d.id)), "{}", d.id);
+            assert!((1..=3).contains(&d.level()), "{}", d.id);
+        }
+        // どの分け方にもやさしい型か、ふつうの型がある（初めての人が選べるように）
+        for c in Category::ALL {
+            let min = DRILLS
+                .iter()
+                .filter(|d| d.category == c)
+                .map(Drill::level)
+                .min();
+            assert!(min.is_some_and(|m| m <= 2), "{c:?}");
+        }
+        assert!(
+            Drill::find("double_bass_eighths")
+                .unwrap()
+                .needs_twin_pedal()
+        );
+        assert!(!Drill::find("kick_eighths").unwrap().needs_twin_pedal());
     }
 
     #[test]
