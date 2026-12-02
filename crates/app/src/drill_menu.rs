@@ -200,11 +200,13 @@ fn left_items() -> Vec<Item> {
     v
 }
 
-/// 分け方のドリル（`DRILLS` の添字、並べる順）
+/// 分け方のドリル（`DRILLS` の添字、並べる順）。やさしい順に、同じ難しさなら表の順に
 fn drills_of(c: Category) -> Vec<usize> {
-    (0..DRILLS.len())
+    let mut v: Vec<usize> = (0..DRILLS.len())
         .filter(|&i| DRILLS[i].category == c)
-        .collect()
+        .collect();
+    v.sort_by_key(|&i| DRILLS[i].level());
+    v
 }
 
 /// 1 回の長さ（秒。カウントの小節も入れて。限界チャレンジは上の端まで叩いたとき）
@@ -468,7 +470,13 @@ impl DrillMenu {
                 _ => {}
             },
             Input::Decide => match items[self.left] {
-                Item::Category(_) | Item::Drill(_) | Item::Today => return self.enter(),
+                // 今日のメニューは、そのまま続きから始める（中から選ぶときは → で真ん中の列へ）
+                Item::Today => {
+                    self.today.cursor =
+                        self.today.progress.as_ref().map_or(0, Progress::first_open);
+                    return self.start_today();
+                }
+                Item::Category(_) | Item::Drill(_) => return self.enter(),
                 Item::Rise => {
                     // 決定で上げ幅を順に回す
                     let i = RISES.iter().position(|&x| x == self.rise).unwrap_or(0);
@@ -598,18 +606,7 @@ impl DrillMenu {
                     r.changed = true;
                 }
             }
-            Input::Decide => {
-                if n == 0 {
-                    return r;
-                }
-                // 終えたメニューは、もう一度はじめから数える
-                let progress = match &self.today.progress {
-                    Some(p) if !p.complete() => p.clone(),
-                    _ => Progress::new(self.today.plan.clone()),
-                };
-                r.se = Some(Se::Decide);
-                r.done = Some(Done::Today(Box::new(progress), self.today.cursor));
-            }
+            Input::Decide => return self.start_today(),
             Input::Cancel => {
                 self.focus = Focus::Left;
                 self.left = 0;
@@ -618,6 +615,23 @@ impl DrillMenu {
             Input::Way | Input::Lead => {}
         }
         r
+    }
+
+    /// 今日のメニューを、真ん中の列で選んでいるものから始める
+    fn start_today(&self) -> Response {
+        if self.today.plan.steps.is_empty() {
+            return Response::default();
+        }
+        // 終えたメニューは、もう一度はじめから数える
+        let progress = match &self.today.progress {
+            Some(p) if !p.complete() => p.clone(),
+            _ => Progress::new(self.today.plan.clone()),
+        };
+        Response {
+            se: Some(Se::Decide),
+            done: Some(Done::Today(Box::new(progress), self.today.cursor)),
+            changed: false,
+        }
     }
 
     /// 真ん中の列で選んでいる行が見えるように送る
@@ -695,7 +709,13 @@ impl DrillMenu {
                 return v;
             }
             Item::Today => {
-                v.push((&[Pad::CY], t("Open (Enter)", "開く（Enter）")));
+                let start = if self.today_locked() {
+                    t("Continue (Enter)", "続ける（Enter）")
+                } else {
+                    t("Start (Enter)", "始める（Enter）")
+                };
+                v.push((&[Pad::FT], t("Choose", "選んで始める")));
+                v.push((&[Pad::CY], start));
             }
             Item::Drill(_) => {
                 v.push((&[Pad::SD, Pad::FT], t("Tempo", "テンポ")));
@@ -803,11 +823,11 @@ impl DrillMenu {
             ),
             Way::Limit => tf!(
                 "+{LIMIT_RISE} every {LIMIT_STEP_MEASURES} bars · ends at {MANY_MISSES} misses in a step",
-                "{LIMIT_STEP_MEASURES} 小節ごとに +{LIMIT_RISE}・同じ段で {MANY_MISSES} つ落としたら終わり"
+                "{LIMIT_STEP_MEASURES} 小節ごとに +{LIMIT_RISE}・同じ段で {MANY_MISSES} 回ミスしたら終わり"
             ),
             Way::Endurance(_) => tf!(
-                "One tempo for {} · checked every 30 s",
-                "テンポを変えずに {}・30 秒ごとに見る",
+                "{} in all · results in 30 s parts",
+                "全部で {}・結果は 30 秒ごとに見ます",
                 clock(f64::from(secs) * 1000.0)
             ),
             Way::Blind(_) => tf!(
@@ -892,7 +912,7 @@ impl DrillMenu {
                 plain(15.0, ui::DIM)
             };
             let label = match item {
-                Item::Rise => t("Rise per Step", "上げ幅（1 段ごと）"),
+                Item::Rise => t("Tempo Step", "テンポの上げ幅"),
                 _ => t("Back to Title", "タイトルに戻る"),
             };
             ui::text(c, g, label, x + 22.0, ry + 6.0, &style, w - 90.0);
@@ -963,28 +983,28 @@ impl DrillMenu {
             } else {
                 plain(16.0, ui::DIM)
             };
-            ui::text(c, g, drill::name(d), x + 20.0, ry + 8.0, &style, w - 112.0);
-            match self.records.get(&(d.id, self.lefty)).and_then(|r| r.best) {
+            // 右の端に難しさ、その左にミスなしで叩けたテンポ
+            let level_w = draw_level(c, g, d.level(), x + w - 18.0, ry + 10.0, false);
+            let best_w = match self.records.get(&(d.id, self.lefty)).and_then(|r| r.best) {
                 Some(b) => best_pill(
                     c,
                     g,
                     &format!("✓ {b}"),
-                    x + w - 18.0,
+                    x + w - 26.0 - level_w,
                     ry + (ROW_H - 6.0) / 2.0,
                     13.0,
                 ),
-                None => {
-                    ui::text_right(
-                        c,
-                        g,
-                        "—",
-                        x + w - 24.0,
-                        ry + 9.0,
-                        &plain(15.0, ui::MUTED),
-                        40.0,
-                    );
-                }
-            }
+                None => 0.0,
+            };
+            ui::text(
+                c,
+                g,
+                drill::name(d),
+                x + 20.0,
+                ry + 8.0,
+                &style,
+                w - 50.0 - level_w - best_w,
+            );
             ry += ROW_H;
         }
         if self.top + rows < list.len() {
@@ -1020,7 +1040,7 @@ impl DrillMenu {
         ui::panel(c, x, y, w, DETAIL.3);
         let d = self.drill();
         let run = self.run();
-        // 分け方の札と名前
+        // 分け方の札と名前、右に難しさ
         let cat = category_name(d.category);
         let cw = ui::text_width(g, cat, &bold(13.0, Color32::BLACK)) + 22.0;
         ui::round_fill(c, x + 20.0, y + 20.0, cw, 26.0, 13.0, CATEGORY);
@@ -1033,6 +1053,7 @@ impl DrillMenu {
             &bold(13.0, Color32::BLACK),
             cw,
         );
+        let level_w = draw_level(c, g, d.level(), x + w - 20.0, y + 24.0, true);
         ui::text(
             c,
             g,
@@ -1040,10 +1061,20 @@ impl DrillMenu {
             x + 32.0 + cw,
             y + 15.0,
             &bold(24.0, ui::TEXT),
-            w - cw - 52.0,
+            w - cw - 72.0 - level_w,
+        );
+        // 何の練習か
+        ui::text(
+            c,
+            g,
+            drill::about(d),
+            x + 20.0,
+            y + 54.0,
+            &plain(15.0, ui::DIM),
+            w - 40.0,
         );
         // 手順の絵と、手の見方・型の説明
-        draw_pattern(c, g, d, self.lefty, (x + 20.0, y + 56.0, w - 40.0, 136.0));
+        draw_pattern(c, g, d, self.lefty, (x + 20.0, y + 80.0, w - 40.0, 118.0));
         let key = if d.has_accents() {
             t(
                 "R = right hand   L = left hand   > = accent",
@@ -1057,7 +1088,7 @@ impl DrillMenu {
             g,
             key,
             x + 20.0,
-            y + 198.0,
+            y + 204.0,
             &plain(13.0, ui::MUTED),
             300.0,
         );
@@ -1066,15 +1097,15 @@ impl DrillMenu {
             g,
             &pattern_line(d),
             x + w - 20.0,
-            y + 198.0,
+            y + 204.0,
             &plain(13.0, ui::MUTED),
             w - 60.0 - key_w,
         );
         let rule = |c: &Canvas, ry: f32| {
             c.fill(x + 20.0, ry, w - 40.0, 1.0, Color32::from_white_alpha(40));
         };
-        rule(c, y + 222.0);
-        // やり方と手順の行
+        rule(c, y + 226.0);
+        // やり方と、そのひとこと、手順の行
         let way = self.way();
         let ways: Vec<(String, bool, bool)> = WAY_CHIPS
             .into_iter()
@@ -1089,39 +1120,41 @@ impl DrillMenu {
             })
             .collect();
         let on_list = self.focus == Focus::Drills;
-        Self::chip_row(c, g, t("Mode", "やり方"), &ways, y + 232.0, on_list);
+        Self::chip_row(c, g, t("Mode", "やり方"), &ways, y + 236.0, on_list);
+        ui::text(
+            c,
+            g,
+            drill::way_about(way),
+            x + 104.0,
+            y + 266.0,
+            &plain(13.0, ui::DIM),
+            w - 124.0,
+        );
         let leads: Vec<(String, bool, bool)> = [false, true]
             .into_iter()
             .map(|l| (lead_name(l).to_owned(), l == self.lefty, true))
             .collect();
-        Self::chip_row(c, g, t("Lead Hand", "手順"), &leads, y + 266.0, on_list);
-        rule(c, y + 304.0);
+        Self::chip_row(c, g, t("Lead Hand", "手順"), &leads, y + 290.0, on_list);
+        rule(c, y + 326.0);
         // テンポ
+        let ty = y + 334.0;
         let tempo_on = matches!(self.selected(), Item::Drill(_));
         let label = if way == Way::Limit {
             t("Start Tempo", "始めのテンポ")
         } else {
             t("Tempo", "テンポ")
         };
-        ui::text(
-            c,
-            g,
-            label,
-            x + 20.0,
-            y + 316.0,
-            &plain(15.0, ui::DIM),
-            200.0,
-        );
+        ui::text(c, g, label, x + 20.0, ty, &plain(15.0, ui::DIM), 200.0);
         let arrow = if tempo_on { ACCENT } else { ui::MUTED };
-        ui::triangle(c, x + 30.0, y + 378.0, 10.0, -1, arrow);
-        ui::triangle(c, x + 222.0, y + 378.0, 10.0, 1, arrow);
+        ui::triangle(c, x + 30.0, ty + 56.0, 10.0, -1, arrow);
+        ui::triangle(c, x + 222.0, ty + 56.0, 10.0, 1, arrow);
         ui::text_center(
             c,
             g,
             &run.target().to_string(),
             x + 126.0,
-            y + 342.0,
-            &bold(58.0, ui::TEXT),
+            ty + 22.0,
+            &bold(54.0, ui::TEXT),
             170.0,
         );
         ui::text_center(
@@ -1129,7 +1162,7 @@ impl DrillMenu {
             g,
             "BPM",
             x + 126.0,
-            y + 410.0,
+            ty + 84.0,
             &plain(13.0, ui::MUTED),
             100.0,
         );
@@ -1138,57 +1171,69 @@ impl DrillMenu {
             g,
             &tf!("SD ◀ · FT ▶ by {BPM_STEP}", "SD ◀・FT ▶ で {BPM_STEP} ずつ"),
             x + 20.0,
-            y + 432.0,
+            ty + 104.0,
             &plain(13.0, ui::MUTED),
             230.0,
         );
-        // やり方の絵とひとこと
+        // やり方の絵と長さ
         let (sx, sw) = (x + 270.0, w - 290.0);
-        draw_way(c, g, &run, (sx, y + 314.0, sw, 116.0));
+        draw_way(c, g, &run, (sx, ty - 2.0, sw, 104.0));
         ui::text_center(
             c,
             g,
             &self.way_line(&run),
             sx + sw / 2.0,
-            y + 436.0,
+            ty + 106.0,
             &plain(14.0, ui::DIM),
             sw + 20.0,
         );
-        rule(c, y + 464.0);
+        rule(c, y + 466.0);
         // これまで（手順ごと）
+        let by = y + 478.0;
         ui::text(
             c,
             g,
             t("Best", "ベスト"),
             x + 20.0,
-            y + 482.0,
+            by,
             &plain(15.0, ui::DIM),
             120.0,
         );
         let rec = self.records.get(&(d.id, self.lefty));
         match rec.and_then(|r| r.best) {
-            Some(b) => best_pill(
-                c,
-                g,
-                &if d.fixed_tempo() {
-                    tf!("✓ clean at {b}", "✓ {b} でミスなし")
-                } else {
-                    tf!("✓ up to {b}", "✓ {b} まで")
-                },
-                x + 250.0,
-                y + 494.0,
-                16.0,
-            ),
-            None => {
+            Some(b) => {
+                best_pill(
+                    c,
+                    g,
+                    &if d.fixed_tempo() {
+                        tf!("✓ {b} BPM", "✓ {b} BPM")
+                    } else {
+                        tf!("✓ Up to {b} BPM", "✓ {b} BPM まで")
+                    },
+                    x + 260.0,
+                    by + 12.0,
+                    16.0,
+                );
                 ui::text(
                     c,
                     g,
-                    t("No clean step yet", "まだミスなしの段はありません"),
-                    x + 120.0,
-                    y + 482.0,
-                    &plain(15.0, ui::MUTED),
-                    300.0,
+                    t(
+                        "Fastest tempo with no misses",
+                        "ミスなしで叩けた一番速いテンポ",
+                    ),
+                    x + 20.0,
+                    by + 28.0,
+                    &plain(12.0, ui::MUTED),
+                    260.0,
                 );
+            }
+            None => {
+                let text = if rec.is_some_and(|r| r.runs > 0) {
+                    t("No clean step yet", "ミスなしで叩けた段はまだありません")
+                } else {
+                    t("Not played yet", "まだ叩いていません")
+                };
+                ui::text(c, g, text, x + 100.0, by, &plain(15.0, ui::MUTED), 300.0);
             }
         }
         if let Some(r) = rec.filter(|r| r.runs > 0) {
@@ -1198,14 +1243,14 @@ impl DrillMenu {
                 c,
                 g,
                 &format!("{when} · {runs}"),
-                x + 266.0,
-                y + 482.0,
+                x + 276.0,
+                by,
                 &plain(14.0, ui::MUTED),
                 150.0,
             );
-            draw_trail(c, &r.trail, (x + w - 176.0, y + 476.0, 150.0, 34.0));
+            draw_trail(c, &r.trail, (x + w - 176.0, by - 4.0, 150.0, 30.0));
         }
-        // 始める
+        // 始める（左の列にいる間は CY で列を開くので、ボタンは暗く）
         start_button(c, g, t("Start", "始める"), tempo_on);
     }
 }
@@ -1234,8 +1279,14 @@ fn start_button(c: &Canvas, g: &mut Gfx, label: &str, on: bool) {
             2.0,
             if on { ACCENT } else { ui::MUTED },
         );
+        // CY で始まらないとき（左の列で分け方を選んでいる間）は暗く
+        let (pad, ink) = if on {
+            (Pad::CY.color(), ui::TEXT)
+        } else {
+            (Pad::CY.color().gamma_multiply(0.35), ui::MUTED)
+        };
         let chip = bold(14.0, Color32::BLACK);
-        ui::round_fill(c, bx + 16.0, by + 15.0, 36.0, 22.0, 11.0, Pad::CY.color());
+        ui::round_fill(c, bx + 16.0, by + 15.0, 36.0, 22.0, 11.0, pad);
         ui::text_center(c, g, "CY", bx + 34.0, by + 17.0, &chip, 36.0);
         ui::text(
             c,
@@ -1243,7 +1294,7 @@ fn start_button(c: &Canvas, g: &mut Gfx, label: &str, on: bool) {
             label,
             bx + 70.0,
             by + 12.0,
-            &bold(22.0, ui::TEXT),
+            &bold(22.0, ink),
             bw - 80.0,
         );
     }
@@ -1629,7 +1680,9 @@ impl DrillMenu {
         } else {
             t("Start Here", "ここから始める")
         };
-        start_button(c, g, label, active);
+        // 左の列の今日のメニューの行でも、CY で始まる
+        let ready = active || (self.focus == Focus::Left && self.left == 0);
+        start_button(c, g, label, ready);
     }
 
     /// 全体の帯（長さに比べた幅。終えたものは暗く ✓、選んでいるものに白い枠）
@@ -1814,13 +1867,41 @@ fn draw_way(c: &Canvas, g: &mut Gfx, run: &Run, (x, y, w, h): (f32, f32, f32, f3
     }
 }
 
-/// 最高の札（緑の丸い札。右の端 `right`、縦の真ん中 `cy`）
-fn best_pill(c: &Canvas, g: &mut Gfx, text: &str, right: f32, cy: f32, px: f32) {
+/// 最高の札（緑の丸い札。右の端 `right`、縦の真ん中 `cy`）。幅を返す
+fn best_pill(c: &Canvas, g: &mut Gfx, text: &str, right: f32, cy: f32, px: f32) -> f32 {
     let style = bold(px, Color32::from_rgb(10, 40, 20));
     let w = ui::text_width(g, text, &style) + 18.0;
     let h = px + 10.0;
     ui::round_fill(c, right - w, cy - h / 2.0, w, h, h / 2.0, BEST);
     ui::text(c, g, text, right - w + 9.0, cy - px * 0.62, &style, w);
+    w
+}
+
+/// 難しさの色（やさしい・ふつう・むずかしい）
+fn level_color(level: u8) -> Color32 {
+    match level {
+        1 => Color32::from_rgb(0x70, 0xE0, 0x90),
+        2 => Color32::from_rgb(0xFF, 0xC8, 0x50),
+        _ => Color32::from_rgb(0xFF, 0x78, 0x68),
+    }
+}
+
+/// 難しさの星（右の端 `right`、上の端 `y`）。`named` なら星の左に名前も。幅を返す
+fn draw_level(c: &Canvas, g: &mut Gfx, level: u8, right: f32, y: f32, named: bool) -> f32 {
+    let color = level_color(level);
+    let px = if named { 15.0 } else { 13.0 };
+    let stars = drill::level_stars(level);
+    let style = plain(px, color);
+    let sw = ui::text_width(g, &stars, &style);
+    ui::text_right(c, g, &stars, right, y, &style, 80.0);
+    if !named {
+        return sw;
+    }
+    let name = drill::level_name(level);
+    let name_style = plain(13.0, color);
+    let nw = ui::text_width(g, name, &name_style);
+    ui::text_right(c, g, name, right - sw - 6.0, y + 1.0, &name_style, 100.0);
+    sw + 6.0 + nw
 }
 
 /// 月/日（UNIX 秒から。ローカルの時刻）
@@ -2266,8 +2347,13 @@ mod tests {
         assert!(m.showing_today);
         assert_eq!(m.today.minutes, today::DEFAULT_LENGTH);
         let ten = m.today.plan.seconds();
-        // CY で列に入り、SD/FT で長さ
-        m.input(Input::Decide);
+        // 左の列の CY はそのまま最初から始める
+        let Some(Done::Today(_, 0)) = m.input(Input::Decide).done else {
+            panic!("CY on the row starts the menu")
+        };
+        assert_eq!(m.focus, Focus::Left);
+        // FT で列に入り、SD/FT で長さ
+        m.input(Input::Right);
         assert_eq!(m.focus, Focus::Today);
         let r = m.input(Input::Right);
         assert!(r.changed);
