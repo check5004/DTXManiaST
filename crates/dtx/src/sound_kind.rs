@@ -1,0 +1,303 @@
+//! ドラムのレーンに無い音（スプラッシュ、チャイナ、クラップなど）の見分け。
+//!
+//! DTX のドラムのレーンは 12 本だけで、スプラッシュやクラップのレーンは無い（上流 DTXManiaNX にも仕組みは無い）。
+//! 譜面の作者はそうした音を近いレーンに置く（スプラッシュやチャイナはシンバルのレーン、クラップはスネアのレーンなど）。
+//! そこでスネアのリム（[`crate::is_rim_sound_name`]）と同じく、音のファイル名と `#WAVzz` の行の注釈
+//! （DTXCreator が書く音の名前）から見当をつける。名前で分からない音（`cymbal2.wav` など）は `None` で、
+//! 今までどおりレーンの普通の音符として扱う。
+
+use std::collections::HashMap;
+
+use crate::lane::DrumLane;
+use crate::parse::Chart;
+use crate::timing::DrumNote;
+
+/// ドラムのレーンに無い音の種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SoundKind {
+    /// スプラッシュ（シンバル。ハイハットのフットスプラッシュは入れない）
+    Splash,
+    /// チャイナ
+    China,
+    /// カウベル
+    Cowbell,
+    /// クラップ（手拍子）。スネアに重ねた音（`Snare Clap`）は入れない
+    Clap,
+    /// タンバリン
+    Tambourine,
+    /// シェイカー、マラカス、カバサ
+    Shaker,
+    /// そのほかの打楽器（トライアングル、ウッドブロック、クラベス、コンガ、ボンゴなど）
+    Percussion,
+}
+
+impl SoundKind {
+    pub const ALL: [SoundKind; 7] = [
+        Self::Splash,
+        Self::China,
+        Self::Cowbell,
+        Self::Clap,
+        Self::Tambourine,
+        Self::Shaker,
+        Self::Percussion,
+    ];
+
+    /// 設定のファイルや記録に書く名前。一度出したら変えない
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Splash => "splash",
+            Self::China => "china",
+            Self::Cowbell => "cowbell",
+            Self::Clap => "clap",
+            Self::Tambourine => "tambourine",
+            Self::Shaker => "shaker",
+            Self::Percussion => "percussion",
+        }
+    }
+
+    /// [`SoundKind::key`] の逆
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.key() == key)
+    }
+
+    /// シンバル（追加のシンバルのパッドで叩けるもの）
+    pub fn is_cymbal(self) -> bool {
+        matches!(self, Self::Splash | Self::China)
+    }
+}
+
+/// 名前の手がかり。英字は小文字にし、空白・`_`・`-`・`.` を除いた名前から探す（`Cow_Bell` → `cowbell`）。
+/// カタカナは全角と半角の両方を並べる
+const SPLASH: &[&str] = &["splash", "スプラッシュ", "ｽﾌﾟﾗｯｼｭ"];
+const CHINA: &[&str] = &["china", "chinese", "チャイナ", "ﾁｬｲﾅ"];
+const COWBELL: &[&str] = &["cowbell", "カウベル", "ｶｳﾍﾞﾙ"];
+const CLAP: &[&str] = &["clap", "クラップ", "ｸﾗｯﾌﾟ", "手拍子"];
+const TAMBOURINE: &[&str] = &["tamb", "タンバリン", "ﾀﾝﾊﾞﾘﾝ"];
+const SHAKER: &[&str] = &[
+    "shaker",
+    "maraca",
+    "cabasa",
+    "シェイカー",
+    "シェーカー",
+    "ｼｪｲｶｰ",
+    "ｼｪｰｶｰ",
+    "マラカス",
+    "ﾏﾗｶｽ",
+    "カバサ",
+    "ｶﾊﾞｻ",
+];
+const PERCUSSION: &[&str] = &[
+    "triangle",
+    "woodblock",
+    "clave",
+    "agogo",
+    "conga",
+    "bongo",
+    "timbale",
+    "guiro",
+    "vibraslap",
+    "whistle",
+    "chime",
+    "belltree",
+    "castanet",
+    "fingersnap",
+    "トライアングル",
+    "ｳｯﾄﾞﾌﾞﾛｯｸ",
+    "ウッドブロック",
+    "クラベス",
+    "ｸﾗﾍﾞｽ",
+    "アゴゴ",
+    "コンガ",
+    "ｺﾝｶﾞ",
+    "ボンゴ",
+    "ﾎﾞﾝｺﾞ",
+    "ティンバレス",
+    "ウィンドチャイム",
+    "ﾁｬｲﾑ",
+    "チャイム",
+    "カスタネット",
+];
+/// ハイハットの音（`HH Splash` はフットスプラッシュ。シンバルのスプラッシュではない）
+const HI_HAT: &[&str] = &[
+    "hihat",
+    "hh",
+    "foot",
+    "pedal",
+    "ハイハット",
+    "ﾊｲﾊｯﾄ",
+    "フット",
+    "ﾌｯﾄ",
+    "ペダル",
+    "ﾍﾟﾀﾞﾙ",
+];
+/// スネアの音（`Snare Clap` はスネアとして叩く音）
+const SNARE: &[&str] = &["snare", "snr", "スネア", "ｽﾈｱ"];
+
+/// 比べやすい形にする（英字は小文字、空白・`_`・`-`・`.` は除く）
+fn squash(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, ' ' | '\u{3000}' | '_' | '-' | '.'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn has(squashed: &str, keys: &[&str]) -> bool {
+    keys.iter().any(|k| squashed.contains(k))
+}
+
+/// 音の名前（ファイル名か注釈）から種類の見当をつける。レーンは見ない（[`Chart::sound_kind`] がレーンで絞る）。
+/// 大文字と小文字、全角と半角のカタカナ、区切りの空白・`_`・`-` を問わない
+pub fn sound_kind_of_name(name: &str) -> Option<SoundKind> {
+    let s = squash(name);
+    // チャイナのスプラッシュ（`China Splash`）はチャイナの音なので、チャイナを先に見る。
+    // `machina` などの語の一部は除く
+    if has(&s, CHINA) && !s.contains("machina") {
+        return Some(SoundKind::China);
+    }
+    if has(&s, SPLASH) {
+        return (!has(&s, HI_HAT)).then_some(SoundKind::Splash);
+    }
+    if has(&s, COWBELL) {
+        return Some(SoundKind::Cowbell);
+    }
+    if has(&s, CLAP) {
+        return (!has(&s, SNARE)).then_some(SoundKind::Clap);
+    }
+    if has(&s, TAMBOURINE) {
+        return Some(SoundKind::Tambourine);
+    }
+    if has(&s, SHAKER) {
+        return Some(SoundKind::Shaker);
+    }
+    if has(&s, PERCUSSION) {
+        return Some(SoundKind::Percussion);
+    }
+    None
+}
+
+impl Chart {
+    /// `#WAVzz` の音を `lane` のレーンに置いたとき、ドラムのレーンに無い音か（名前で分からなければ `None`）。
+    /// ファイル名で分からなければ注釈を見る。ハイハットと左ペダルのレーンのスプラッシュは、
+    /// ハイハットのフットスプラッシュなので入れない
+    pub fn sound_kind(&self, id: u16, lane: DrumLane) -> Option<SoundKind> {
+        let kind = self
+            .wav(id)
+            .and_then(sound_kind_of_name)
+            .or_else(|| self.wav_comment(id).and_then(sound_kind_of_name))?;
+        let hi_hat_lane = matches!(lane, DrumLane::HH | DrumLane::HHO | DrumLane::LP);
+        (!(kind == SoundKind::Splash && hi_hat_lane)).then_some(kind)
+    }
+
+    /// 音符に使われている音のうち、ドラムのレーンに無い音（音の番号とレーンの組ごと）
+    pub fn sound_kinds(&self, notes: &[DrumNote]) -> HashMap<(u16, DrumLane), SoundKind> {
+        let mut out = HashMap::new();
+        for n in notes {
+            let key = (n.wav, n.lane);
+            if out.contains_key(&key) {
+                continue;
+            }
+            if let Some(kind) = self.sound_kind(n.wav, n.lane) {
+                out.insert(key, kind);
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use SoundKind::*;
+
+    #[test]
+    fn names() {
+        for (name, want) in [
+            ("Splash_55_100.ogg", Splash),
+            ("055_Splash.ogg", Splash),
+            ("splash cymbal.wav", Splash),
+            ("ｽﾌﾟﾗｯｼｭ", Splash),
+            ("スプラッシュシンバル", Splash),
+            ("China_52_90.ogg", China),
+            ("CHINESE CYMBAL", China),
+            ("China Splash", China),
+            ("チャイナ", China),
+            ("Cowbell_56_100.ogg", Cowbell),
+            ("cow_bell.wav", Cowbell),
+            ("Cow Bell", Cowbell),
+            ("ｶｳﾍﾞﾙ", Cowbell),
+            ("HandClap_39_100.ogg", Clap),
+            ("039_Hand_Clap.ogg", Clap),
+            ("claps.wav", Clap),
+            ("クラップ", Clap),
+            ("Tambourine_54_80.ogg", Tambourine),
+            ("tamborine.wav", Tambourine),
+            ("Tamb.ogg", Tambourine),
+            ("タンバリン", Tambourine),
+            ("Shaker_82_70.ogg", Shaker),
+            ("maracas.wav", Shaker),
+            ("Cabasa", Shaker),
+            ("シェイカー", Shaker),
+            ("Open Triangle", Percussion),
+            ("wood_block_hi.wav", Percussion),
+            ("Claves.ogg", Percussion),
+            ("conga_hi.wav", Percussion),
+            ("Finger Snap", Percussion),
+        ] {
+            assert_eq!(sound_kind_of_name(name), Some(want), "{name}");
+        }
+        for name in [
+            "Crash_49_100.ogg",
+            "Ride_51_90.ogg",
+            "RideBell_53_100.ogg",
+            "cymbal2.wav",
+            "Snare_38_92.ogg",
+            "Rim_37_92.ogg",
+            // ハイハットのフットスプラッシュ
+            "HH_Splash.ogg",
+            "HiHat Foot Splash",
+            "pedal_splash.wav",
+            // スネアに重ねたクラップ
+            "Snare+Clap.wav",
+            "SnrClap_01.ogg",
+            // 語の一部
+            "machina.ogg",
+            "",
+        ] {
+            assert_eq!(sound_kind_of_name(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn kinds_of_notes() {
+        let chart = crate::load(
+            "#BPM 120\n#WAV01 crash.ogg\n#WAV02 Splash.ogg\n#WAV03 cymbal3.ogg ;China\n\
+             #WAV04 HandClap.ogg\n#WAV05 snare.ogg\n\
+             #00116: 01020300\n#00118: 02\n#00112: 0405\n"
+                .as_bytes(),
+        );
+        let notes = crate::TempoMap::build(&chart).drum_notes(&chart);
+        let kinds = chart.sound_kinds(&notes);
+        assert_eq!(
+            kinds,
+            HashMap::from([
+                ((2, DrumLane::CY), Splash),
+                // ファイル名で分からなければ注釈を見る
+                ((3, DrumLane::CY), China),
+                ((4, DrumLane::SD), Clap),
+            ])
+        );
+        // HHO のレーンのスプラッシュはフットスプラッシュなので入れない
+        assert_eq!(chart.sound_kind(2, DrumLane::HHO), None);
+        assert_eq!(chart.sound_kind(2, DrumLane::LP), None);
+        assert_eq!(chart.sound_kind(2, DrumLane::LC), Some(Splash));
+    }
+
+    #[test]
+    fn keys_round_trip() {
+        for k in SoundKind::ALL {
+            assert_eq!(SoundKind::from_key(k.key()), Some(k));
+        }
+        assert!(Splash.is_cymbal() && China.is_cymbal());
+        assert!(!Clap.is_cymbal());
+    }
+}
