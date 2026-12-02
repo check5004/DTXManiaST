@@ -2626,8 +2626,10 @@ fn rim_body_db(chart: &Chart, wav: u16, dir: &Path) -> Option<f32> {
     let sound = load_sound(&path, RATE).ok()?;
     let mono: Vec<f32> = sound
         .samples()
-        .chunks_exact(2)
-        .map(|c| (c[0] + c[1]) * 0.5)
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[l, r]| (l + r) * 0.5)
         .collect();
     engine::stroke::snare_body_db(&mono, RATE)
 }
