@@ -952,14 +952,18 @@ pub const ALL: &[Def] = &[
             "音の名前が Rim や SideStick のスネアの音符をリムの音符にします。「2 種に分ける」は、音の名前と響きでリムショット（両端に印）とクロススティックに分け、クロススティックの見た目を選びます。\n「まとめて」は 2 種を同じに扱い、「区別しない」は普通の音符と同じ見た目にします。",
         ),
     ),
-    view_toggle(
-        STROKE_TAGS,
-        tr("Wrong Stroke Alerts", "違う叩き方の知らせ"),
-        tr(
+    Def {
+        key: STROKE_TAGS,
+        group: Group::View,
+        section: VIEW_ORDER,
+        name: tr("Wrong Stroke Alerts", "違う叩き方の知らせ"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
             "When you hit a snare note on the wrong spot (head, rimshot or cross stick), a small tag under the judgment shows the right one.\nThe judgment itself never changes.",
             "スネアの音符をヘッド・リムショット・クロススティックの違う叩き方で叩いたとき、判定の下に正しい叩き方を小さく出します。\n判定は変わりません。",
         ),
-    ),
+        in_play: false,
+    },
     Def {
         key: CROSS_RIM_OK,
         group: Group::View,
