@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use dtx::DrumLane;
+use dtx::{DrumLane, SoundKind};
 use engine::judge::{BdGroup, CyGroup, FtGroup, HhGroup, HitWindows, LaneGroups};
 use i18n::{EMPTY, Tr, tr};
 use serde::{Deserialize, Serialize};
@@ -178,6 +178,10 @@ pub const HHO_GRAPHICS: &str = "hho_graphics";
 pub const LBD_GRAPHICS: &str = "lbd_graphics";
 /// スネアのリムの音符の出し方
 pub const RIM_GRAPHICS: &str = "rim_graphics";
+/// スプラッシュ・チャイナの音符の札（[`crate::sound_kinds`]）
+pub const CYMBAL_TAGS: &str = "cymbal_tags";
+/// 自動で鳴らす特殊な音（クラップなど）の音符を出すか
+pub const AUTO_SOUND_NOTES: &str = "auto_sound_notes";
 /// ずれのバー（叩いた音符のずれを、判定の線の時刻を真ん中にした横の目盛りに印で出す）
 pub const HIT_ERROR_BAR: &str = "hit_error_bar";
 /// 譜面の動画（上流 `bAVIEnabled` と `nMovieAlpha`）
@@ -366,6 +370,18 @@ const RIM_GRAPHICS_CHOICES: &[Choice] = choices![
     "off" => tr("OFF", "区別しない"),
 ];
 
+/// スプラッシュ・チャイナの音符の札
+const CYMBAL_TAGS_CHOICES: &[Choice] = choices![
+    "tags" => tr("Labels", "札を付ける"),
+    "off" => tr("OFF", "区別しない"),
+];
+
+/// 自動で鳴らす特殊な音の音符
+const AUTO_SOUND_NOTES_CHOICES: &[Choice] = choices![
+    "hidden" => tr("Hidden", "出さない"),
+    "faint" => tr("Faint", "薄く出す"),
+];
+
 const VIEW_LANES: Tr = tr("Screen Elements", "画面の表示");
 const VIEW_ORDER: Tr = tr("Lanes & Notes", "レーンと音符");
 const VIEW_HIDE: Tr = tr("Note Hiding", "音符を隠す");
@@ -503,6 +519,60 @@ const fn priority(key: &'static str, name: Tr, desc: Tr) -> Def {
         in_play: false,
     }
 }
+
+/// 特殊な音（ドラムのレーンに無い音。スプラッシュ・チャイナ・クラップなど）を曲を始める前に聞く
+pub const ASK_SOUND_KINDS: &str = "ask_sound_kinds";
+
+/// 特殊な音の種類ごとの扱いのキー（[`SoundKind::ALL`] の並び）
+pub const SOUND_KIND_KEYS: [&str; 7] = [
+    "sound_splash",
+    "sound_china",
+    "sound_cowbell",
+    "sound_clap",
+    "sound_tambourine",
+    "sound_shaker",
+    "sound_percussion",
+];
+
+/// 特殊な音の種類 `kind` の扱いのキー
+pub fn sound_kind_key(kind: SoundKind) -> &'static str {
+    let i = SoundKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+    SOUND_KIND_KEYS[i]
+}
+
+const SOUND_KIND_SECTION: Tr = tr("Special Sounds", "特殊な音");
+
+/// 特殊な音の扱い（叩くか自動で鳴らすか）
+pub const SOUND_KIND_CHOICES: &[Choice] = choices![
+    "play" => tr("Play", "叩く"),
+    "auto" => tr("Auto", "自動"),
+];
+
+/// 特殊な音の種類 1 つ。`auto` は既定で自動にするか
+const fn sound_kind(key: &'static str, name: Tr, auto: bool, desc: Tr) -> Def {
+    Def {
+        key,
+        group: Group::Pads,
+        section: SOUND_KIND_SECTION,
+        name,
+        kind: Kind::Choice {
+            choices: SOUND_KIND_CHOICES,
+            default: auto as usize,
+        },
+        desc,
+        in_play: false,
+    }
+}
+
+const CYMBAL_KIND_DESC: Tr = tr(
+    "Notes whose sound is named like this (they sit in the CY, LC or RD lane).\nPlay: hit them on a pad assigned to this sound in Input, or on the pad of their lane. Auto: they play by themselves and don't count.",
+    "音の名前でこの音と分かった音符です（CY・LC・RD などのレーンにあります）。\n叩く: 入力でこの音に割り当てたパッドか、置かれたレーンのパッドで叩きます。自動: 音だけ鳴らし、判定に入れません。",
+);
+
+const AUTO_KIND_DESC: Tr = tr(
+    "Notes whose sound is named like this (authors put them in a nearby lane, like HT or SD).\nAuto: they play by themselves and don't count toward your score. Play: hit them like any note in their lane, or on a pad assigned to this sound.",
+    "音の名前でこの音と分かった音符です（作者が HT や SD など近いレーンに置いています）。\n自動: 音だけ鳴らし、判定やスコアに入れません。叩く: 置かれたレーンの音符として、またはこの音に割り当てたパッドで叩きます。",
+);
 
 /// 音量と鳴らすもの（上流の ChipVolume、AutoVolume、BGM Sound、BGMAdjust、Metronome）
 pub const CHIP_VOLUME: &str = "chip_volume";
@@ -947,6 +1017,26 @@ pub const ALL: &[Def] = &[
         ),
     ),
     view_choice(
+        CYMBAL_TAGS,
+        VIEW_ORDER,
+        tr("Splash & China Notes", "スプラッシュ・チャイナの音符"),
+        CYMBAL_TAGS_CHOICES,
+        tr(
+            "Notes whose sound is named Splash or China get a small SPLASH or CHINA label above them.\nWith OFF, they look like normal notes in their lane.",
+            "音の名前でスプラッシュ・チャイナと分かった音符の上に、SPLASH・CHINA の小さな札を付けます。\n「区別しない」にすると、置かれたレーンの普通の音符と同じ見た目になります。",
+        ),
+    ),
+    view_choice(
+        AUTO_SOUND_NOTES,
+        VIEW_ORDER,
+        tr("Auto Sound Notes", "自動で鳴らす音の音符"),
+        AUTO_SOUND_NOTES_CHOICES,
+        tr(
+            "Notes for sounds set to Auto under Special Sounds (like clap). Hidden only plays the sound; Faint shows them pale so you can see where they are.",
+            "特殊な音で「自動」にした音（クラップなど）の音符です。「出さない」は音だけ鳴らし、「薄く出す」はどこで鳴るか分かるよう薄く流します。",
+        ),
+    ),
+    view_choice(
         HID_SUD,
         VIEW_HIDE,
         tr("Note Hiding", "音符を隠す"),
@@ -1136,6 +1226,55 @@ pub const ALL: &[Def] = &[
         ),
         in_play: false,
     },
+    Def {
+        key: ASK_SOUND_KINDS,
+        group: Group::Pads,
+        section: SOUND_KIND_SECTION,
+        name: tr("Ask Before Playing", "曲を始める前に聞く"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "Songs can have sounds the drum lanes don't have, like splash, china or clap. When ON, you choose below how to handle them each time such a song starts.\nWhen OFF, songs start with the settings below. Hit HH twice on the loading screen to choose again.",
+            "スプラッシュ・チャイナ・クラップなど、ドラムのレーンに無い音がある曲を始めるとき、下の扱いをその場で選びます。\nOFF にすると聞かずに下の設定で始めます。読み込みの画面で HH を 2 回叩くと選び直せます。",
+        ),
+        in_play: false,
+    },
+    sound_kind(
+        "sound_splash",
+        tr("Splash", "スプラッシュ"),
+        false,
+        CYMBAL_KIND_DESC,
+    ),
+    sound_kind(
+        "sound_china",
+        tr("China", "チャイナ"),
+        false,
+        CYMBAL_KIND_DESC,
+    ),
+    sound_kind(
+        "sound_cowbell",
+        tr("Cowbell", "カウベル"),
+        false,
+        CYMBAL_KIND_DESC,
+    ),
+    sound_kind("sound_clap", tr("Clap", "クラップ"), true, AUTO_KIND_DESC),
+    sound_kind(
+        "sound_tambourine",
+        tr("Tambourine", "タンバリン"),
+        true,
+        AUTO_KIND_DESC,
+    ),
+    sound_kind(
+        "sound_shaker",
+        tr("Shaker", "シェイカー"),
+        true,
+        AUTO_KIND_DESC,
+    ),
+    sound_kind(
+        "sound_percussion",
+        tr("Other Percussion", "そのほかの打楽器"),
+        true,
+        AUTO_KIND_DESC,
+    ),
     volume(
         AUTO_VOLUME,
         tr("BGM Volume", "BGM の音量"),
@@ -1577,6 +1716,19 @@ impl Values {
             .filter(|(key, _)| self.flag(key))
             .flat_map(|(_, lanes)| lanes.iter().copied())
             .collect()
+    }
+
+    /// 自動で鳴らす特殊な音の種類（特殊な音で「自動」にしたもの）
+    pub fn auto_kinds(&self) -> Vec<SoundKind> {
+        SoundKind::ALL
+            .into_iter()
+            .filter(|&k| self.choice(sound_kind_key(k)) == 1)
+            .collect()
+    }
+
+    /// 特殊な音の種類 `kind` を自動にするか、叩くかを決める
+    pub fn set_auto_kind(&mut self, kind: SoundKind, auto: bool) {
+        self.set_raw(sound_kind_key(kind), i64::from(auto));
     }
 }
 

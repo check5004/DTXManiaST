@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use dtx::DrumLane;
-use engine::input::MidiProfile;
+use engine::input::{MidiProfile, Target};
 use engine::practice::{LoopStyle, PassRule, STEP_LAPS, STEP_LAPS_CHOICES, SpeedPlan, snap_speed};
 use engine::practice_way::{Build, Hide, Part, Way};
 use i18n::Lang;
@@ -148,7 +148,8 @@ pub struct Config {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PadNote {
     pub note: u8,
-    /// レーンの名前（HH、SD など）。[`UNASSIGNED`] なら割り当てを外す
+    /// レーンの名前（HH、SD など）か、ドラムのレーンに無い音の種類（splash など。[`Target`]）。
+    /// [`UNASSIGNED`] なら割り当てを外す
     pub lane: String,
 }
 
@@ -569,7 +570,7 @@ impl Config {
     }
 
     /// 前の版の、機器を区別しないパッドの割り当て（読めないレーンの名前は飛ばす）
-    pub fn pad_overrides(&self) -> Vec<(u8, Option<DrumLane>)> {
+    pub fn pad_overrides(&self) -> Vec<(u8, Option<Target>)> {
         note_overrides(&self.pad_notes)
     }
 
@@ -622,14 +623,14 @@ fn default_add_dir() -> PathBuf {
 }
 
 /// 割り当ての並び（ノート → レーン、`None` は外す）。読めないレーンの名前は飛ばす
-pub fn note_overrides(notes: &[PadNote]) -> Vec<(u8, Option<DrumLane>)> {
+pub fn note_overrides(notes: &[PadNote]) -> Vec<(u8, Option<Target>)> {
     notes
         .iter()
         .filter_map(|p| {
             if p.lane == UNASSIGNED {
                 Some((p.note, None))
             } else {
-                Some((p.note, Some(DrumLane::from_name(&p.lane)?)))
+                Some((p.note, Some(Target::from_name(&p.lane)?)))
             }
         })
         .collect()
@@ -779,7 +780,7 @@ lane = \"LP\"
         assert_eq!(c.midi_devices[0].channel, 10);
         assert_eq!(
             note_overrides(&c.midi_devices[0].notes),
-            vec![(3, Some(DrumLane::FT))]
+            vec![(3, Some(Target::Lane(DrumLane::FT)))]
         );
         assert!(c.midi_devices[1].disabled);
         assert!(c.midi_devices[1].id.is_empty());
@@ -807,7 +808,10 @@ lane = \"LP\"
         // 38 と 40 は Roland の既定と同じなので足さない。50 はここで変えたほうを残す。LBD は扱わない
         assert_eq!(
             c.pad_overrides(),
-            vec![(99, Some(DrumLane::SD)), (50, Some(DrumLane::FT))]
+            vec![
+                (99, Some(Target::Lane(DrumLane::SD))),
+                (50, Some(Target::Lane(DrumLane::FT)))
+            ]
         );
         assert!(!c.stage_failed());
         assert_eq!(c.show_lag_time, 2);

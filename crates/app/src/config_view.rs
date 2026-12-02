@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use dtx::DrumLane;
+use dtx::{DrumLane, SoundKind};
 use egui::Color32;
-use engine::input::Preset;
+use engine::input::{Preset, Target};
 use engine::practice::{
     LoopStyle, PassRule, SPEED_MAX, SPEED_MIN, SPEED_STEP, STEP_LAPS_CHOICES, STEP_SPEED,
     SpeedPlan, snap_speed,
@@ -31,7 +31,7 @@ use winit::keyboard::KeyCode;
 
 use crate::config::{Config, MASTER_VOLUME_STEP};
 use crate::gfx::{Canvas, Gfx};
-use crate::inputs::{LaneSource, keyboard, lane_label};
+use crate::inputs::{LaneSource, keyboard, lane_label, target_label};
 use crate::model_check::{self, Check, Outcome};
 use crate::settings::{self, Group, Kind};
 use crate::settings_ui::{self as ui, Icon, Pad};
@@ -267,6 +267,8 @@ pub enum ItemId {
     /// 順に叩いて割り当てる
     AssignAll,
     Lane(DrumLane),
+    /// 特殊な音（スプラッシュなど）を叩くパッド
+    Kind(SoundKind),
     ResetPads,
     /// MIDI の機器（ポートの何番目か）の一覧へ
     Device(usize),
@@ -413,8 +415,8 @@ pub enum Ctl {
     Page(Page),
     /// 決定で動く（確かめる文があれば先に聞く）
     Action { confirm: Option<String> },
-    /// レーンの割り当て（決定してから叩いて足す・外す）
-    Lane(DrumLane),
+    /// レーンか特殊な音の割り当て（決定してから叩いて足す・外す）
+    Lane(Target),
     /// するかしないかの印（左右と決定で切り替える。他の DTXMania から引き継ぐ項目）
     Check { on: bool },
     /// 見るだけ
@@ -1099,6 +1101,8 @@ pub struct ConfigInfo<'a> {
     pub config: &'a Config,
     /// レーンを叩ける入力（機器ごと）
     pub lanes: BTreeMap<DrumLane, Vec<LaneSource>>,
+    /// 特殊な音（スプラッシュなど）を叩けるパッド（機器ごと）
+    pub kinds: BTreeMap<SoundKind, Vec<LaneSource>>,
     /// MIDI の機器（OS が見せるポートの並び）
     pub devices: Vec<DeviceRow>,
     pub scanning: Option<Progress>,
@@ -2048,7 +2052,31 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     lane_label(lane),
                     lane_value(sources),
                     desc,
-                    Ctl::Lane(lane),
+                    Ctl::Lane(Target::Lane(lane)),
+                ));
+            }
+            // スプラッシュなど、ドラムのレーンに無い音を叩く追加のパッド
+            let kinds = s.at(t("Special Sounds", "特殊な音"));
+            for kind in SoundKind::ALL {
+                let sources = info.kinds.get(&kind).map_or(&[][..], Vec::as_slice);
+                let mut desc: String = sources
+                    .iter()
+                    .map(|s| format!("{}: {}\n", s.source, s.inputs.join(", ")))
+                    .collect();
+                desc.push_str(if sources.is_empty() {
+                    t("Nothing assigned. These notes can still be hit on the pad of the lane they're in.\n", "割り当てがありません。この音の音符は、置かれたレーンのパッドで取れます。\n")
+                } else {
+                    t("This pad hits only notes of this sound, in any lane. The pad of the note's lane works too.\n", "このパッドは、この音の音符だけを、どのレーンにあっても取ります。置かれたレーンのパッドでも取れます。\n")
+                });
+                desc.push_str(
+                    t("For an extra pad, like a splash cymbal. Select, then hit the pad to add it. If it's already assigned to this sound, it's removed.", "スプラッシュ用のシンバルなど、追加のパッドに。決定してからパッドを叩くと追加します。この音に割り当て済みなら外します。"),
+                );
+                kinds.push(row(
+                    ItemId::Kind(kind),
+                    crate::sound_kinds::label(kind),
+                    lane_value(sources),
+                    desc,
+                    Ctl::Lane(Target::Kind(kind)),
                 ));
             }
             let changed = c.has_custom_assignments();
@@ -2598,16 +2626,16 @@ pub enum ConfigAction {
     Set(ItemId, i64),
     /// 動かす（曲のフォルダを足す・外す、探し直す、割り当てを戻す）
     Run(ItemId),
-    /// MIDI のポート（何番目か）のノートを、レーンに足す。もう割り当ててあれば外す
-    TogglePad(DrumLane, usize, u8),
+    /// MIDI のポート（何番目か）のノートを、レーンか特殊な音に足す。もう割り当ててあれば外す
+    TogglePad(Target, usize, u8),
     /// キーボードのキーを、レーンに足す。もう割り当ててあれば外す
     ToggleKey(DrumLane, KeyCode),
     /// MIDI のポートのノートをレーンに割り当てる（順に叩いて割り当てるとき）
     AssignPad(DrumLane, usize, u8),
     /// キーをレーンに割り当てる（順に叩いて割り当てるとき）
     AssignKey(DrumLane, KeyCode),
-    /// レーンの割り当てを、すべての機器とキーボードから外す（待っているあいだの Delete）
-    ClearLane(DrumLane),
+    /// レーンか特殊な音の割り当てを、すべての機器とキーボードから外す（待っているあいだの Delete）
+    ClearLane(Target),
     /// 設定の画面を出る（App がシャッターを閉じてから移る）
     Leave,
 }
@@ -2681,7 +2709,7 @@ pub struct ConfigView {
     picker: Option<Picker>,
     confirm: Option<Confirm>,
     /// 決定してから叩くのを待っているレーンと、待ち始めた時刻
-    wait: Option<(DrumLane, Instant)>,
+    wait: Option<(Target, Instant)>,
     flow: Option<Flow>,
     toast: Option<(String, Instant)>,
     entered: Instant,
@@ -2989,8 +3017,8 @@ impl ConfigView {
                     }
                     Response::action(Se::Decide, ConfigAction::Run(id))
                 }
-                Ctl::Lane(lane) => {
-                    self.wait = Some((*lane, Instant::now()));
+                Ctl::Lane(target) => {
+                    self.wait = Some((*target, Instant::now()));
                     Response::se(Se::Decide)
                 }
             },
@@ -3088,8 +3116,8 @@ impl ConfigView {
 
     /// 割り当てを待っているあいだに、MIDI のポート（何番目か）のノートが届いた
     pub fn pad_hit(&mut self, port: usize, note: u8) -> Response {
-        if let Some((lane, _)) = self.wait.take() {
-            return Response::action(Se::Decide, ConfigAction::TogglePad(lane, port, note));
+        if let Some((target, _)) = self.wait.take() {
+            return Response::action(Se::Decide, ConfigAction::TogglePad(target, port, note));
         }
         if let Some(f) = &self.flow {
             if Instant::now() < f.guard {
@@ -3106,18 +3134,27 @@ impl ConfigView {
     /// 待っていなければ、またはほかのキー（Esc など）なら `None`（ふつうの操作として扱う）
     pub fn key_hit(&mut self, code: KeyCode) -> Option<Response> {
         if code == KeyCode::Delete
-            && let Some((lane, _)) = self.wait.take()
+            && let Some((target, _)) = self.wait.take()
         {
-            return Some(Response::action(Se::Decide, ConfigAction::ClearLane(lane)));
+            return Some(Response::action(
+                Se::Decide,
+                ConfigAction::ClearLane(target),
+            ));
         }
         if !crate::inputs::assignable(code) {
             return None;
         }
-        if let Some((lane, _)) = self.wait.take() {
-            return Some(Response::action(
-                Se::Decide,
-                ConfigAction::ToggleKey(lane, code),
-            ));
+        match self.wait {
+            Some((Target::Lane(lane), _)) => {
+                self.wait = None;
+                return Some(Response::action(
+                    Se::Decide,
+                    ConfigAction::ToggleKey(lane, code),
+                ));
+            }
+            // 特殊な音はパッドだけで叩く（キーは割り当てない）
+            Some((Target::Kind(_), _)) => return Some(Response::default()),
+            None => {}
         }
         let lane = PADS[self.flow.as_ref()?.at];
         self.advance_flow(Some(tf!(
@@ -3460,8 +3497,8 @@ impl ConfigView {
         if let Some(cf) = &self.confirm {
             draw_confirm(c, g, cf);
         }
-        if let Some((lane, since)) = self.wait {
-            draw_wait(c, g, lane, since, info);
+        if let Some((target, since)) = self.wait {
+            draw_wait(c, g, target, since, info);
         }
         if let Some(f) = &self.flow {
             draw_flow(c, g, f, info);
@@ -4136,6 +4173,7 @@ fn draw_preview(
             preview_kit(c, g, info, None, (x, y, w, h));
         }
         Some(ItemId::Lane(lane)) => preview_kit(c, g, info, Some(lane), (x, y, w, h)),
+        Some(ItemId::Kind(_)) => preview_kit(c, g, info, None, (x, y, w, h)),
         Some(ItemId::ImportMidi(i) | ItemId::ImportMidiTarget(i)) => {
             preview_import_midi(c, g, info, i, (x, y, w, h));
         }
@@ -4684,7 +4722,7 @@ fn countdown(c: &Canvas, x: f32, y: f32, w: f32, h: f32, left: f32) {
 }
 
 /// レーンを決定してから叩くのを待つ窓
-fn draw_wait(c: &Canvas, g: &mut Gfx, lane: DrumLane, since: Instant, info: &ConfigInfo<'_>) {
+fn draw_wait(c: &Canvas, g: &mut Gfx, target: Target, since: Instant, info: &ConfigInfo<'_>) {
     c.cover(Color32::from_black_alpha(140));
     ui::pick_panel(c, 390.0, 230.0, 500.0, 230.0);
     ui::text_center(
@@ -4693,14 +4731,18 @@ fn draw_wait(c: &Canvas, g: &mut Gfx, lane: DrumLane, since: Instant, info: &Con
         &tf!(
             "Hit the pad to add to {}",
             "{}に追加するパッドを叩いてください",
-            lane_label(lane)
+            target_label(target)
         ),
         640.0,
         254.0,
         &ui::bold(22.0, Color32::WHITE),
         460.0,
     );
-    let now = lane_value(info.lanes.get(&lane).map_or(&[][..], Vec::as_slice));
+    let sources = match target {
+        Target::Lane(lane) => info.lanes.get(&lane),
+        Target::Kind(kind) => info.kinds.get(&kind),
+    };
+    let now = lane_value(sources.map_or(&[][..], Vec::as_slice));
     ui::text_center(
         c,
         g,
@@ -4713,10 +4755,16 @@ fn draw_wait(c: &Canvas, g: &mut Gfx, lane: DrumLane, since: Instant, info: &Con
     ui::text_center(
         c,
         g,
-        t(
-            "A pad or key already assigned to this lane gets removed",
-            "このレーンに割り当て済みのパッドやキーなら外します",
-        ),
+        match target {
+            Target::Lane(_) => t(
+                "A pad or key already assigned to this lane gets removed",
+                "このレーンに割り当て済みのパッドやキーなら外します",
+            ),
+            Target::Kind(_) => t(
+                "A pad already assigned to this sound gets removed",
+                "この音に割り当て済みのパッドなら外します",
+            ),
+        },
         640.0,
         322.0,
         &ui::plain(15.0, ui::DIM),
@@ -4952,6 +5000,7 @@ mod tests {
     fn info(config: &Config) -> ConfigInfo<'_> {
         ConfigInfo {
             config,
+            kinds: BTreeMap::new(),
             lanes: BTreeMap::from([(
                 DrumLane::SD,
                 vec![
@@ -5586,7 +5635,7 @@ mod tests {
         assert_eq!(v.input(ConfigInput::Down, &lanes), Response::default());
         assert_eq!(
             v.pad_hit(1, 48).action,
-            Some(ConfigAction::TogglePad(DrumLane::HT, 1, 48))
+            Some(ConfigAction::TogglePad(Target::Lane(DrumLane::HT), 1, 48))
         );
         assert!(!v.wants_raw());
         // キーでも。演奏の操作のキーは割り当てない
@@ -5600,7 +5649,7 @@ mod tests {
         v.input(ConfigInput::Decide, &lanes);
         assert_eq!(
             v.key_hit(KeyCode::Delete).and_then(|r| r.action),
-            Some(ConfigAction::ClearLane(DrumLane::HT))
+            Some(ConfigAction::ClearLane(Target::Lane(DrumLane::HT)))
         );
         // Esc で取りやめ
         v.input(ConfigInput::Decide, &lanes);
@@ -5656,7 +5705,7 @@ mod tests {
         let mut v = at(Page::Lanes, &lanes, ItemId::Lane(DrumLane::SD));
         v.input(ConfigInput::Decide, &lanes);
         assert!(v.tick().is_none());
-        v.wait = Some((DrumLane::SD, Instant::now() - WAIT_FOR));
+        v.wait = Some((Target::Lane(DrumLane::SD), Instant::now() - WAIT_FOR));
         assert_eq!(v.tick(), Some(Response::se(Se::Cancel)));
         assert!(!v.wants_raw());
     }

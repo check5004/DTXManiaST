@@ -197,15 +197,25 @@ pub fn sound_kind_of_name(name: &str) -> Option<SoundKind> {
     None
 }
 
+/// レーンの名前で始まる注釈（`LC Splash Cymbal`）。音の名前でなく、置くレーンの見出しとして付けたもの。
+/// ユーザーの曲では、同じ `LC Splash Cymbal` がスナップ（HT）や左のシンバル（LC）の音にも付いていた
+/// （2026-12-02）ので、種類の手がかりにしない
+fn lane_heading(comment: &str) -> bool {
+    let mut words = comment.split(|c: char| c.is_whitespace() || matches!(c, '_' | '-' | ':'));
+    let first = words.next().unwrap_or("");
+    DrumLane::from_name(&first.to_ascii_uppercase()).is_some() && words.any(|w| !w.is_empty())
+}
+
 impl Chart {
     /// `#WAVzz` の音を `lane` のレーンに置いたとき、ドラムのレーンに無い音か（名前で分からなければ `None`）。
-    /// ファイル名で分からなければ注釈を見る。ハイハットと左ペダルのレーンのスプラッシュは、
-    /// ハイハットのフットスプラッシュなので入れない
+    /// ファイル名で分からなければ注釈を見る（レーンの名前で始まる注釈は見ない）。ハイハットと左ペダルのレーンの
+    /// スプラッシュは、ハイハットのフットスプラッシュなので入れない
     pub fn sound_kind(&self, id: u16, lane: DrumLane) -> Option<SoundKind> {
-        let kind = self
-            .wav(id)
-            .and_then(sound_kind_of_name)
-            .or_else(|| self.wav_comment(id).and_then(sound_kind_of_name))?;
+        let kind = self.wav(id).and_then(sound_kind_of_name).or_else(|| {
+            self.wav_comment(id)
+                .filter(|c| !lane_heading(c))
+                .and_then(sound_kind_of_name)
+        })?;
         let hi_hat_lane = matches!(lane, DrumLane::HH | DrumLane::HHO | DrumLane::LP);
         (!(kind == SoundKind::Splash && hi_hat_lane)).then_some(kind)
     }
@@ -338,6 +348,26 @@ mod tests {
         assert_eq!(chart.sound_kind(2, DrumLane::HHO), None);
         assert_eq!(chart.sound_kind(2, DrumLane::LP), None);
         assert_eq!(chart.sound_kind(2, DrumLane::LC), Some(Splash));
+    }
+
+    #[test]
+    fn a_comment_that_names_a_lane_is_not_a_sound_name() {
+        // ユーザーの曲で、スナップ（HT）や左のシンバル（LC）の音にも付いていた見出し
+        let chart = crate::load(
+            "#BPM 120\n#WAV01 HY-SNAP.ogg ;LC Splash Cymbal\n#WAV02 55.ogg ;LC Splash Cymbal\n\
+             #WAV03 WWS-CHINALEFT1.ogg ;LC Splash Cymbal\n#WAV04 cymbal3.ogg ;Splash Cymbal\n\
+             #00114: 01\n#0011A: 0203\n#00116: 04\n"
+                .as_bytes(),
+        );
+        assert_eq!(chart.sound_kind(1, DrumLane::HT), None);
+        assert_eq!(chart.sound_kind(2, DrumLane::LC), None);
+        // ファイル名で分かればそちら
+        assert_eq!(chart.sound_kind(3, DrumLane::LC), Some(China));
+        // レーンの名前で始まらない注釈は今までどおり見る
+        assert_eq!(chart.sound_kind(4, DrumLane::CY), Some(Splash));
+        assert!(lane_heading("cy crash"));
+        assert!(!lane_heading("LC"));
+        assert!(!lane_heading("Clap"));
     }
 
     #[test]

@@ -75,6 +75,7 @@ mod shutter;
 mod skin;
 mod song_adder;
 mod songs;
+mod sound_kinds;
 mod stretch;
 mod takeover;
 mod text;
@@ -1758,6 +1759,7 @@ impl App {
             } else {
                 v.auto_lanes()
             },
+            auto_kinds: v.auto_kinds(),
             windows: v.hit_windows(false),
             pedal_windows: v.hit_windows(true),
             tight: v.flag(settings::TIGHT),
@@ -2729,9 +2731,9 @@ impl App {
         match action {
             ConfigAction::Set(id, v) => self.config_set(id, v),
             ConfigAction::Run(id) => self.config_run(id),
-            ConfigAction::TogglePad(lane, port, note) => {
+            ConfigAction::TogglePad(target, port, note) => {
                 let ports = self.ports().to_vec();
-                let added = inputs::toggle_note(&mut self.config, &ports, port, note, lane);
+                let added = inputs::toggle_note(&mut self.config, &ports, port, note, target);
                 let device = self
                     .midi
                     .as_ref()
@@ -2741,7 +2743,7 @@ impl App {
                     "{} note {note} of {device} {} {}",
                     if added { "assigned" } else { "removed" },
                     if added { "to" } else { "from" },
-                    lane.name()
+                    target.name()
                 );
                 self.config.save();
                 self.refresh_pads();
@@ -2749,13 +2751,13 @@ impl App {
                     tf!(
                         "Added note {note} to {} ({device})",
                         "ノート {note} を{}に追加しました（{device}）",
-                        inputs::lane_label(lane)
+                        inputs::target_label(target)
                     )
                 } else {
                     tf!(
                         "Removed note {note} from {} ({device})",
                         "ノート {note} を{}から外しました（{device}）",
-                        inputs::lane_label(lane)
+                        inputs::target_label(target)
                     )
                 });
             }
@@ -2794,15 +2796,15 @@ impl App {
                 self.config.save();
                 self.refresh_pads();
             }
-            ConfigAction::ClearLane(lane) => {
+            ConfigAction::ClearLane(target) => {
                 let ports = self.ports().to_vec();
-                inputs::clear_lane(&mut self.config, &ports, lane);
+                inputs::clear_lane(&mut self.config, &ports, target);
                 self.config.save();
                 self.refresh_pads();
                 self.config_toast(tf!(
                     "Cleared everything assigned to {}",
                     "{}の割り当てをすべて外しました",
-                    inputs::lane_label(lane)
+                    inputs::target_label(target)
                 ));
             }
             ConfigAction::Leave => {
@@ -5104,6 +5106,7 @@ fn config_info<'a>(
     ConfigInfo {
         config,
         lanes: inputs::lane_sources(config, ports),
+        kinds: inputs::kind_sources(config, ports),
         devices,
         scanning: songs.scanning(),
         song_count: songs.library.songs,
