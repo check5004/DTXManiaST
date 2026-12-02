@@ -15,7 +15,7 @@ pub use encoding::{DtxEncoding, decode};
 pub use lane::DrumLane;
 pub use number::{parse_base36x2, parse_hex2, parse_measure, parse_nx_number};
 pub use parse::{Chart, Chip, Warning, parse};
-pub use rim::is_rim_sound_name;
+pub use rim::{RimName, is_rim_sound_name, rim_name};
 pub use sound::{AutoChannel, AutoSound, LaneSound};
 pub use timing::{DrumNote, NotePos, TempoMap};
 

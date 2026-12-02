@@ -140,6 +140,8 @@ const STROKE_TAG_DY: f32 = 118.0;
 /// スネアの音符を違う所で叩いたときの札（判定の文字の下に、叩くべきだった方を出す）。`cx` は札の真ん中
 fn draw_stroke_tag(c: &Canvas, g: &mut Gfx, cx: f32, y: f32, want: Stroke) {
     let label = match want {
+        Stroke::Rimshot => t("RIMSHOT", "リムショット"),
+        Stroke::CrossStick => t("X-STICK", "クロス"),
         Stroke::Rim => t("RIM", "リム"),
         Stroke::Head => t("HEAD", "ヘッド"),
     };
@@ -718,6 +720,8 @@ pub struct Looks {
     pub lbd: LbdLook,
     /// スネアのリムの音符の出し方
     pub rim: RimLook,
+    /// スネアの音符を違う所で叩いたら、判定の下に札を出す
+    pub stroke_tags: bool,
     /// 譜面の動画を流す（上流 `bAVIEnabled`）
     pub movie: bool,
     /// レーンの板の不透明度（0〜1。上流 `nMovieAlpha` から）
@@ -777,12 +781,8 @@ impl Looks {
                 3 => LbdLook::Own,
                 _ => LbdLook::BdLane,
             },
-            rim: match v.choice(s::RIM_GRAPHICS) {
-                1 => RimLook::Hollow,
-                2 => RimLook::White,
-                3 => RimLook::Off,
-                _ => RimLook::Ears,
-            },
+            rim: RimLook::from_choice(v.choice(s::RIM_GRAPHICS)),
+            stroke_tags: v.flag(s::STROKE_TAGS),
             movie: v.flag(s::AVI),
             lane_alpha: 1.0 - v.number(s::MOVIE_ALPHA) as f32 / 100.0,
         }
@@ -986,7 +986,9 @@ impl PlayView {
                 }
                 Fx::WrongStroke { want } => {
                     // 同じ打撃の判定の文字（すぐ前に届く）に札を付ける
-                    if let Some(j) = self.judges[Lane::SD.i()].as_mut() {
+                    if self.looks.stroke_tags
+                        && let Some(j) = self.judges[Lane::SD.i()].as_mut()
+                    {
                         j.stroke = Some(want);
                     }
                 }
@@ -1628,8 +1630,8 @@ impl PlayView {
         let frame = count(self.entered, now, 70.0) as u32 % 8;
         let notes = play.judge.notes();
         let from = notes.partition_point(|n| n.ms < now_ms - 1000.0);
-        // レーン、y、濃さ、リムの音符か
-        let mut shown: Vec<(DrumLane, f32, f32, bool)> = Vec::new();
+        // レーン、y、濃さ、スネアのどこで叩く音符か
+        let mut shown: Vec<(DrumLane, f32, f32, Stroke)> = Vec::new();
         for (i, n) in notes.iter().enumerate().skip(from) {
             let y = looks.ahead_y(ahead(n.ms));
             if looks.beyond_edge(y) {
@@ -1644,7 +1646,7 @@ impl PlayView {
                 continue;
             }
             if let Some(alpha) = looks.chip_alpha(ahead(n.ms)) {
-                shown.push((n.lane, y, alpha, play.is_rim_note(n)));
+                shown.push((n.lane, y, alpha, play.note_stroke(n)));
             }
         }
         // 聞いてまねるのお手本の音符は、流して見せ、判定の線に来たら消える（自動で鳴る）
@@ -1658,7 +1660,7 @@ impl PlayView {
                     break;
                 }
                 if let Some(alpha) = looks.chip_alpha(ahead(ms)) {
-                    shown.push((lane, looks.ahead_y(ahead(ms)), 0.85 * alpha, false));
+                    shown.push((lane, looks.ahead_y(ahead(ms)), 0.85 * alpha, Stroke::Head));
                 }
             }
         }
@@ -1672,7 +1674,7 @@ impl PlayView {
                         lane,
                         looks.ahead_y(ahead(ms)),
                         0.85 * alpha,
-                        play.is_rim(lane, wav),
+                        play.stroke_of(lane, wav),
                     ));
                 }
             }
@@ -1684,7 +1686,7 @@ impl PlayView {
                         lane,
                         looks.ahead_y(ahead(ms)),
                         0.35 * alpha,
-                        play.is_rim(lane, wav),
+                        play.stroke_of(lane, wav),
                     ));
                 }
             }
@@ -1705,9 +1707,9 @@ impl PlayView {
                 },
             );
         }
-        for &(lane, y, alpha, rim) in &shown {
+        for &(lane, y, alpha, stroke) in &shown {
             let (x, sx, w, _) = chip(&looks, lane);
-            if rim && let (Some(rt), Some(rsx)) = (&rim_tex, looks.rim.sx()) {
+            if let (Some(rt), Some(rsx)) = (&rim_tex, looks.rim.sx(stroke)) {
                 c.draw_opt(
                     rt,
                     x - 5.0,
