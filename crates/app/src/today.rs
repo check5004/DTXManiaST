@@ -32,6 +32,8 @@ const WEAK_POOL: usize = 4;
 const FILL_MARGIN_S: f64 = 30.0;
 /// 並べる数の上限（真ん中の列に収まる数）
 pub const MAX_STEPS: usize = 12;
+/// 難しさがこれだけの型をミスなしで叩けたら、1 つ上の難しさの型も出す
+const LEVEL_UP_AFTER: usize = 3;
 
 /// 準備に使う型（手だけで、ゆっくり体をほぐせるもの）
 const WARM_UP: [&str; 7] = [
@@ -348,10 +350,61 @@ fn shape(minutes: u32) -> Shape {
 /// ビートのやり方（日ごとに回す。テンポを上げる・聞いてまねる・見ないで）
 const GROOVE_WAYS: [Way; 3] = [Way::Climb, Way::Echo, Way::Blind(Hide::All)];
 
+/// 出してよい型の難しさの上限。記録の少ない人はやさしい型から、ミスなしで叩けた型が増えたら上も出す
+fn reach(records: &DrillRecords) -> u8 {
+    let cleared = |level: u8| {
+        DRILLS
+            .iter()
+            .filter(|d| d.level() == level)
+            .filter(|d| {
+                [false, true]
+                    .iter()
+                    .any(|&l| records.get(&(d.id, l)).is_some_and(|r| r.best.is_some()))
+            })
+            .count()
+    };
+    if cleared(1) < LEVEL_UP_AFTER {
+        1
+    } else if cleared(2) < LEVEL_UP_AFTER {
+        2
+    } else {
+        3
+    }
+}
+
+/// この人に出してよい型か（難しさと、ツインペダル）
+struct Fit {
+    reach: u8,
+    /// ツインペダルの型を叩いたことがある
+    twin: bool,
+}
+
+impl Fit {
+    fn new(records: &DrillRecords) -> Self {
+        Self {
+            reach: reach(records),
+            twin: records.iter().any(|((id, _), r)| {
+                r.runs > 0 && Drill::find(id).is_some_and(Drill::needs_twin_pedal)
+            }),
+        }
+    }
+
+    fn ok(&self, d: &Drill) -> bool {
+        d.level() <= self.reach && (self.twin || !d.needs_twin_pedal())
+    }
+
+    /// 合うものだけ（無ければ、そのまま）
+    fn pool(&self, all: Vec<&'static Drill>) -> Vec<&'static Drill> {
+        let fit: Vec<&'static Drill> = all.iter().copied().filter(|d| self.ok(d)).collect();
+        if fit.is_empty() { all } else { fit }
+    }
+}
+
 /// 今日のメニューを決める。同じ日・同じ記録なら同じ中身
 pub fn plan(minutes: u32, input: &Inputs) -> Plan {
     let seed = input.day.num_days_from_ce().unsigned_abs() as usize;
     let sh = shape(minutes);
+    let fit = Fit::new(input.records);
     let tempo = |d: &Drill| (input.tempo)(d);
     let easy = |d: &Drill| tempo(d).saturating_sub(EASY_DOWN).max(BPM_MIN);
     let run =
@@ -360,7 +413,7 @@ pub fn plan(minutes: u32, input: &Inputs) -> Plan {
 
     // 準備
     let mut warm = Vec::new();
-    if let Some(d) = rotate(&ids(&WARM_UP), seed, 0, &used) {
+    if let Some(d) = rotate(&fit.pool(ids(&WARM_UP)), seed, 0, &used) {
         used.push(d.id);
         warm.push(Step {
             role: Role::WarmUp,
@@ -369,7 +422,7 @@ pub fn plan(minutes: u32, input: &Inputs) -> Plan {
     }
 
     // 苦手な型（無ければ、まだの型・しばらくやっていない型）
-    let mut picks = Picker::new(input, seed);
+    let mut picks = Picker::new(input, seed, &fit);
     let mut weak = Vec::new();
     for k in 0..sh.weak {
         if let Some((role, d)) = picks.next(k, &used) {
@@ -382,10 +435,12 @@ pub fn plan(minutes: u32, input: &Inputs) -> Plan {
     }
 
     // ビート
-    let grooves_pool: Vec<&'static Drill> = DRILLS
-        .iter()
-        .filter(|d| matches!(d.category, Category::Grooves | Category::Styles))
-        .collect();
+    let grooves_pool: Vec<&'static Drill> = fit.pool(
+        DRILLS
+            .iter()
+            .filter(|d| matches!(d.category, Category::Grooves | Category::Styles))
+            .collect(),
+    );
     let mut grooves = Vec::new();
     for k in 0..sh.grooves {
         if let Some(d) = rotate(&grooves_pool, seed, k, &used) {
@@ -410,7 +465,7 @@ pub fn plan(minutes: u32, input: &Inputs) -> Plan {
     // 限界チャレンジ
     let mut challenge = Vec::new();
     let add_challenge = sh.challenge || input.song.is_none();
-    if add_challenge && let Some(d) = rotate(&ids(&CHALLENGE), seed, 3, &used) {
+    if add_challenge && let Some(d) = rotate(&fit.pool(ids(&CHALLENGE)), seed, 3, &used) {
         used.push(d.id);
         challenge.push(Step {
             role: Role::Challenge,
@@ -521,7 +576,7 @@ struct Picker {
 }
 
 impl Picker {
-    fn new(input: &Inputs, seed: usize) -> Self {
+    fn new(input: &Inputs, seed: usize, fit: &Fit) -> Self {
         let mut weak: Vec<(f64, i64, &'static Drill)> = Vec::new();
         let mut stale: Vec<(i64, &'static Drill)> = Vec::new();
         let mut fresh = Vec::new();
@@ -529,8 +584,9 @@ impl Picker {
             let own = input.records.get(&(d.id, input.lefty));
             let other = input.records.get(&(d.id, !input.lefty));
             if own.is_none_or(|r| r.runs == 0) && other.is_none_or(|r| r.runs == 0) {
-                // ビートはビートの役目で出すので、まだの型には入れない
-                if !matches!(d.category, Category::Grooves | Category::Styles) {
+                // ビートはビートの役目で出すので、まだの型には入れない。難しすぎる型と、
+                // ツインペダルの型（持っていないかもしれない）もまだ出さない
+                if !matches!(d.category, Category::Grooves | Category::Styles) && fit.ok(d) {
                     fresh.push(d);
                 }
                 continue;
@@ -716,6 +772,46 @@ mod tests {
         let fresh = make(10, 1, &HashMap::new(), None);
         assert!(fresh.steps.iter().any(|s| s.role == Role::New));
         assert!(!fresh.steps.iter().any(|s| s.role == Role::Weak));
+    }
+
+    #[test]
+    fn new_players_get_easy_drills_and_harder_ones_come_with_clean_records() {
+        let levels = |p: &Plan| -> Vec<u8> {
+            p.steps
+                .iter()
+                .filter_map(|s| s.run().map(|r| r.drill.level()))
+                .collect()
+        };
+        let none = HashMap::new();
+        for d in 1..=28 {
+            for minutes in LENGTHS {
+                let p = make(minutes, d, &none, None);
+                // 記録の無い人には、やさしい型だけ。ツインペダルの型も出さない
+                assert!(
+                    levels(&p).iter().all(|&l| l == 1),
+                    "day {d}: {:?}",
+                    levels(&p)
+                );
+                assert!(
+                    p.steps
+                        .iter()
+                        .filter_map(Step::run)
+                        .all(|r| !r.drill.needs_twin_pedal())
+                );
+            }
+        }
+        // やさしい型を 3 つミスなしで叩けたら、ふつうの型も出る（むずかしい型はまだ）
+        let mut records: DrillRecords = HashMap::new();
+        for id in ["quarter", "eighth", "upbeat"] {
+            let mut r = DrillRecord::default();
+            r.add(10, Some(120));
+            records.insert((id, false), r);
+        }
+        let seen: Vec<u8> = (1..=28)
+            .flat_map(|d| levels(&make(15, d, &records, None)))
+            .collect();
+        assert!(seen.contains(&2));
+        assert!(!seen.contains(&3));
     }
 
     #[test]

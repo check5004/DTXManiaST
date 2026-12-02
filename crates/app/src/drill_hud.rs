@@ -378,7 +378,7 @@ fn draw_card(c: &Canvas, g: &mut Gfx, d: &DrillPlay, summary: Option<&Summary>, 
             put_mid(
                 c,
                 g,
-                t("3 in one step ends it", "同じ段で 3 つで終わり"),
+                t("Out at 3 misses", "3 回ミスで終わり"),
                 &edged(13.0, GREY),
                 x + w - 14.0,
                 y + 296.0,
@@ -668,6 +668,8 @@ pub fn stairs(c: &Canvas, g: &mut Gfx, s: &Stairs, (x, y, w, h): (f32, f32, f32,
     let px = (sw * 0.22).clamp(12.0, 17.0);
     // テンポが変わらない回は段にせず、同じ高さに並べる
     let flat = s.bpms.iter().all(|&b| b == s.bpms[0]);
+    // 音符の見え方は、隠す段があるときだけ（テンポを上げるでは出さない。低い段の数字に重なるので）
+    let hides = s.hidden.iter().any(|&h| h);
     let level = |i: usize| if flat { 2.0 } else { i as f32 + 1.0 };
     for (i, &bpm) in s.bpms.iter().enumerate() {
         let bx = x + i as f32 * (sw + gap);
@@ -746,7 +748,7 @@ pub fn stairs(c: &Canvas, g: &mut Gfx, s: &Stairs, (x, y, w, h): (f32, f32, f32,
             );
         }
         // 見ないで: 段の下に音符の見え方（見せる段は白い音符、隠す段は暗い帯に「?」）
-        if let Some(&hide) = s.hidden.get(i) {
+        if let Some(&hide) = s.hidden.get(i).filter(|_| hides) {
             let (nw, nh) = ((sw * 0.5).min(34.0), 14.0);
             let nx = bx + (sw - nw) / 2.0;
             let ny = y + h - 21.0;
