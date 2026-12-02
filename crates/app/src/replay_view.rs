@@ -1,4 +1,5 @@
-//! リプレイの画面。記録したプレイを演奏の画面のまま再生し（叩いた所は音符と一緒に流れる白い線）、
+//! リプレイの画面。記録したプレイを演奏の画面のまま再生し（叩いた所は音符と一緒に流れる線。
+//! 色は演奏中のずれの数字と同じで、早いは青、遅いは赤）、
 //! CY で止めると、止めた所の 2 小節を横の譜面とずれのグラフで見せる（見本の案 C、2026-11-25）。
 //! 入口は結果の画面（HH）と、選曲の左上のランキング（[`crate::ranking_view`]）。
 
@@ -11,8 +12,8 @@ use i18n::{t, tf};
 
 use crate::game::{Outcome, Play};
 use crate::gfx::{Canvas, Gfx};
-use crate::lag_view::judgement_color;
-use crate::play_view::PlayView;
+use crate::lag_view::{judgement_color, signed_ms};
+use crate::play_view::{PlayView, STRAY_MARK};
 use crate::practice::section_label;
 use crate::result_view::ResultView;
 use crate::settings_ui::{self as ui, Pad};
@@ -381,22 +382,24 @@ impl ReplayRun {
         };
         let small = ui::plain(12.0, ui::MUTED);
         ui::text(c, g, &status, bx0, by + 9.0, &small, 150.0);
-        // 白い線の見方は再生中だけ（止めると横の譜面に見方を出す）
+        // 叩いた所の線の色の見方は再生中だけ（止めると横の譜面に見方を出す）。右をそろえる
         if self.paused() {
             return;
         }
-        let how = if self.view.reverse() {
-            t(
-                "White line = your hit (above = early)",
-                "白い線＝叩いた所（上なら早い）",
-            )
-        } else {
-            t(
-                "White line = your hit (below = early)",
-                "白い線＝叩いた所（下なら早い）",
-            )
-        };
-        ui::text_right(c, g, how, bx1, by + 9.0, &small, 180.0);
+        let digits = self.view.lag_digits();
+        let keys = [
+            (digits.early_color(), t("Early", "早い")),
+            (digits.late_color(), t("Late", "遅い")),
+            (STRAY_MARK, t("Stray", "空打ち")),
+        ];
+        let mut x = bx1;
+        for (color, word) in keys.into_iter().rev() {
+            x -= ui::text_width(g, word, &small);
+            ui::text(c, g, word, x, by + 9.0, &small, 60.0);
+            x -= 22.0;
+            hit_key(c, x, by + 17.0, color);
+            x -= 18.0;
+        }
     }
 
     /// 止めた所の 2 小節（横の譜面とずれのグラフ）
@@ -404,6 +407,7 @@ impl ReplayRun {
         let Some(f) = self.play.replay() else {
             return;
         };
+        let digits = self.view.lag_digits();
         let last = (first + DETAIL_MEASURES - 1).min(self.last);
         ui::round_fill(c, 60.0, 70.0, 1160.0, 530.0, 8.0, PANEL_FILL);
         ui::round_frame(
@@ -447,25 +451,31 @@ impl ReplayRun {
             }
         }
         let mut summary = format!("MISS {miss}　GREAT {great}");
+        // 早め・遅めは、演奏中のずれの数字と同じ色で右の端に
+        let mut right = 1196.0;
         if hits > 0 {
             let mean = sum / f64::from(hits);
             let lean = if mean <= -3.0 {
-                t(" (early)", "（早め）")
+                Some((t(" (early)", "（早め）"), digits.early_color()))
             } else if mean >= 3.0 {
-                t(" (late)", "（遅め）")
+                Some((t(" (late)", "（遅め）"), digits.late_color()))
             } else {
-                ""
+                None
             };
-            summary.push_str(&tf!(
-                "　Avg offset {mean:+.0} ms{lean}",
-                "　ずれの平均 {mean:+.0} ms{lean}"
-            ));
+            if let Some((lean, color)) = lean {
+                let style = ui::plain(15.0, color);
+                let w = ui::text_width(g, lean, &style);
+                ui::text_right(c, g, lean, right, 88.0, &style, w);
+                right -= w;
+            }
+            let ms = signed_ms(mean);
+            summary.push_str(&tf!("　Avg offset {ms}", "　ずれの平均 {ms}"));
         }
         ui::text_right(
             c,
             g,
             &summary,
-            1196.0,
+            right,
             88.0,
             &ui::plain(15.0, ui::DIM),
             560.0,
@@ -563,7 +573,8 @@ impl ReplayRun {
                     ui::round_fill(c, x - hw, cy - hh, hw * 2.0, hh * 2.0, 3.0, color);
                     if let Some(o) = o {
                         let hx = x_of(n.ms + o);
-                        c.fill(hx - 1.0, cy - hh - 4.0, 2.0, hh * 2.0 + 8.0, Color32::WHITE);
+                        let line = digits.color_of(o).unwrap_or(Color32::WHITE);
+                        c.fill(hx - 1.0, cy - hh - 4.0, 2.0, hh * 2.0 + 8.0, line);
                     }
                 }
                 // 判定する前にやめた所
@@ -579,7 +590,7 @@ impl ReplayRun {
                 ),
             }
         }
-        // 音符の無い所を叩いた（赤い線）
+        // 音符の無い所を叩いた（灰色の線）
         let mut strays = false;
         for (tk, m) in f.takes.iter().zip(&f.matched) {
             if m.is_some() || tk.ms < t0 || tk.ms >= t1 {
@@ -591,7 +602,7 @@ impl ReplayRun {
                     cy - hh - 4.0,
                     2.0,
                     hh * 2.0 + 8.0,
-                    MISS_RED,
+                    STRAY_MARK,
                 );
                 strays = true;
             }
@@ -608,34 +619,46 @@ impl ReplayRun {
             );
         }
 
-        // 色の見方
+        // 色の見方（音符の判定、叩いた所の線。右をそろえる）
         let small = ui::plain(12.0, ui::DIM);
-        let mut lx = 760.0;
         let ly = 410.0;
-        for j in [
+        let mut keys: Vec<(Key, &str)> = [
             Judgement::Perfect,
             Judgement::Great,
             Judgement::Good,
             Judgement::Poor,
             Judgement::Miss,
-        ] {
-            if j == Judgement::Miss {
-                ui::round_frame(c, lx, ly, 10.0, 16.0, 3.0, 2.0, MISS_RED);
-            } else {
-                ui::round_fill(c, lx, ly, 10.0, 16.0, 3.0, judgement_color(j));
-            }
-            lx += 16.0;
-            lx += ui::text(c, g, j.name(), lx, ly, &small, 100.0) + 14.0;
-        }
-        c.fill(lx, ly - 2.0, 2.0, 20.0, Color32::WHITE);
-        lx += 8.0;
-        lx += ui::text(c, g, t("Your Hit", "叩いた所"), lx, ly, &small, 100.0) + 14.0;
+        ]
+        .into_iter()
+        .map(|j| (Key::Note(j), j.name()))
+        .collect();
+        keys.push((Key::Label, t("Your Hit:", "叩いた所:")));
+        keys.push((Key::Line(digits.early_color()), t("Early", "早い")));
+        keys.push((Key::Line(digits.late_color()), t("Late", "遅い")));
         if strays {
-            c.fill(lx, ly - 2.0, 2.0, 20.0, MISS_RED);
-            ui::text(c, g, t("Stray Hit", "空打ち"), lx + 8.0, ly, &small, 100.0);
+            keys.push((Key::Line(STRAY_MARK), t("Stray Hit", "空打ち")));
+        }
+        let widths: Vec<f32> = keys
+            .iter()
+            .map(|(k, s)| k.width() + ui::text_width(g, s, &small))
+            .collect();
+        let gaps: Vec<f32> = keys.iter().map(|(k, _)| k.gap()).collect();
+        let total = widths.iter().sum::<f32>() + gaps[..gaps.len() - 1].iter().sum::<f32>();
+        let mut lx = x1 - total;
+        for (((k, s), w), gap) in keys.iter().zip(&widths).zip(&gaps) {
+            match *k {
+                Key::Note(Judgement::Miss) => {
+                    ui::round_frame(c, lx, ly, 10.0, 16.0, 3.0, 2.0, MISS_RED)
+                }
+                Key::Note(j) => ui::round_fill(c, lx, ly, 10.0, 16.0, 3.0, judgement_color(j)),
+                Key::Line(color) => c.fill(lx, ly - 2.0, 2.0, 20.0, color),
+                Key::Label => {}
+            }
+            ui::text(c, g, s, lx + k.width(), ly, &small, 100.0);
+            lx += w + gap;
         }
 
-        // ずれ（横は時刻、縦はずれ。上が遅い・下が早い）
+        // ずれ（横は時刻、縦はずれ。上が遅い・下が早い。点の色は早い・遅い）
         ui::text(
             c,
             g,
@@ -672,14 +695,22 @@ impl ReplayRun {
             &ui::plain(11.0, MISS_RED),
             60.0,
         );
-        ui::text_right(c, g, t("Late", "遅い"), gx0 - 6.0, gy0, &label, 60.0);
+        ui::text_right(
+            c,
+            g,
+            t("Late", "遅い"),
+            gx0 - 6.0,
+            gy0,
+            &ui::plain(12.0, digits.late_color()),
+            60.0,
+        );
         ui::text_right(
             c,
             g,
             t("Early", "早い"),
             gx0 - 6.0,
             gy1 - 16.0,
-            &label,
+            &ui::plain(12.0, digits.early_color()),
             60.0,
         );
         ui::text_right(c, g, "0", gx0 - 6.0, cy - 8.0, &label, 60.0);
@@ -691,9 +722,11 @@ impl ReplayRun {
             let x = x_of(notes[i].ms);
             match f.judged.get(i).copied().flatten() {
                 Some((Judgement::Miss, _)) => cross(c, x, gy0 - 14.0, 4.0, MISS_RED),
-                Some((j, Some(o))) => {
+                // 点の色も叩いた所の線と同じく早い・遅い（判定は上の譜面の色と帯で分かる。
+                // GOOD の青を遅い側に描くと、早いと見間違えるので）
+                Some((_, Some(o))) => {
                     let y = (cy - o as f32 * sy).clamp(gy0, gy1);
-                    ui::dot(c, x, y, 4.0, judgement_color(j));
+                    ui::dot(c, x, y, 4.0, digits.color_of(o).unwrap_or(Color32::WHITE));
                 }
                 _ => {}
             }
@@ -702,6 +735,47 @@ impl ReplayRun {
             c.fill(hx - 1.0, gy0, 2.0, gy1 - gy0, Color32::WHITE);
         }
     }
+}
+
+/// 色の見方の 1 つ（横の譜面の下）
+#[derive(Clone, Copy, PartialEq)]
+enum Key {
+    /// 音符の判定の色
+    Note(Judgement),
+    /// 叩いた所の線の色
+    Line(Color32),
+    /// 見出し（印なし）
+    Label,
+}
+
+impl Key {
+    /// 印と、文字までのあき
+    fn width(self) -> f32 {
+        match self {
+            Key::Note(_) => 16.0,
+            Key::Line(_) => 8.0,
+            Key::Label => 0.0,
+        }
+    }
+
+    /// 次の見方までのあき（見出しのあとは詰める）
+    fn gap(self) -> f32 {
+        if self == Key::Label { 6.0 } else { 14.0 }
+    }
+}
+
+/// 再生中の叩いた所の印（左右の三角で挟んだ横の線）の小さな見本。`x` は線の左の端、`y` は真ん中
+fn hit_key(c: &Canvas, x: f32, y: f32, color: Color32) {
+    let (x0, x1) = (x, x + 12.0);
+    c.fill(x0, y - 1.5, x1 - x0, 3.0, color);
+    c.quad(
+        [(x0 - 5.0, y - 4.0), (x0, y), (x0, y), (x0 - 5.0, y + 4.0)],
+        color,
+    );
+    c.quad(
+        [(x1 + 5.0, y - 4.0), (x1, y), (x1, y), (x1 + 5.0, y + 4.0)],
+        color,
+    );
 }
 
 /// × の印
