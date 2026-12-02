@@ -145,16 +145,38 @@ fn has(squashed: &str, keys: &[&str]) -> bool {
     keys.iter().any(|k| squashed.contains(k))
 }
 
+/// 英数字の語（`055_Rspl_lim_48.ogg` → `055`、`rspl`、`lim`、`48`、`ogg`）。英字は小文字
+fn words(name: &str) -> Vec<String> {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// スプラッシュの略（`spl`、右と左の `rspl`・`lspl`。`055_lc_spl_lim_mn.ogg` など）
+fn splash_abbrev(words: &[String]) -> bool {
+    words
+        .iter()
+        .any(|w| matches!(w.as_str(), "spl" | "rspl" | "lspl"))
+}
+
+/// 打楽器の略（`perc`、`percussion` で始まる語。`056_Perc_wood.ogg` など）
+fn percussion_word(words: &[String]) -> bool {
+    words.iter().any(|w| w.starts_with("perc"))
+}
+
 /// 音の名前（ファイル名か注釈）から種類の見当をつける。レーンは見ない（[`Chart::sound_kind`] がレーンで絞る）。
 /// 大文字と小文字、全角と半角のカタカナ、区切りの空白・`_`・`-` を問わない
 pub fn sound_kind_of_name(name: &str) -> Option<SoundKind> {
     let s = squash(name);
+    let w = words(name);
     // チャイナのスプラッシュ（`China Splash`）はチャイナの音なので、チャイナを先に見る。
     // `machina` などの語の一部は除く
     if has(&s, CHINA) && !s.contains("machina") {
         return Some(SoundKind::China);
     }
-    if has(&s, SPLASH) {
+    if has(&s, SPLASH) || splash_abbrev(&w) {
         return (!has(&s, HI_HAT)).then_some(SoundKind::Splash);
     }
     if has(&s, COWBELL) {
@@ -169,7 +191,7 @@ pub fn sound_kind_of_name(name: &str) -> Option<SoundKind> {
     if has(&s, SHAKER) {
         return Some(SoundKind::Shaker);
     }
-    if has(&s, PERCUSSION) {
+    if has(&s, PERCUSSION) || percussion_word(&w) {
         return Some(SoundKind::Percussion);
     }
     None
@@ -242,6 +264,21 @@ mod tests {
             ("Claves.ogg", Percussion),
             ("conga_hi.wav", Percussion),
             ("Finger Snap", Percussion),
+            // 手元の曲（2026-12-02 に数えた 335 譜面）にあった名前
+            ("China_52_92.ogg", China),
+            ("052_ChineseCymbal.ogg", China),
+            ("ROKI-CYMCHINARYT.OGG", China),
+            ("HM-CHINARIGHTSOFT.ogg", China),
+            ("057_Splash.ogg", Splash),
+            ("077_splash__.ogg", Splash),
+            ("055_Rspl_lim_48.ogg", Splash),
+            ("055_lc_spl_lim_mn.ogg", Splash),
+            ("clap1.WAV", Clap),
+            ("037_CLAP1.ogg", Clap),
+            ("045_Clap.ogg", Clap),
+            ("tambourine.wav", Tambourine),
+            ("Woodblock_Low.wav", Percussion),
+            ("056_Perc_wood.ogg", Percussion),
         ] {
             assert_eq!(sound_kind_of_name(name), Some(want), "{name}");
         }
@@ -259,6 +296,17 @@ mod tests {
             // スネアに重ねたクラップ
             "Snare+Clap.wav",
             "SnrClap_01.ogg",
+            // 手元の曲にあった、普通のシンバルの名前（頭の数は GM の番号とは限らない。055_rc_2 は右のクラッシュ）
+            "055_rc_2.ogg",
+            "053_RideBell.ogg",
+            "RideBell_53_92.ogg",
+            "AA-BELL1.XA",
+            "056_Bell.ogg",
+            "054_crashmute.ogg",
+            "KNN-CYMLEFTSWELL.ogg",
+            "stack.ogg",
+            "split.wav",
+            "display.ogg",
             // 語の一部
             "machina.ogg",
             "",
