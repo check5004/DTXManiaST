@@ -250,8 +250,12 @@ const LEFT_BASS_SATURATION_BD: f32 = 1.9;
 const LEFT_BASS_SATURATION_LP: f32 = 1.1;
 /// 左バスドラムの色の見本（設定の配置図に使う）
 pub const LEFT_BASS_COLOR: Color32 = Color32::from_rgb(102, 230, 255);
-/// リプレイで、音符の無い所を叩いた印の色
-const STRAY_MARK: Color32 = Color32::from_rgb(240, 96, 96);
+/// リプレイで、音符の無い所を叩いた印の色（早い・遅いの色と見分けられる灰色）
+pub const STRAY_MARK: Color32 = Color32::from_rgb(165, 165, 180);
+/// ずれの数字（7_lag numbers.png）の左上 (0, 0) の青と、右下 (64, 64) の赤（tools/skin/build_stage3.py の色）。
+/// 既定は早いが青、遅いが赤
+const LAG_BLUE: Color32 = Color32::from_rgb(110, 200, 255);
+const LAG_RED: Color32 = Color32::from_rgb(255, 90, 90);
 /// 7_chips_drums.png の BD の列の幅と、LP の列の左と幅
 const BD_CHIP_W: u32 = 70;
 const LP_CHIP_SX: u32 = 660;
@@ -623,6 +627,25 @@ impl LagDigits {
             LagShow::Off => false,
             LagShow::On => true,
             LagShow::NotPerfect => j != Judgement::Perfect,
+        }
+    }
+
+    /// 早く叩いたときの数字の色
+    pub fn early_color(self) -> Color32 {
+        if self.swapped { LAG_RED } else { LAG_BLUE }
+    }
+
+    /// 遅く叩いたときの数字の色
+    pub fn late_color(self) -> Color32 {
+        if self.swapped { LAG_BLUE } else { LAG_RED }
+    }
+
+    /// ずれ `offset_ms`（マイナスが早い）の色。演奏中の数字と同じくミリ秒の整数にして見て、0 なら None
+    pub fn color_of(self, offset_ms: f64) -> Option<Color32> {
+        match (offset_ms as i64).signum() {
+            -1 => Some(self.early_color()),
+            1 => Some(self.late_color()),
+            _ => None,
         }
     }
 }
@@ -1092,13 +1115,14 @@ impl PlayView {
         self.looks.hid_sud = HidSud::Off;
     }
 
-    /// 譜面が下から上へ流れる（Reverse）
-    pub fn reverse(&self) -> bool {
-        self.looks.reverse
+    /// ずれの数字の出し方（リプレイの早い・遅いの色に使う）
+    pub fn lag_digits(&self) -> LagDigits {
+        self.lag_digits
     }
 
-    /// リプレイの叩いた所を、音符と一緒に流れる白い線で描く（判定の線に着いたときに叩いている。
-    /// 音符より判定の線の側にあれば早い）。音符の無い所を叩いたものは赤い線。`now_ms` は譜面を描く時刻
+    /// リプレイの叩いた所を、音符と一緒に流れる線で描く（判定の線に着いたときに叩いている。
+    /// 音符より判定の線の側にあれば早い）。線の色は演奏中のずれの数字と同じ（早いは青、遅いは赤。
+    /// ずれが 1 ms 未満なら白）。音符の無い所を叩いたものは灰色の線。`now_ms` は譜面を描く時刻
     pub fn draw_takes(&self, c: &Canvas, play: &Play, now_ms: f64, px_per_ms: f32) {
         let Some(f) = play.replay() else {
             return;
@@ -1113,12 +1137,15 @@ impl PlayView {
                 break;
             }
             // 音符を取った打撃は、音符のレーンに（グループで別のパッドが取ったときも音符の上に出す）
-            let lane = m.and_then(|i| notes.get(i)).map_or(t.lane, |n| n.lane);
+            let note = m.and_then(|i| notes.get(i));
+            let lane = note.map_or(t.lane, |n| n.lane);
             let (x, _, w, _) = chip(&looks, lane);
-            let color = if m.is_some() {
-                Color32::WHITE
-            } else {
-                STRAY_MARK
+            let color = match note {
+                Some(n) => self
+                    .lag_digits
+                    .color_of(t.ms - n.ms)
+                    .unwrap_or(Color32::WHITE),
+                None => STRAY_MARK,
             };
             let (x0, x1) = (x - 3.0, x - 7.0 + w);
             c.fill(x0, y - 1.5, x1 - x0, 3.0, color);
@@ -2866,6 +2893,55 @@ mod tests {
         assert!(d.swapped);
         assert!(!d.shows(Judgement::Perfect));
         assert!(d.shows(Judgement::Great));
+    }
+
+    /// リプレイの早い・遅いの色は、演奏中の数字と同じ（入れ替えの設定も同じ。1 ms 未満は色を付けない）
+    #[test]
+    fn replay_lag_colors_match_the_digits() {
+        let plain = LagDigits {
+            show: LagShow::On,
+            swapped: false,
+        };
+        assert_eq!(plain.color_of(-12.4), Some(LAG_BLUE));
+        assert_eq!(plain.color_of(30.0), Some(LAG_RED));
+        assert_eq!(plain.color_of(-0.6), None);
+        assert_eq!(plain.color_of(0.9), None);
+        let swapped = LagDigits {
+            swapped: true,
+            ..plain
+        };
+        assert_eq!(swapped.color_of(-12.4), Some(LAG_RED));
+        assert_eq!(swapped.early_color(), LAG_RED);
+        assert_eq!(swapped.late_color(), LAG_BLUE);
+        assert_ne!(STRAY_MARK, LAG_RED);
+    }
+
+    /// LAG_BLUE と LAG_RED は、スキンの数字の絵（左上と右下の升）の色と同じ
+    #[test]
+    fn lag_colors_are_the_skin_digit_colors() {
+        let bytes = crate::skin::read("Graphics/7_lag numbers.png").expect("数字の絵がある");
+        let img = image::load_from_memory(&bytes).unwrap().into_rgba8();
+        // 升の中でいちばん多い、明るく不透明な色
+        let main_color = |x0: u32, y0: u32| {
+            let mut count: std::collections::HashMap<[u8; 3], u32> = Default::default();
+            for y in y0..y0 + 57 {
+                for x in x0..x0 + 60 {
+                    let p = img.get_pixel(x, y).0;
+                    if p[3] > 200 && p[..3].iter().map(|&v| u32::from(v)).sum::<u32>() > 300 {
+                        *count.entry([p[0], p[1], p[2]]).or_default() += 1;
+                    }
+                }
+            }
+            count.into_iter().max_by_key(|&(_, n)| n).unwrap().0
+        };
+        for ((x0, y0), want) in [((0, 0), LAG_BLUE), ((64, 64), LAG_RED)] {
+            let got = main_color(x0, y0);
+            let near = got
+                .iter()
+                .zip([want.r(), want.g(), want.b()])
+                .all(|(&a, b)| a.abs_diff(b) <= 16);
+            assert!(near, "({x0}, {y0}) の数字は {got:?}、コードは {want:?}");
+        }
     }
 
     /// 全部 PERFECT で叩いたときのスコア
