@@ -215,6 +215,10 @@ pub enum Page {
     Import,
     /// 他の DTXMania から引き継ぐ: 引き継ぐ項目を選ぶ
     ImportItems,
+    /// 起動したときに取ったバックアップの一覧（選ぶとその時の記録と設定に戻す）
+    Backups,
+    /// 前のバージョンに戻す（GitHub のリリースから戻せるバージョンの一覧）
+    Versions,
 }
 
 /// 値を変えられる設定（`Config` の欄）
@@ -338,6 +342,24 @@ pub enum ItemId {
     ImportUndo,
     /// 設定をすべて初めに戻す（記録・曲のフォルダ・言語・割り当ては残す）
     ResetSettings,
+    /// 記録と設定を ZIP に書き出す
+    ExportRecords,
+    /// 書き出した ZIP を読み込む（今の記録と設定はバックアップに残し、再起動して入れ替える）
+    ImportRecords,
+    /// バックアップの一覧へ
+    Backups,
+    /// バックアップ（新しい順の何番目か）の記録と設定に戻す（再起動して入れ替える）
+    RestoreBackup(usize),
+    /// 記録の置き場所を選ぶ（フォルダを選ぶと、記録を移して起動し直す）
+    RecordsFolder,
+    /// 記録の置き場所を既定の場所に戻す
+    RecordsFolderDefault,
+    /// 前のバージョンに戻す一覧へ
+    Versions,
+    /// 一覧の何番目のバージョンに戻す（ダウンロードし終えたら起動し直して入れ替える）
+    Rollback(usize),
+    /// 戻せるバージョンを読めなかったので、もう一度読む（読んでいる間の行も同じ）
+    VersionsReload,
     /// 見つけた DTXMania（何番目か）を読む
     ImportSource(usize),
     /// ショートカット・exe・設定のファイルを選んで読む
@@ -1136,6 +1158,10 @@ pub struct ConfigInfo<'a> {
     pub check: Option<&'a Check>,
     /// 選んでいる曲にある特殊な音（簡易設定だけ。開いたときに譜面から数える）
     pub song_kinds: &'a [KindCount],
+    /// 起動したときに取ったバックアップ（新しい順。設定の画面だけ）
+    pub backups: &'a [crate::backup::Item],
+    /// 前のバージョンに戻す係（Setup.exe で入れたときだけ。設定の画面だけ）
+    pub rollback: Option<&'a crate::rollback::Rollback>,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1401,14 +1427,20 @@ fn device_beta(d: &DeviceRow) -> bool {
 /// 機器の一覧での説明（機種が BETA なら、そのわけも）
 fn device_desc(d: &DeviceRow) -> String {
     if device_beta(d) {
-        format!("{}\n{}", device_summary(d), beta_note())
+        format!("{}\n{}", device_summary(d), beta_note(d.preset))
     } else {
         device_summary(d)
     }
 }
 
 /// BETA の印のわけ
-fn beta_note() -> &'static str {
+fn beta_note(p: Preset) -> &'static str {
+    if p.model().is_some_and(|m| m.is_gamepad()) {
+        return t(
+            "BETA: Gamepad support hasn't been tested on real controllers yet.",
+            "BETA: ゲームパッドへの対応は、実機ではまだ確かめていません。",
+        );
+    }
     t(
         "BETA: This model's mapping was made from the maker's official documents and hasn't been tested on a real kit yet.",
         "BETA: この機種の割り当ては公式の資料から作ったもので、実機ではまだ確かめていません。",
@@ -1427,6 +1459,8 @@ fn model_rows(s: &mut Sections, port: usize, d: &DeviceRow) {
             ""
         };
         let (section, name) = match p.model() {
+            // ゲームパッドはメーカーでないので「そのほか」に（General MIDI・なしの前）
+            Some(m) if m.is_gamepad() => (t("Other", "そのほか"), m.label()),
             Some(m) if !m.name.is_empty() => (m.maker, m.name.to_owned()),
             Some(m) => (m.maker, m.maker.to_owned()),
             None => (t("Other", "そのほか"), p.label()),
@@ -1460,6 +1494,16 @@ fn model_desc(p: Preset) -> String {
         }
         .to_owned();
     };
+    if m.is_gamepad() {
+        return format!(
+            "{}\n\n{}",
+            t(
+                "For Xbox and PlayStation controllers, and USB drum controllers for game consoles. D-pad: HT, LT, SD, FT (menu up, down, left, right). A/×: SD, B/○: FT, X/□: HH, Y/△: CY (Select), LB/L1: LC (Back), RB/R1: RD, LT/L2: Hi-Hat Pedal, RT/R2: BD.",
+                "Xbox・PlayStation のコントローラーや、ゲーム機用の USB のドラムコントローラーに。十字キー: HT・LT・SD・FT（メニューの上・下・左・右）、A・×: SD、B・○: FT、X・□: HH、Y・△: CY（決定）、LB・L1: LC（戻る）、RB・R1: RD、LT・L2: ハイハットのペダル、RT・R2: BD。",
+            ),
+            beta_note(p)
+        );
+    }
     let mut lines = Vec::new();
     if m.kits.is_empty() {
         lines.push(tf!(
@@ -1475,7 +1519,7 @@ fn model_desc(p: Preset) -> String {
     lines.push(String::new());
     lines.push(
         if m.beta() {
-            beta_note()
+            beta_note(p)
         } else {
             t("Tested on a real kit.", "実機で確かめた割り当てです。")
         }
@@ -1999,6 +2043,9 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at("").push(value_row(Setting::Update, c));
             s.table(Group::App, v);
             s.at("").push(check_update_row(&info.update));
+            if let Some(rb) = info.rollback {
+                s.at("").push(versions_row(rb));
+            }
             s.at(" ").push(action(
                 ItemId::OpenCredits,
                 t("Credits", "クレジット"),
@@ -2067,6 +2114,46 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     ),
                 ));
             }
+            let r = s.at(t("Records & Backups", "記録とバックアップ"));
+            r.push(action(
+                ItemId::ExportRecords,
+                t("Export Records & Settings", "記録と設定を書き出す"),
+                "ZIP".to_owned(),
+                t("Saves your play records and settings as one ZIP file.\nUse it to move to another PC or to keep a copy yourself.", "遊んだ記録と設定を 1 つの ZIP ファイルに保存します。\n別の PC に移すときや、自分で取っておきたいときに。")
+                    .to_owned(),
+                None,
+            ));
+            r.push(action(
+                ItemId::ImportRecords,
+                t("Import Records & Settings", "記録と設定を読み込む"),
+                String::new(),
+                t("Loads a ZIP file saved with Export Records & Settings, then restarts the game.\nYour current records and settings are kept as a backup first.", "「記録と設定を書き出す」で保存した ZIP ファイルを読み込んで、ゲームを起動し直します。\n今の記録と設定は、先にバックアップに残します。")
+                    .to_owned(),
+                Some(
+                    t("Replace your records and settings with the ones in a ZIP file and restart?\nYour current ones are kept as a backup.", "ZIP ファイルの記録と設定に置き換えて、起動し直しますか？\n今の記録と設定はバックアップに残します。")
+                        .to_owned(),
+                ),
+            ));
+            records_folder_rows(r);
+            r.push(page_row(
+                ItemId::Backups,
+                t("Restore from Backup", "バックアップから戻す"),
+                Page::Backups,
+                match info.backups.first() {
+                    Some(b) => tf!(
+                        "{n} · Latest {}",
+                        "{n} 個・最新 {}",
+                        b.when,
+                        n = info.backups.len()
+                    ),
+                    None => t("None Yet", "まだありません").to_owned(),
+                },
+                tf!(
+                    "The game backs up your records and settings when you start it (once a day, and after each update) and keeps the newest {}.\nChoose one to go back to how things were then.",
+                    "ゲームを起動したとき（1 日 1 回と、アップデートのあと）に、記録と設定をバックアップして、新しいほうから {} 個残しています。\n選ぶと、その時の記録と設定に戻せます。",
+                    crate::backup::KEEP
+                ),
+            ));
             s.at(t("Reset", "初めに戻す")).push(action(
                 ItemId::ResetSettings,
                 t("Reset All Settings", "設定をすべて初めに戻す"),
@@ -2086,6 +2173,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             ));
         }
         Page::Import => import_sources(&mut s, info),
+        Page::Backups => backup_rows(&mut s, info),
+        Page::Versions => version_rows(&mut s, info),
         Page::ImportItems => import_items(&mut s, info),
         Page::Lanes => {
             s.at("").push(Row {
@@ -2667,6 +2756,223 @@ fn seek_row(p: PlayPos, skip_ms: i64) -> Row {
     )
 }
 
+/// バックアップの一覧（新しい順）
+fn backup_rows(s: &mut Sections, info: &ConfigInfo<'_>) {
+    let r = s.at("");
+    for (i, b) in info.backups.iter().enumerate() {
+        r.push(action(
+            ItemId::RestoreBackup(i),
+            &b.when,
+            format!("v{}", b.version),
+            tf!(
+                "Records and settings as of {} (version {}).\nSelect to go back to them. The game restarts, and what you have now is kept as a backup first.",
+                "{}（バージョン {}）の時点の記録と設定です。\n決定でこの時に戻します。ゲームを起動し直し、今の記録と設定は先にバックアップに残します。",
+                b.when,
+                b.version
+            ),
+            Some(tf!(
+                "Go back to your records and settings as of {} and restart?\nWhat you have now is kept as a backup.",
+                "{} の記録と設定に戻して、起動し直しますか？\n今の記録と設定はバックアップに残します。",
+                b.when
+            )),
+        ));
+    }
+    if info.backups.is_empty() {
+        r.push(action(
+            ItemId::Backups,
+            t("No Backups Yet", "バックアップはまだありません"),
+            String::new(),
+            t(
+                "A backup is made the next time you start the game.",
+                "次にゲームを起動したときに作ります。",
+            )
+            .to_owned(),
+            None,
+        ));
+    }
+}
+
+/// 「記録の置き場所」の行（変えていれば「既定の場所に戻す」も）
+fn records_folder_rows(r: &mut Vec<Row>) {
+    let dir = crate::app_dirs::data().unwrap_or_default();
+    let chosen = crate::app_dirs::data_is_chosen();
+    // 一覧には短く（フォルダの名前 2 つ分）
+    let short = if chosen {
+        let parts: Vec<_> = dir
+            .components()
+            .rev()
+            .take(2)
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        parts
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(std::path::MAIN_SEPARATOR_STR)
+    } else {
+        t("Default", "既定の場所").to_owned()
+    };
+    r.push(action(
+        ItemId::RecordsFolder,
+        t("Records Location", "記録の置き場所"),
+        short,
+        tf!(
+            "The folder for your play records and backups. Choose a folder (OneDrive, another drive…) to move them there; the game restarts.\nIn a OneDrive folder your records survive even if this PC breaks. Don't play on two PCs with the same folder at the same time.\nNow: {}",
+            "遊んだ記録とバックアップを置くフォルダです。決定でフォルダ（OneDrive や別のドライブなど）を選ぶと、記録をそこへ移して起動し直します。\nOneDrive のフォルダにしておくと、PC が壊れても記録が残ります。同じフォルダを 2 台の PC で同時に使わないでください。\n今の場所: {}",
+            dir.display()
+        ),
+        None,
+    ));
+    if chosen {
+        r.push(action(
+            ItemId::RecordsFolderDefault,
+            t("Move Records Back to Default", "記録を既定の場所に戻す"),
+            String::new(),
+            tf!(
+                "Moves your play records and backups back to the default folder, then restarts the game.\nDefault: {}",
+                "遊んだ記録とバックアップを既定のフォルダに戻して、起動し直します。\n既定の場所: {}",
+                crate::app_dirs::default_data().unwrap_or_default().display()
+            ),
+            Some(
+                t(
+                    "Move your records back to the default folder and restart?",
+                    "記録を既定の場所に戻して、起動し直しますか？",
+                )
+                .to_owned(),
+            ),
+        ));
+    }
+}
+
+/// 全般の「前のバージョンに戻す」の行（開くと一覧を読む）
+fn versions_row(rb: &crate::rollback::Rollback) -> Row {
+    use crate::rollback::State;
+    let value = match rb.state() {
+        State::Downloading { version, percent } => {
+            tf!("{version} · {percent}%", "{version}・{percent}%")
+        }
+        State::Ready(version) => version.clone(),
+        _ => String::new(),
+    };
+    page_row(
+        ItemId::Versions,
+        t("Roll Back to an Earlier Version", "前のバージョンに戻す"),
+        Page::Versions,
+        value,
+        tf!(
+            "If a new version doesn't work well for you, you can go back to an earlier one (from {} on).\nYour records and settings stay as they are.",
+            "新しいバージョンで困ったときに、前のバージョンに戻せます（{} から）。\n記録と設定はそのまま使えます。",
+            crate::rollback::OLDEST
+        ),
+    )
+}
+
+/// 前のバージョンに戻す一覧（新しい順。今のバージョンは選べない）
+fn version_rows(s: &mut Sections, info: &ConfigInfo<'_>) {
+    use crate::rollback::State;
+    let r = s.at("");
+    let Some(rb) = info.rollback else {
+        return;
+    };
+    match rb.state() {
+        State::Idle | State::Loading => {
+            r.push(row(
+                ItemId::VersionsReload,
+                t("Loading…", "読み込み中…"),
+                String::new(),
+                t(
+                    "Getting the list of versions from GitHub.",
+                    "GitHub からバージョンの一覧を読んでいます。",
+                )
+                .to_owned(),
+                Ctl::Info,
+            ));
+            return;
+        }
+        State::Failed => {
+            r.push(action(
+                ItemId::VersionsReload,
+                t("Try Again", "もう一度読み込む"),
+                t("Couldn't Load", "読み込めませんでした").to_owned(),
+                t(
+                    "Couldn't get the list of versions from GitHub. Check your internet connection, then select to try again.",
+                    "GitHub からバージョンの一覧を読み込めませんでした。インターネットにつながっているか確かめてから、決定でもう一度読み込みます。",
+                )
+                .to_owned(),
+                None,
+            ));
+            return;
+        }
+        State::Listed | State::Downloading { .. } | State::DownloadFailed(_) | State::Ready(_) => {}
+    }
+    let now = crate::version::CURRENT;
+    for (i, c) in rb.choices().iter().enumerate() {
+        // どれもベータなので、BETA の印は付けない
+        let v = c.version.as_str();
+        let size = crate::rollback::size_label(c.size);
+        if c.current {
+            r.push(row(
+                ItemId::Rollback(i),
+                v,
+                t("Current Version", "今のバージョン").to_owned(),
+                tf!(
+                    "{v} is the version you're using now.",
+                    "{v} は今使っているバージョンです。"
+                ),
+                Ctl::Info,
+            ));
+            continue;
+        }
+        let value = match rb.state() {
+            State::Downloading { version, percent } if *version == c.version => {
+                tf!("Downloading {percent}%", "ダウンロード中 {percent}%")
+            }
+            State::DownloadFailed(version) if *version == c.version => {
+                t("Download Failed", "ダウンロードに失敗しました").to_owned()
+            }
+            _ => size,
+        };
+        let newer =
+            crate::update::numbers(&c.version) > crate::update::numbers(crate::version::CURRENT);
+        let desc = if newer {
+            tf!(
+                "When the download ({}) is done, the game closes and starts {v}.\nYour records and settings stay as they are.",
+                "ダウンロード（{}）が終わると、いったん終了して {v} で起動し直します。\n記録と設定はそのまま使えます。",
+                crate::rollback::size_label(c.size)
+            )
+        } else {
+            tf!(
+                "When the download ({}) is done, the game closes and starts {v}.\nYour records and settings stay as they are (a backup is made first).\nYou'll still be told about new versions, and you decide when to update, as usual.",
+                "ダウンロード（{}）が終わると、いったん終了して {v} で起動し直します。\n記録と設定はそのまま使えます（先にバックアップを取ります）。\n戻したあとも新しいバージョンのお知らせは出ます。入れるかどうかは、いつもどおり自分で決められます。",
+                crate::rollback::size_label(c.size)
+            )
+        };
+        r.push(action(
+            ItemId::Rollback(i),
+            v,
+            value,
+            desc,
+            Some(tf!(
+                "Download {v} and switch from {now}?\nThe game restarts when the download is done.",
+                "{v} をダウンロードして、{now} から切り替えますか？\nダウンロードが終わると起動し直します。"
+            )),
+        ));
+    }
+    if !rb.choices().iter().any(|c| !c.current) {
+        r.push(row(
+            ItemId::VersionsReload,
+            t("No Earlier Versions", "戻せるバージョンはありません"),
+            String::new(),
+            tf!(
+                "You can go back to versions from v{} on, from the latest 10 releases.",
+                "最近の 10 個のリリースのうち、{} からのバージョンに戻せます。",
+                crate::rollback::OLDEST
+            ),
+            Ctl::Info,
+        ));
+    }
+}
+
 /// 一覧の題
 fn page_title(page: Page, info: &ConfigInfo<'_>) -> String {
     match page {
@@ -2690,6 +2996,8 @@ fn page_title(page: Page, info: &ConfigInfo<'_>) -> String {
             None => t("Model", "機種").to_owned(),
         },
         Page::CheckResult(_) => t("Check Result", "確かめた結果").to_owned(),
+        Page::Backups => t("Restore from Backup", "バックアップから戻す").to_owned(),
+        Page::Versions => t("Roll Back to an Earlier Version", "前のバージョンに戻す").to_owned(),
     }
 }
 
@@ -5087,6 +5395,8 @@ mod tests {
         ConfigInfo {
             config,
             song_kinds: &[],
+            backups: &[],
+            rollback: None,
             kinds: BTreeMap::new(),
             lanes: BTreeMap::from([(
                 DrumLane::SD,
@@ -5984,6 +6294,92 @@ mod tests {
     }
 
     #[test]
+    fn backups_are_listed_newest_first_and_ask_before_restoring() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let config = Config::default();
+        let items = [
+            crate::backup::Item {
+                dir: "b2".into(),
+                when: "12/03 09:00".to_owned(),
+                version: "0.19.0".to_owned(),
+            },
+            crate::backup::Item {
+                dir: "b1".into(),
+                when: "12/02 21:14".to_owned(),
+                version: "0.18.0".to_owned(),
+            },
+        ];
+        let with = ConfigInfo {
+            backups: &items,
+            ..info(&config)
+        };
+        let app = rows(Page::Cat(Cat::App), &with);
+        let b = find(&app, ItemId::Backups);
+        assert_eq!(app[b].value, "2 個・最新 12/03 09:00");
+        for id in [
+            ItemId::ExportRecords,
+            ItemId::ImportRecords,
+            ItemId::RecordsFolder,
+        ] {
+            find(&app, id);
+        }
+        let list = rows(Page::Backups, &with);
+        let names: Vec<&str> = list.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["12/03 09:00", "12/02 21:14"]);
+        assert_eq!(list[1].value, "v0.18.0");
+        assert!(matches!(list[1].ctl, Ctl::Action { confirm: Some(_) }));
+        assert_eq!(list[1].id, Some(ItemId::RestoreBackup(1)));
+        // まだ無ければ、そう出す
+        let none = rows(Page::Backups, &info(&config));
+        assert_eq!(none.len(), 1);
+        assert_eq!(none[0].name, "バックアップはまだありません");
+        assert_eq!(
+            rows(Page::Cat(Cat::App), &info(&config))[find(&app, ItemId::Backups)].value,
+            "まだありません"
+        );
+    }
+
+    #[test]
+    fn earlier_versions_are_listed_and_ask_before_switching() {
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        let config = Config::default();
+        let choice = |v: &str, current| crate::rollback::Choice {
+            version: v.to_owned(),
+            size: 27_897_602,
+            current,
+        };
+        let rb = crate::rollback::Rollback::listed(vec![
+            choice(crate::version::CURRENT, true),
+            choice(crate::rollback::OLDEST, false),
+        ]);
+        // Setup.exe で入れていなければ、行を出さない
+        let app = rows(Page::Cat(Cat::App), &info(&config));
+        assert!(!app.iter().any(|r| r.id == Some(ItemId::Versions)));
+        let with = ConfigInfo {
+            rollback: Some(&rb),
+            ..info(&config)
+        };
+        find(&rows(Page::Cat(Cat::App), &with), ItemId::Versions);
+        let list = rows(Page::Versions, &with);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].value, "今のバージョン");
+        assert!(matches!(list[0].ctl, Ctl::Info));
+        assert_eq!(list[1].value, "約 28 MB");
+        assert!(matches!(list[1].ctl, Ctl::Action { confirm: Some(_) }));
+        assert_eq!(list[1].id, Some(ItemId::Rollback(1)));
+        // 今のバージョンしか無ければ、そう出す
+        let only = crate::rollback::Rollback::listed(vec![choice(crate::version::CURRENT, true)]);
+        let list = rows(
+            Page::Versions,
+            &ConfigInfo {
+                rollback: Some(&only),
+                ..info(&config)
+            },
+        );
+        assert_eq!(list.last().unwrap().name, "戻せるバージョンはありません");
+    }
+
+    #[test]
     fn devices_have_their_own_page() {
         let _ja = i18n::scoped(Lang::Ja);
         let config = Config::default();
@@ -6132,8 +6528,8 @@ mod tests {
         );
         let v51 = list.iter().find(|r| r.name == "V51").unwrap();
         assert_eq!(v51.beta, Beta::None);
-        let last: Vec<&str> = list.iter().rev().take(2).map(|r| r.name.as_str()).collect();
-        assert_eq!(last, ["なし", "General MIDI"]);
+        let last: Vec<&str> = list.iter().rev().take(3).map(|r| r.name.as_str()).collect();
+        assert_eq!(last, ["なし", "General MIDI", "ゲームパッド"]);
         // 決めると機器の設定に戻る
         let gm = find(&list, ItemId::ModelChoice(0, Preset::all().len() - 2));
         *v.cursor_mut() = gm;

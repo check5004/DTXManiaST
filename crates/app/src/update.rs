@@ -66,7 +66,7 @@ pub fn run_hooks() {
 }
 
 /// 更新の係。Setup.exe で入れていなければ作れない
-fn manager() -> Option<UpdateManager> {
+pub(crate) fn manager() -> Option<UpdateManager> {
     match UpdateManager::new(GithubSource::new(REPO, None, false), None, None) {
         Ok(m) => Some(m),
         Err(e) => {
@@ -98,7 +98,7 @@ fn fake_download(version: &str, progress: &mpsc::Sender<i16>) -> bool {
 }
 
 /// 版の 3 つの数（`0.15.3` → (0, 15, 3)）。`-beta` などの後ろは見ない。読めなければ None
-fn numbers(version: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn numbers(version: &str) -> Option<(u64, u64, u64)> {
     let core = version.trim().trim_start_matches('v');
     let core = core.split(['-', '+']).next().unwrap_or_default();
     let mut it = core.split('.').map(|n| n.parse::<u64>().ok());
@@ -170,7 +170,7 @@ fn check() -> Found {
 }
 
 /// 名前を付けたスレッドで動かす。動かせなければ記録に残して false
-fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> bool {
+pub(crate) fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> bool {
     match thread::Builder::new().name(name.to_owned()).spawn(f) {
         Ok(_) => true,
         Err(e) => {

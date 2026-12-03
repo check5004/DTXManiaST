@@ -386,7 +386,7 @@ fn left_bass_tinted_tex(g: &Gfx, rel: &str) -> Option<Tex> {
 }
 
 /// RGB（0〜255）を色相（0〜360 度）・彩度・明度（0〜1）に
-fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+pub(crate) fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     let (r, g, b) = (
         f32::from(r) / 255.0,
         f32::from(g) / 255.0,
@@ -409,7 +409,7 @@ fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
 }
 
 /// [`rgb_to_hsv`] の逆
-fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
+pub(crate) fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
     let c = v * s;
     let hp = h.rem_euclid(360.0) / 60.0;
     let x = c * (1.0 - (hp.rem_euclid(2.0) - 1.0).abs());
@@ -796,6 +796,8 @@ pub struct Looks {
     pub stroke_tags: bool,
     /// スプラッシュ・チャイナの音符に札を付ける
     pub cymbal_tags: bool,
+    /// 音符の色
+    pub palette: crate::note_colors::NotePalette,
     /// 自動で鳴らす特殊な音（クラップなど）の音符を薄く流す
     pub auto_sound_notes: bool,
     /// 譜面の動画を流す（上流 `bAVIEnabled`）
@@ -860,6 +862,7 @@ impl Looks {
             rim: RimLook::from_choice(v.choice(s::RIM_GRAPHICS)),
             stroke_tags: v.flag(s::STROKE_TAGS),
             cymbal_tags: v.choice(s::CYMBAL_TAGS) == 0,
+            palette: crate::note_colors::NotePalette::from_choice(v.choice(s::NOTE_COLORS)),
             auto_sound_notes: v.choice(s::AUTO_SOUND_NOTES) == 1,
             movie: v.flag(s::AVI),
             lane_alpha: 1.0 - v.number(s::MOVIE_ALPHA) as f32 / 100.0,
@@ -1689,10 +1692,10 @@ impl PlayView {
         px_per_ms: f32,
         now: Instant,
     ) {
-        let Some(t) = g.skin.tex("Graphics/7_chips_drums.png") else {
+        let looks = self.looks;
+        let Some(t) = crate::note_colors::chips(g, looks.palette) else {
             return;
         };
-        let looks = self.looks;
         let left_bass = matches!(looks.lbd, LbdLook::BdLane | LbdLook::OwnLane)
             .then(|| left_bass_tex(g))
             .flatten();
@@ -2480,7 +2483,7 @@ impl PlayView {
             true
         });
         // 飛び散るチップ：10 ミリ秒ごとに 44 コマ、半透明（120/255）
-        let chips = g.skin.tex("Graphics/7_chips_drums.png");
+        let chips = crate::note_colors::chips(g, self.looks.palette);
         let left_bass = self
             .pieces
             .iter()

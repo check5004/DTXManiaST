@@ -76,7 +76,7 @@ With DTX Web Editor, a free chart editor in your browser by the same author.
 1. **Install.** Download [DTXManiaST-Setup.exe](https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe) and run it. It installs for your Windows user only (no admin rights) and starts right away.
    The installer isn't code-signed yet, so Windows may say “Windows protected your PC”. Click **More info**, then **Run anyway**.
 2. **Add your songs.** On the title screen choose **Config** and add your song folder, or simply drop the folder onto the window. Any folder with DTX charts works. If you also play DTXManiaNX, you can add its `Songs` folder and play the same songs in both. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
-3. **Plug in and play.** Connect your electronic drum kit by USB-MIDI before starting. It is found automatically. No kit? Use the keyboard.
+3. **Plug in and play.** Connect your electronic drum kit by USB-MIDI before starting. It is found automatically. No kit? Use the keyboard or a gamepad (beta).
 
 <details>
 <summary><b>Controls</b></summary>
@@ -253,7 +253,7 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
 
 When a new version is out, a row appears under the title menu (Windows, installed with the Setup.exe). Choose it, keep playing while it downloads, then restart to switch. Your settings and play records stay where they are.
 
-By default you're only told about bigger updates (like 0.15 → 0.16), and you always get the newest release. Turn on **Include Small Updates** in Settings > General to hear about small fixes (like 0.15.3 → 0.15.4) too, or use **Check for Updates** there any time.
+By default you're only told about bigger updates (like 0.15 → 0.16), and you always get the newest release. Turn on **Include Small Updates** in Settings > General to hear about small fixes (like 0.15.3 → 0.15.4) too, or use **Check for Updates** there any time. If a new version gives you trouble, **Roll Back to an Earlier Version** in the same place goes back to an earlier release (0.18.0 or later) with your records and settings as they are.
 
 ## FAQ
 
@@ -306,7 +306,7 @@ On Windows, yes. They play behind the lanes, read by Windows' own Media Foundati
 <details>
 <summary><b>Where are my settings and records?</b></summary>
 
-In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmaniast.log`). Updating or reinstalling keeps them. Once a day when you start the app (and after each update), your records and settings are also copied into `backups` in the same folder, keeping the newest 10. If you used the app back when it was called DTXmaniaNXT, your `%APPDATA%\DTXmaniaNXT` folder is renamed to `DTXManiaST` the first time you start it, with everything inside. Uninstall from Windows Settings → Apps; your settings and records are left in place.
+In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmaniast.log`). Updating or reinstalling keeps them. Once a day when you start the app (and after each update), your records and settings are also copied into `backups` in the same folder, keeping the newest 10. Config → General → Restore from Backup takes you back to one of them, and Export / Import Records & Settings moves everything to another PC as one ZIP file. Records Location (same place) moves your records and backups to another folder, such as OneDrive or another drive. If you used the app back when it was called DTXmaniaNXT, your `%APPDATA%\DTXmaniaNXT` folder is renamed to `DTXManiaST` the first time you start it, with everything inside. Uninstall from Windows Settings → Apps; your settings and records are left in place.
 </details>
 
 <details>
@@ -388,7 +388,7 @@ The screenshots and clips come from the current development build, so details ma
 
 ## For developers
 
-DTXManiaST is a Cargo workspace. Rust stable is all you need (on Linux, also `libasound2-dev`).
+DTXManiaST is a Cargo workspace. Rust stable is all you need (on Linux, also `libasound2-dev` and `libudev-dev`).
 
 ```sh
 cargo run -p dtxmaniast                        # start at the title screen
