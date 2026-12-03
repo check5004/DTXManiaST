@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
-use library::{ChartStats, LEVELS, Library, Node, Progress, Song, SortKind, Stats};
+use library::{ChartStats, HeadCache, LEVELS, Library, Node, Progress, Song, SortKind, Stats};
 
 /// 選曲の一覧の 1 行
 #[derive(Debug, Clone, Copy)]
@@ -54,6 +54,9 @@ impl Drop for Scanning {
     }
 }
 
+/// 譜面の頭の覚えのファイル（覚えのフォルダの中）
+const HEAD_CACHE: &str = "chart_heads.tsv";
+
 /// 今の時刻（UNIX 秒）
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
@@ -98,10 +101,36 @@ impl SongList {
         let stop2 = stop.clone();
         std::thread::spawn(move || {
             let progress_tx = tx.clone();
-            let lib = library::scan(&dirs, &stop2, &mut |p| {
-                let _ = progress_tx.send(ScanMsg::Progress(p));
-            });
-            log::info!("songs: {} in {} folders", lib.songs, lib.folders);
+            let file = crate::app_dirs::cache().map(|d| d.join(HEAD_CACHE));
+            let tag = crate::version::CURRENT;
+            let mut cache = match &file {
+                Some(f) => HeadCache::load(f, tag),
+                None => HeadCache::new(tag),
+            };
+            let started = std::time::Instant::now();
+            let lib = library::scan_with(
+                &dirs,
+                &stop2,
+                &mut |p| {
+                    let _ = progress_tx.send(ScanMsg::Progress(p));
+                },
+                &mut cache,
+            );
+            log::info!(
+                "songs: {} in {} folders ({} ms, {} charts from the cache, {} read)",
+                lib.songs,
+                lib.folders,
+                started.elapsed().as_millis(),
+                cache.hits,
+                cache.reads
+            );
+            // 途中でやめたときは、見つかっていない譜面の分を消してしまわないよう書かない
+            if !lib.stopped
+                && let Some(f) = &file
+                && let Err(e) = cache.save(f)
+            {
+                log::warn!("songs: could not save {}: {e}", f.display());
+            }
             let _ = tx.send(ScanMsg::Done(lib));
         });
         self.scanning = Some(Scanning {
