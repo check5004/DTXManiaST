@@ -52,6 +52,7 @@ mod module_link;
 mod module_probe;
 mod movie;
 mod nx_import;
+mod output;
 mod pad_guard;
 mod perf;
 mod play_view;
@@ -791,6 +792,11 @@ impl App {
         }
         let egui_ctx = egui::Context::default();
         let gfx = Gfx::new(&egui_ctx);
+        // 画面の音を開く前に、出口の出し方を決めておく
+        output::set_output(
+            config.settings.audio_output(),
+            config.settings.audio_buffer_ms(),
+        );
         let mut sfx = Sfx::new();
         sfx.load();
         let ports = midi.as_ref().map_or(&[][..], |m| m.ports.as_slice());
@@ -1207,6 +1213,7 @@ impl App {
         self.import.backup = None;
         i18n::set_lang(self.config.lang());
         apply_volumes(&self.config);
+        self.apply_output();
         self.updater.set_mode(self.config.update_mode());
         self.updater
             .set_small(self.config.settings.flag(settings::SMALL_UPDATES));
@@ -3333,6 +3340,14 @@ impl App {
         self.quick_input(input);
     }
 
+    /// 設定の音の出し方を出口に渡す。開いている出口と違えば、画面の音を開き直す（出口も新しい出し方で開く）
+    fn apply_output(&mut self) {
+        let s = &self.config.settings;
+        if output::set_output(s.audio_output(), s.audio_buffer_ms()) {
+            self.sfx.reopen();
+        }
+    }
+
     /// 設定の画面で値を決めた（ON / OFF は 1 と 0、選択肢は何番目か）
     fn config_set(&mut self, id: ItemId, v: i64) {
         match id {
@@ -3362,6 +3377,9 @@ impl App {
                 self.config.settings.set_raw(key, v);
                 if settings::VOLUMES.contains(&key) {
                     apply_volumes(&self.config);
+                }
+                if key == settings::AUDIO_OUTPUT || key == settings::AUDIO_BUFFER {
+                    self.apply_output();
                 }
                 if key == settings::SMALL_UPDATES {
                     self.updater

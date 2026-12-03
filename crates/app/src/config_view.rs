@@ -4176,6 +4176,11 @@ fn draw_preview(
             preview_mixer(c, g, cfg, at.map(|i| i + 1), (x, y, w, h));
         }
         Some(ItemId::Mixer) => preview_mixer(c, g, cfg, None, (x, y, w, h)),
+        Some(ItemId::Table(key))
+            if key == settings::AUDIO_OUTPUT || key == settings::AUDIO_BUFFER =>
+        {
+            preview_output(c, g, crate::output::output_state(), (x, y, w, h));
+        }
         Some(
             ItemId::Device(i)
             | ItemId::DeviceState(i)
@@ -4230,6 +4235,150 @@ fn draw_preview(
             preview_auto(c, g, cfg, (x, y, w, h));
         }
         _ => ui::pad_roles(c, g, x, y, w, h),
+    }
+}
+
+/// いま開いている音の出口（機器、出し方、音が鳴るまでの遅れ）
+fn preview_output(
+    c: &Canvas,
+    g: &mut Gfx,
+    state: Option<crate::output::OutputState>,
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
+    use crate::output::{Fallback, OutputMode};
+    preview_box(c, (x, y, w, h));
+    let (left, inner) = (x + 14.0, w - 28.0);
+    let cap = ui::plain(13.0, ui::MUTED);
+    ui::text(
+        c,
+        g,
+        t("Now Playing Through", "いまの出力"),
+        left,
+        y + 12.0,
+        &cap,
+        inner,
+    );
+    let Some(s) = state else {
+        ui::paragraph(
+            c,
+            g,
+            t(
+                "No sound device is open.",
+                "音の出力の機器を開けていません。",
+            ),
+            left,
+            y + 40.0,
+            inner,
+            22.0,
+            y + h - 8.0,
+            &ui::plain(15.0, ui::DIM),
+        );
+        return;
+    };
+    ui::text(
+        c,
+        g,
+        &s.device,
+        left,
+        y + 34.0,
+        &ui::bold(20.0, Color32::WHITE),
+        inner,
+    );
+    let mode = match s.mode {
+        OutputMode::Standard => t("Standard", "標準"),
+        OutputMode::LowLatency => t("Low Latency", "低遅延"),
+    };
+    ui::text(
+        c,
+        g,
+        &format!("{mode}・{}", s.format),
+        left,
+        y + 64.0,
+        &ui::plain(15.0, ui::DIM),
+        inner,
+    );
+    let label = ui::plain(15.0, ui::DIM);
+    let delay = s.latency.map(|l| l.latency_ms);
+    // 色の目安は FPS と遅延の表示の「出力」と同じ（15 / 30 ms）
+    let color = match delay {
+        Some(ms) if ms < 15.0 => ui::STRONG,
+        Some(ms) if ms < 30.0 => ui::YELLOW,
+        Some(_) => ui::ORANGE,
+        None => ui::DIM,
+    };
+    ui::text(
+        c,
+        g,
+        t("Delay Until Sound", "音が鳴るまで"),
+        left,
+        y + 98.0,
+        &label,
+        inner,
+    );
+    ui::text_right(
+        c,
+        g,
+        &delay.map_or_else(|| "-".to_owned(), |ms| format!("{ms:.1} ms")),
+        x + w - 14.0,
+        y + 92.0,
+        &ui::bold(24.0, color),
+        inner / 2.0,
+    );
+    let note = match &s.fallback {
+        Some(Fallback::Busy) => Some(t(
+            "Another app is using this device on its own, so Standard is used.",
+            "ほかのアプリがこの機器を独り占めしているので、標準で鳴らしています。",
+        )),
+        Some(Fallback::NotAllowed) => Some(t(
+            "Windows doesn't allow apps exclusive control of this device, so Standard is used. Turn it on in the device's Advanced tab under Sound settings.",
+            "Windows の設定で、この機器の独り占めが許可されていないので、標準で鳴らしています（サウンドの設定 ＞ 機器のプロパティ ＞ 詳細設定で許可できます）。",
+        )),
+        Some(Fallback::Unsupported) => Some(t(
+            "This device doesn't support Low Latency, so Standard is used.",
+            "この機器は低遅延に対応していないので、標準で鳴らしています。",
+        )),
+        Some(Fallback::NoSupport | Fallback::Failed(_)) => Some(t(
+            "Couldn't open Low Latency, so Standard is used.",
+            "低遅延で開けなかったので、標準で鳴らしています。",
+        )),
+        None => None,
+    };
+    match note {
+        Some(n) => {
+            ui::paragraph(
+                c,
+                g,
+                n,
+                left,
+                y + 134.0,
+                inner,
+                20.0,
+                y + h - 6.0,
+                &ui::plain(14.0, ui::ORANGE),
+            );
+        }
+        None => {
+            if let Some(l) = s.latency {
+                ui::text(
+                    c,
+                    g,
+                    t("Buffer", "バッファ"),
+                    left,
+                    y + 134.0,
+                    &label,
+                    inner,
+                );
+                ui::text_right(
+                    c,
+                    g,
+                    &format!("{:.1} ms", l.buffer_ms),
+                    x + w - 14.0,
+                    y + 134.0,
+                    &ui::plain(15.0, ui::DIM),
+                    inner / 2.0,
+                );
+            }
+        }
     }
 }
 
@@ -5353,7 +5502,7 @@ mod tests {
         let mut c = Config::default();
         c.settings.set_raw(settings::RISKY, 0);
         let info = info(&c);
-        for d in settings::ALL {
+        for d in settings::ALL.iter().filter(|d| settings::available(d)) {
             let found: Vec<Row> = CATS
                 .iter()
                 .filter(|cat| **cat != Cat::Fav)

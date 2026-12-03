@@ -123,6 +123,12 @@ const fn auto_lane(key: &'static str, name: Tr) -> Def {
 
 const AUTO_SECTION: Tr = tr("Auto Play", "自動で叩く");
 
+/// 音の出し方と、低遅延のときのバッファの長さ（ミリ秒。0 は自動）
+pub const AUDIO_OUTPUT: &str = "audio_output";
+pub const AUDIO_BUFFER: &str = "audio_buffer";
+
+const OUTPUT_SECTION: Tr = tr("Output", "出力");
+
 /// 早送り・巻き戻しの幅（ミリ秒）
 pub const SKIP_MS: &str = "skip_ms";
 /// 窓と画面の保存（上流の FullScreen、VSyncWait、AutoSaveResult）
@@ -198,6 +204,12 @@ macro_rules! choices {
         &[$(Choice { key: $key, label: $label }),+]
     };
 }
+
+/// 音の出し方の選び方（並びは [`crate::audio::OutputMode`] と同じ）
+const AUDIO_OUTPUT_CHOICES: &[Choice] = choices![
+    "standard" => tr("Standard", "標準"),
+    "low_latency" => tr("Low Latency", "低遅延"),
+];
 
 /// 画面の出し方（並びは [`DisplayMode`] と同じ）
 const DISPLAY_MODE_CHOICES: &[Choice] = choices![
@@ -1366,6 +1378,40 @@ pub const ALL: &[Def] = &[
         in_play: true,
     },
     Def {
+        key: AUDIO_OUTPUT,
+        group: Group::Sound,
+        section: OUTPUT_SECTION,
+        name: tr("Audio Output", "音の出し方"),
+        kind: Kind::Choice {
+            choices: AUDIO_OUTPUT_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "Low Latency: the game takes over your speakers or headphones so sounds come out sooner after you hit. While the game is open, other apps such as your browser or voice chat can't play sound.\nStandard: plays along with other apps.\nIf you only play with your drum module's own sounds, Standard is fine.",
+            "低遅延: このゲームが音の出口を独り占めして、叩いてから音が鳴るまでを短くします。ゲームを開いているあいだは、ブラウザや通話などほかのアプリの音が鳴りません。\n標準: ほかのアプリの音と一緒に鳴らします。\n電子ドラムの音源の音だけで叩くなら、標準のままで構いません。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: AUDIO_BUFFER,
+        group: Group::Sound,
+        section: OUTPUT_SECTION,
+        name: tr("Buffer Size", "バッファの長さ"),
+        kind: Kind::Number {
+            min: 0,
+            max: 20,
+            step: 1,
+            default: 0,
+            unit: tr(" ms", " ms"),
+            zero: Some(tr("Auto", "自動")),
+        },
+        desc: tr(
+            "How much sound is prepared ahead in Low Latency. Shorter means less delay. If the sound crackles or cuts out, make it longer.\nAuto: the shortest length your device allows (never below 3 ms).",
+            "低遅延のときに、先に用意しておく音の長さです。短いほど遅れが減ります。音がプツプツ途切れるときは長くします。\n自動: 機器が使える一番短い長さ（3 ms より短くはしません）。",
+        ),
+        in_play: false,
+    },
+    Def {
         key: BGM_ADJUST,
         group: Group::Timing,
         section: EMPTY,
@@ -1461,9 +1507,14 @@ pub fn def(key: &str) -> &'static Def {
         .unwrap_or_else(|| panic!("no setting named {key}"))
 }
 
-/// 分類 `group` の項目（表の並び）
+/// 分類 `group` の項目（表の並び。この OS で使えないものは除く）
 pub fn in_group(group: Group) -> impl Iterator<Item = &'static Def> {
-    ALL.iter().filter(move |d| d.group == group)
+    ALL.iter().filter(move |d| d.group == group && available(d))
+}
+
+/// この OS で使える項目か（音の出し方は Windows だけ）
+pub fn available(d: &Def) -> bool {
+    cfg!(windows) || !matches!(d.key, AUDIO_OUTPUT | AUDIO_BUFFER)
 }
 
 /// 既定の値（[`Values::raw`] と同じ形）。まとめての項目は、ほかの既定が全部同じならその値
@@ -1647,6 +1698,19 @@ impl Values {
             changed = true;
         }
         changed
+    }
+
+    /// 音の出し方
+    pub fn audio_output(&self) -> crate::output::OutputMode {
+        crate::output::OutputMode::ALL
+            .get(self.choice(AUDIO_OUTPUT))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// 低遅延のときのバッファの長さ（ミリ秒。0 は自動）
+    pub fn audio_buffer_ms(&self) -> u32 {
+        self.number(AUDIO_BUFFER).clamp(0, 20) as u32
     }
 
     /// 垂直同期
