@@ -1,4 +1,4 @@
-# 紹介サイト（https://check5004.github.io/DTXManiaST/）を GitHub Pages に出す。
+# 紹介サイト（https://dtxmaniast.tates.app/ 、GitHub の Settings → Pages の Custom domain で設定）を GitHub Pages に出す。
 # 初めて使うときは、リポジトリの Settings → Pages → Source を「GitHub Actions」にする。
 # PR では組み立てと画像の確かめだけを行い、公開は main に入ったときだけ。
 name: Pages
