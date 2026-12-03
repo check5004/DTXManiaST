@@ -132,6 +132,8 @@ pub const OUTPUT_SECTION: Tr = tr("Output", "出力");
 
 /// 早送り・巻き戻しの幅（ミリ秒）
 pub const SKIP_MS: &str = "skip_ms";
+/// ほかのウィンドウへ移ったら一時停止する
+pub const PAUSE_ON_BLUR: &str = "pause_on_blur";
 /// 窓と画面の保存（上流の FullScreen、VSyncWait、AutoSaveResult）
 pub const DISPLAY_MODE: &str = "display_mode";
 pub const VSYNC: &str = "vsync";
@@ -861,6 +863,21 @@ pub const ALL: &[Def] = &[
             "演奏中に → で先へ、← で前へ、この幅だけ飛びます（練習では区間をずらします）。\n早送りや巻き戻しをしたプレイは記録に残しません。Space か Pause キーで一時停止します。",
         ),
         in_play: true,
+    },
+    Def {
+        key: PAUSE_ON_BLUR,
+        group: Group::Play,
+        section: tr("Keys During Play", "演奏中のキー"),
+        name: tr(
+            "Pause When Switching Away",
+            "ほかのウィンドウに移ったら一時停止",
+        ),
+        kind: Kind::Toggle { default: false },
+        desc: tr(
+            "When ON, the game pauses if you switch to another window during play, such as after clicking a notification.\nPads still work while the game is in the background, so leave this OFF if you play with the window behind something else.",
+            "ON にすると、演奏中に通知をクリックするなどしてほかのウィンドウへ移ったとき、一時停止します。\nパッドはウィンドウが後ろにあっても届くので、ほかのウィンドウを前に出したまま遊ぶときは OFF のままにしてください。",
+        ),
+        in_play: false,
     },
     Def {
         key: DISPLAY_MODE,

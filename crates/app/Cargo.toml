@@ -59,6 +59,10 @@ wasapi = "0.28"
 windows = { version = "0.62", features = ["Win32_Media_Audio"] }
 audio_thread_priority = { version = "0.35", default-features = false }
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# 遊んでいる間は画面を消さないよう OS に頼む（awake.rs）。Linux は D-Bus の部品が大きいので使わない
+keepawake = "0.6"
+
 [build-dependencies]
 # Windows の exe にアプリのアイコンと版の情報を埋め込む（build.rs。Windows SDK の rc.exe を使う）
 winresource = { version = "0.1", default-features = false }

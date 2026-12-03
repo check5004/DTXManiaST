@@ -15,6 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::cache::HeadCache;
 use crate::setdef::{LEVELS, parse_set_def, split_key};
 
 /// 曲の一覧に出す譜面の拡張子。上流は .gda / .g2d / .bms / .bme も出すが、
@@ -144,6 +145,7 @@ struct State<'a> {
     songs: usize,
     stop: &'a AtomicBool,
     progress: &'a mut dyn FnMut(Progress),
+    cache: &'a mut HeadCache,
 }
 
 impl State<'_> {
@@ -161,11 +163,22 @@ impl State<'_> {
 
 /// `roots` の下を探す。`stop` が立ったら途中でやめる
 pub fn scan(roots: &[PathBuf], stop: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Library {
+    scan_with(roots, stop, progress, &mut HeadCache::new(""))
+}
+
+/// [`scan`] と同じ。譜面の頭は `cache` に覚えがあればそこから出す
+pub fn scan_with(
+    roots: &[PathBuf],
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+    cache: &mut HeadCache,
+) -> Library {
     let mut state = State {
         folders: 0,
         songs: 0,
         stop,
         progress,
+        cache,
     };
     let mut nodes = Vec::new();
     for root in roots {
@@ -242,7 +255,7 @@ fn scan_dir(dir: &Path, depth: usize, out: &mut Vec<Node>, st: &mut State) {
                 let Some(path) = resolve(dir, file) else {
                     continue;
                 };
-                let Some(head) = read_head(&path) else {
+                let Some(head) = st.cache.head(&path) else {
                     continue;
                 };
                 charts[i] = Some(SongChart {
@@ -261,7 +274,7 @@ fn scan_dir(dir: &Path, depth: usize, out: &mut Vec<Node>, st: &mut State) {
             if !is_chart(name) {
                 continue;
             }
-            let Some(head) = read_head(path) else {
+            let Some(head) = st.cache.head(path) else {
                 continue;
             };
             let mut charts: [Option<SongChart>; LEVELS] = Default::default();

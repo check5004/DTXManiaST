@@ -1,7 +1,7 @@
 //! 設定。OS の設定のフォルダ（Windows は %APPDATA%\DTXManiaST）の config.toml に置く。
 //! 読めないときは既定の値で始め、ファイルは壊さない（書くのは値を変えたときだけ）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use dtx::DrumLane;
 use engine::input::{MidiProfile, Target};
@@ -184,6 +184,9 @@ pub struct MidiDevice {
     /// これより弱い打撃は捨てる（隣のパッドにつられて鳴る弱い音を除く）。0 なら捨てない
     #[serde(skip_serializing_if = "is_zero")]
     pub min_velocity: u8,
+    /// 同じパッドがこれより短い間（ミリ秒）でもう一度届いたら捨てる（パッドの揺れで 2 回届く二度打ちを除く）。0 なら捨てない
+    #[serde(skip_serializing_if = "is_zero")]
+    pub retrigger_ms: u8,
     /// 開かない（ほかのアプリに使わせるときなど）
     #[serde(skip_serializing_if = "is_false")]
     pub disabled: bool,
@@ -430,6 +433,44 @@ impl Config {
         if let Err(e) = result {
             log::warn!("cannot save {}: {e:#}", path.display());
         }
+    }
+
+    /// 設定を入れたばかりの状態に戻したもの（設定の画面の「設定をすべて初めに戻す」）。
+    /// 曲のフォルダ、言語、パッドとキーの割り当て（MIDI の機器ごとの設定も）、選んでいた難易度、
+    /// 基礎練習の進み具合と、アプリが覚えておくこと（前のバージョン、引き継ぎを勧めたか、開発者モード、ウィンドウの位置）は残す
+    pub fn reset_settings(&self) -> Self {
+        Self {
+            song_dirs: self.song_dirs.clone(),
+            add_songs_to: self.add_songs_to.clone(),
+            language: self.language.clone(),
+            pad_notes: self.pad_notes.clone(),
+            midi_devices: self.midi_devices.clone(),
+            keys: self.keys.clone(),
+            level: self.level,
+            drill: self.drill.clone(),
+            drill_bpm: self.drill_bpm.clone(),
+            drill_today_done: self.drill_today_done.clone(),
+            last_version: self.last_version.clone(),
+            last_full_mode: self.last_full_mode.clone(),
+            import_offered: self.import_offered,
+            developer: self.developer,
+            window: self.window,
+            ..Self::default()
+        }
+    }
+
+    /// 設定を初めに戻す前の設定を残すファイル
+    pub fn before_reset_path() -> Option<PathBuf> {
+        Some(Self::dir()?.join("config.before-reset.toml"))
+    }
+
+    /// 今の設定を `path` に書く（戻す前の写し）
+    pub fn save_copy(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, toml::to_string_pretty(self)?)?;
+        Ok(())
     }
 
     /// 0.5.0 までの自動更新を OFF にしていたら、新しい版の扱いを「確かめない」にする（次に書くときに残る）
@@ -988,5 +1029,34 @@ lane = \"LP\"
                 .unwrap()
                 .contains("add_songs_to")
         );
+    }
+
+    #[test]
+    fn reset_keeps_songs_language_and_pads() {
+        let mut c = Config::first_run();
+        c.set_lang(Lang::Ja);
+        c.song_dirs = vec![PathBuf::from("songs")];
+        c.input_offset_ms = 25.0;
+        c.master_volume = 30;
+        c.keys = vec![KeyBind {
+            key: "KeyZ".to_owned(),
+            lane: "BD".to_owned(),
+        }];
+        c.midi_devices = vec![MidiDevice {
+            name: "V51".to_owned(),
+            min_velocity: 8,
+            ..MidiDevice::default()
+        }];
+        c.settings.set_raw(crate::settings::REVERSE, 1);
+        c.last_version = "0.19.0".to_owned();
+        let r = c.reset_settings();
+        assert_eq!(r.lang(), Lang::Ja);
+        assert_eq!(r.song_dirs, c.song_dirs);
+        assert_eq!(r.keys, c.keys);
+        assert_eq!(r.midi_devices, c.midi_devices);
+        assert_eq!(r.last_version, "0.19.0");
+        assert_eq!(r.input_offset_ms, 0.0);
+        assert_eq!(r.master_volume, Config::default().master_volume);
+        assert!(!r.settings.flag(crate::settings::REVERSE));
     }
 }

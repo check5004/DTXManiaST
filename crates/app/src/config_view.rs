@@ -289,6 +289,8 @@ pub enum ItemId {
     CheckStep(usize),
     DeviceChannel(usize),
     DeviceMinVelocity(usize),
+    /// 同じパッドの二度打ちを無視する間（ミリ秒）
+    DeviceRetrigger(usize),
     DeviceReset(usize),
     /// MIDI の機器を探し直す
     ReconnectMidi,
@@ -336,6 +338,8 @@ pub enum ItemId {
     Import,
     /// 引き継ぐ前の設定に戻す
     ImportUndo,
+    /// 設定をすべて初めに戻す（記録・曲のフォルダ・言語・割り当ては残す）
+    ResetSettings,
     /// 見つけた DTXMania（何番目か）を読む
     ImportSource(usize),
     /// ショートカット・exe・設定のファイルを選んで読む
@@ -1097,6 +1101,8 @@ pub struct DeviceRow {
     pub channel: u8,
     /// これより弱い打撃は捨てる（0 は捨てない）
     pub min_velocity: u8,
+    /// 同じパッドの二度打ちを無視する間（ミリ秒、0 は無視しない）
+    pub retrigger_ms: u8,
     /// 出発点から変えた割り当ての数
     pub changes: usize,
     /// 最後に届いた打撃
@@ -2127,6 +2133,23 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     ),
                 ));
             }
+            s.at(t("Reset", "初めに戻す")).push(action(
+                ItemId::ResetSettings,
+                t("Reset All Settings", "設定をすべて初めに戻す"),
+                String::new(),
+                t(
+                    "Puts every setting back to how it was when you first installed the app. Your records, song folders, language, and pad and key mappings stay as they are.\nYour current settings are kept in config.before-reset.toml.",
+                    "設定をすべて、入れたばかりの状態に戻します。記録、曲のフォルダ、言語、パッドとキーの割り当ては残ります。\n今の設定は config.before-reset.toml に残します。",
+                )
+                .to_owned(),
+                Some(
+                    t(
+                        "Reset all settings?\nYour records, song folders, language and pad mappings are kept.",
+                        "設定をすべて初めに戻しますか？\n記録、曲のフォルダ、言語、パッドの割り当ては残ります。",
+                    )
+                    .to_owned(),
+                ),
+            ));
         }
         Page::Import => import_sources(&mut s, info),
         Page::ImportItems => import_items(&mut s, info),
@@ -2287,6 +2310,19 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 Some(0),
                 Fmt::OffZero,
                 t("Ignores hits softer than this velocity. Filters out weak crosstalk from neighboring pads.", "これより弱い打撃（ベロシティ）を無視します。隣のパッドにつられて入る弱い信号（クロストーク）を防げます。").to_owned(),
+            ));
+            r.push(number(
+                ItemId::DeviceRetrigger(i),
+                t("Double Trigger Filter", "二度打ちを無視"),
+                i64::from(d.retrigger_ms),
+                (0, i64::from(crate::inputs::RETRIGGER_MAX_MS), 5),
+                Some(0),
+                Fmt::Unit(tr(" ms", " ms"), Some(tr("OFF", "OFF"))),
+                t(
+                    "Ignores a second hit on the same pad within this time. Use it if one hit sometimes counts twice. 10–20 ms is usually enough.",
+                    "同じパッドにこの時間内にもう一度届いた打撃を無視します。1 回叩いたのに 2 回と数えられることがあるときに使います。ふつうは 10〜20 ms で足ります。",
+                )
+                .to_owned(),
             ));
             r.push(action(
                 ItemId::DeviceReset(i),
@@ -4258,6 +4294,7 @@ fn draw_preview(
             | ItemId::ModelChoice(i, _)
             | ItemId::DeviceChannel(i)
             | ItemId::DeviceMinVelocity(i)
+            | ItemId::DeviceRetrigger(i)
             | ItemId::DeviceReset(i),
         ) => {
             let d = info.devices.get(i);
@@ -5324,6 +5361,7 @@ mod tests {
                     default_preset: Preset::detect("V51"),
                     channel: 0,
                     min_velocity: 0,
+                    retrigger_ms: 0,
                     changes: 0,
                     last: Some("ch10 ノート 38 ベロシティ 100 → スネア".to_owned()),
                 },
@@ -5337,6 +5375,7 @@ mod tests {
                     default_preset: Preset::GeneralMidi,
                     channel: 10,
                     min_velocity: 8,
+                    retrigger_ms: 15,
                     changes: 3,
                     last: None,
                 },
@@ -6266,6 +6305,7 @@ mod tests {
                 "機種",
                 "チャンネル",
                 "最小ベロシティ",
+                "二度打ちを無視",
                 "機種の割り当てに戻す"
             ]
         );
