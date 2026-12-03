@@ -30,6 +30,7 @@ DTXManiaST の画面の画像と効果音です。リリースのビルドでは
 - 画像生成 AI（OpenAI の GPT Image 2.6 Sunburst を OpenRouter から使用、2026-11-22〜23）で 7 枚の絵を作り、それを切り抜き・縮小して、文字を足しました。指示文・日付・費用は `tools/skin/prompts.json`、組み立ては `tools/skin/build_stage1.py`、生成は `tools/skin/generate.py` です。
 - 指示文には既存のゲームや製品の名前を入れていません。既存のキャラクターやロゴに似せないように頼んでいます。
 - 足した文字（注意書き、「ゲームが終了しました」「カテゴリー内」「Recommended」）は IPA ゴシック（IPA フォントライセンス）と Inter（SIL Open Font License）で描きました。フォントのファイルは入れていません。
+- タイトルのロゴは、2026-12-01 にアプリの名前を DTXManiaST に変えたとき、同じ指示文で名前だけを変えて描き直しました（`prompts.json` の `logo_st`）。ロゴが入る 3 ファイル（`2_background.png`、`5_preimage default.png`、段階 3 の `logo_small.png`）は `tools/skin/build_logo.py` で組み直しています。
 
 ### 絵（段階 3）
 

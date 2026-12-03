@@ -33,7 +33,7 @@ Point it at your song folder, or drop the folder on the window. Got a new song a
 </td>
 <td width="33%" valign="top">
 <b>🎛️ Made for electronic drums</b><br>
-Plug in by USB-MIDI and play. Hi-hat openness, chokes, snare rim shots and velocity are read. The keyboard works too.
+Plug in by USB-MIDI and play. Hi-hat openness, chokes, rim shots, cross-sticks and velocity are read. Splash, china and clap sounds in charts are handled too. The keyboard works too.
 </td>
 <td width="33%" valign="top">
 <b>🎯 Fair timing</b><br>
@@ -57,7 +57,7 @@ Screens laid out like DTXManiaNX v2.0, with new artwork and sounds. Everything i
 <tr>
 <td valign="top">
 <b>🥢 Drills, no song needed</b><br>
-118 short exercises with a click: timing, rudiments, accents, beats, fills, feet and more. Most take under a minute. Today's Menu builds a 5, 10 or 15 minute session for you.
+118 short exercises with a click: timing, rudiments, accents, beats, fills, feet and more, each rated Easy, Normal or Hard. Most take under a minute. Today's Menu builds a 5, 10 or 15 minute session for you.
 </td>
 <td valign="top">
 <b>🧭 Ten ways to practise a song</b><br>
@@ -112,13 +112,13 @@ Playing on the keyboard: <kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kb
 
 Song select works like DTXManiaNX v2.0: browse your folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty.
 If you played these songs in DTXManiaNX, the best results in its `score.ini` files are brought in once, so your lamps and ranks are there from the start.
-The top-left of song select shows your five best scores for the chart. Plays marked ▶ can be watched again: click one, or press <kbd>V</kbd> and choose it with the arrow keys. On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Pause a replay to see those bars as notes with your timing, and practise them from there.
+The top-left of song select shows your five best scores for the chart. Plays marked ▶ can be watched again: click one, or press <kbd>V</kbd> and choose it with the arrow keys. On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Each hit is drawn as a line that reaches the judgement line when you hit it, blue if you were early and red if late, like the timing numbers while you play. Pause a replay to see those bars as notes with your timing, and practise them from there.
 Quick Settings (<kbd>F2</kbd> or RD) also has the metronome, and **This Song's Records**: your practice time over the last four weeks, and your best and how far you've come on each song.
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/shots/result.jpg" alt="Result screen: rank A and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel with a histogram of early and late hits and a suggested offset, and a Weak Measures panel.">
+<img src="docs/readme/shots/result.jpg" alt="Result screen: rank S and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel with a histogram of early and late hits and a suggested offset, and a Weak Measures panel.">
 <br><sub>The result screen, with your timing and a suggested offset.</sub>
 </td>
 <td width="50%" valign="top">
@@ -139,8 +139,6 @@ Press <kbd>P</kbd> on song select or the result screen to open the practice menu
 - **Clear the top step** and the section is marked as cleared. When you later play the whole song and that part is no longer weak, the result says so.
 - Slowing down keeps the pitch of the music. Timing windows stay in real milliseconds, so slow laps are not easier to judge.
 - **Other modes.** Change the **Mode** row in the practice menu to play only your part, alternate with a demo, build the section up bar by bar, let the music drop out for two bars at a time, hide some notes (the hidden part is shown as a dark band with a ?, and the notes come back after two missed bars), tour several weak spots or fills, or use Wait Mode, where the song waits for the right pad.
-
-**Drills** on the title screen are short exercises that don't need a song: 118 of them in ten groups, from single strokes and paradiddles to shuffles, odd meters and gap clicks that test your inner clock. Each run counts you in, gets faster step by step and ends on its own, then shows your timing for each hand. On drums with velocity, accent drills also show whether your accents stood out, compared with your own normal strokes (it never fails you for it). Pick a mode (Speed Up, Limit Test, Endurance, Eyes Off, Call and Response) or let **Today's Menu** choose a 5, 10 or 15 minute set.
 
 <table>
 <tr>
@@ -165,6 +163,10 @@ Press <kbd>P</kbd> on song select or the result screen to open the practice menu
 </tr>
 </table>
 
+**Drills** on the title screen are short exercises that don't need a song: 118 of them in ten groups, from single strokes and paradiddles to shuffles, odd meters and gap clicks that test your inner clock. Each group lists its drills from Easy (★☆☆) to Hard (★★★), and every drill says in one line what it's for. Each run counts you in, gets faster step by step and ends on its own, then shows your timing for each hand. On drums with velocity, accent drills also show whether your accents stood out, compared with your own normal strokes (it never fails you for it). Your best is shown as the fastest tempo you got through without a miss. Pick a mode (Speed Up, Limit Test, Endurance, Eyes Off, Call and Response) or let **Today's Menu** choose a 5, 10 or 15 minute set. If you're new, it starts you on Easy drills and brings in harder ones as you clear them.
+
+<p align="center"><img src="docs/readme/shots/drills.jpg" width="800" alt="Drills: ten groups on the left, the drills of the Rudiments group in the middle, each with one to three stars, and on the right the Paradiddle pattern with R and L for each hand and accent marks, the mode and lead hand to choose, the tempo steps from 70 to 100 BPM and a Start button."><br><sub>Drills: pick a group, then a drill. The stars show how hard it is.</sub></p>
+
 ## Timing you can trust
 
 <p align="center"><img src="docs/readme/timing.svg" width="960" alt="Timing is measured, not guessed. Judging per screen frame can add up to 16.7 ms of error at 60 fps. DTXManiaST stamps each MIDI hit when it arrives and compares it with the audio playback position."></p>
@@ -183,10 +185,14 @@ Your drum hits are timestamped the moment they arrive and compared with where th
 
 - Each MIDI device keeps its own settings: on or off, model, channel, minimum velocity and pad mapping. Models are mapped from the makers' official documents; ones not yet tested on a real kit are marked BETA ([supported models](docs/drum-models.md)). If you own one, **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match.
 - **Map pads by hitting them.** The app names each lane in turn and you hit the pad for it.
-- Hi-hat openness (CC4), cymbal chokes and the snare's head, rim and cross-stick are read. Rim shots are marked on the snare notes of charts that use rim sounds.
+- Hi-hat openness (CC4), cymbal chokes and the snare's head, rim and cross-stick are read.
+- **Rim shots and cross-sticks.** DTX has no rim lane, so the game looks at the names of the chart's snare sounds (and, if the name doesn't say, at the sound itself). Cross-sticks get a stick drawn across the note, rim shots get marks on both ends, and a small label tells you when you hit the head or the other kind instead. It never changes your judgement. If your kit has no cross-stick, turn on **Rim OK on Cross Sticks**.
+- **Splash, china, cowbell, clap and more.** Charts often put these on a regular lane, so the game spots them by their sound names. Splash, china and cowbell are yours to play, on the pad of their lane or one you assign (an extra cymbal works well for splash and china). Claps, tambourines and shakers play by themselves. When a song has them, the loading screen lists what it found and lets you choose for each. Turn on **Don't Ask Next Time** to skip the question.
 - Left bass drum for twin pedals, with four ways to show it.
 - **Roland V71, V51 and V31:** choose a drum kit for each song in Quick Settings. The module switches to it while the song loads and goes back when you return to song select. Choosing a kit plays a short beat on the module so you can hear it.
 - A volume mixer for the whole game, the music, your hit sounds, the metronome and sound effects.
+
+<p align="center"><img src="docs/readme/shots/special-sounds.jpg" width="720" alt="Loading screen of a song with special sounds: a panel lists Splash (8 in LC, Play), Cowbell (12 in RD, Play) and Clap (6 in SD, Auto), a Don't Ask Next Time switch and a Start with These Settings button."><br><sub>Before a song with splash, cowbell or clap sounds, choose which ones you play.</sub></p>
 
 ## Updates
 

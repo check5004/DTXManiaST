@@ -86,11 +86,32 @@ fn draw_text(c: &Canvas, g: &mut Gfx, s: &str, x: f32, y: f32, px: f32, color: C
     }
 }
 
-/// 右をそろえて描く
-fn draw_text_right(c: &Canvas, g: &mut Gfx, s: &str, right: f32, y: f32, px: f32, color: Color32) {
+/// 右をそろえて描く。描いた幅を返す
+fn draw_text_right(
+    c: &Canvas,
+    g: &mut Gfx,
+    s: &str,
+    right: f32,
+    y: f32,
+    px: f32,
+    color: Color32,
+) -> f32 {
     let style = Style::edged(px, color, Color32::BLACK, (px / 12.0).max(1.0));
-    if let Some(t) = g.texts.get(s, &style) {
-        t.draw(c, right - t.w, y, 1.0, 1.0);
+    match g.texts.get(s, &style) {
+        Some(t) => {
+            t.draw(c, right - t.w, y, 1.0, 1.0);
+            t.w
+        }
+        None => 0.0,
+    }
+}
+
+/// 幅 `room` に収まる文字の大きさ（`px` で入らなければ小さくする。横には潰さない）
+fn fit_px(g: &mut Gfx, s: &str, px: f32, room: f32) -> f32 {
+    let style = Style::edged(px, Color32::WHITE, Color32::BLACK, (px / 12.0).max(1.0));
+    match g.texts.get(s, &style) {
+        Some(t) if t.w > room && room > 0.0 => (px * room / t.w).floor().max(10.0),
+        _ => px,
     }
 }
 
@@ -398,18 +419,21 @@ pub fn draw_result(c: &Canvas, g: &mut Gfx, o: &Outcome) {
         t("Suggested", "おすすめ")
     };
     let hw = draw_text(c, g, head, bx + 10.0, by + 11.0, 13.0, orange);
+    // パッドの印（FT を 2 回）と、キーボードの O
+    let hint = tf!("FT ×2 / O: {hint}", "FT ×2 / O：{hint}");
+    let hint_w = draw_text_right(c, g, &hint, bx + bw - 10.0, by + 11.0, 13.0, white);
+    // 補正の文は右の案内に重ねない（日本語は長いので、入らなければ文字を小さくする）
+    let lx = bx + 18.0 + hw;
+    let px = fit_px(g, &label, 15.0, bx + bw - 20.0 - hint_w - lx);
     draw_text(
         c,
         g,
         &label,
-        bx + 18.0 + hw,
-        by + 10.0,
-        15.0,
+        lx,
+        by + 10.0 + (15.0 - px) / 2.0,
+        px,
         Color32::WHITE,
     );
-    // パッドの印（FT を 2 回）と、キーボードの O
-    let hint = tf!("FT ×2 / O: {hint}", "FT ×2 / O：{hint}");
-    draw_text_right(c, g, &hint, bx + bw - 10.0, by + 11.0, 13.0, white);
 }
 
 /// 小数 1 桁の符号つきのミリ秒
