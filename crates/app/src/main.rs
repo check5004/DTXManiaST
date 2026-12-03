@@ -53,6 +53,7 @@ mod module_kits;
 mod module_link;
 mod module_probe;
 mod movie;
+mod note_colors;
 mod nx_import;
 mod pad_guard;
 mod perf;

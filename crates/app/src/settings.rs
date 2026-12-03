@@ -182,6 +182,8 @@ pub const LBD_GRAPHICS: &str = "lbd_graphics";
 pub const RIM_GRAPHICS: &str = "rim_graphics";
 /// スプラッシュ・チャイナの音符の札（[`crate::sound_kinds`]）
 pub const CYMBAL_TAGS: &str = "cymbal_tags";
+/// 音符の色（[`crate::note_colors`]）
+pub const NOTE_COLORS: &str = "note_colors";
 /// 自動で鳴らす特殊な音（クラップなど）の音符を出すか
 pub const AUTO_SOUND_NOTES: &str = "auto_sound_notes";
 /// スネアの音符を違う所で叩いたら、判定の下に札を出す
@@ -350,6 +352,13 @@ const LANE_TYPE_CHOICES: &[Choice] = choices![
 const RD_POSITION_CHOICES: &[Choice] = choices![
     "right" => tr("CY RD (RD at far right)", "CY RD（右端が RD）"),
     "left_of_cy" => tr("RD CY (CY at far right)", "RD CY（右端が CY）"),
+];
+
+/// 音符の色（並びは [`crate::note_colors::NotePalette::from_choice`] と同じ）
+const NOTE_COLORS_CHOICES: &[Choice] = choices![
+    "standard" => tr("Standard", "標準"),
+    "red_green" => tr("Red-Green Friendly", "赤と緑を見分けやすく"),
+    "blue_yellow" => tr("Blue-Yellow Friendly", "青と黄を見分けやすく"),
 ];
 
 /// 上流 `eHHOGraphics.Drums`
@@ -1007,6 +1016,16 @@ pub const ALL: &[Def] = &[
         tr(
             "Whether the ride lane sits at the far right or to the left of the cymbal (CY).",
             "ライドシンバルのレーンを右端に置くか、シンバル（CY）の左に置くか。",
+        ),
+    ),
+    view_choice(
+        NOTE_COLORS,
+        VIEW_ORDER,
+        tr("Note Colors", "音符の色"),
+        NOTE_COLORS_CHOICES,
+        tr(
+            "Changes some note colors so neighboring lanes are easier to tell apart.\nRed-Green Friendly: HT white, FT blue, CY light blue. Blue-Yellow Friendly: RD white, FT purple, CY teal.\nPads and lane flashes keep their colors.",
+            "となりのレーンの音符を見分けやすいよう、いくつかの音符の色を変えます。\n赤と緑を見分けやすく: HT を白、FT を青、CY を水色に。青と黄を見分けやすく: RD を白、FT を紫、CY を青緑に。\nパッドやレーンの光の色は変わりません。",
         ),
     ),
     view_choice(
