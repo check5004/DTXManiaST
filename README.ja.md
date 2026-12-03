@@ -307,7 +307,7 @@ Windows 版なら再生できます。Windows の Media Foundation を使って�
 <details>
 <summary><b>設定や記録はどこに保存されますか？</b></summary>
 
-Windows では `%APPDATA%\DTXManiaST` に保存されます（設定の `config.toml`、チップ 1 つ 1 つまで残るプレイ記録の `records.sqlite`、ログの `dtxmaniast.log`）。アップデートや再インストールをしても消えません。起動したときに 1 日 1 回（とアップデートの後）、記録と設定を同じフォルダの `backups` に写し、新しいほうから 10 個残します。設定の「全般」の「バックアップから戻す」でその時に戻せ、「記録と設定を書き出す」「読み込む」で ZIP 1 つにまとめて別の PC へ移せます。DTXmaniaNXT という名前だったころから使っている場合は、初めて起動したときに `%APPDATA%\DTXmaniaNXT` のフォルダが中身ごと `DTXManiaST` に名前を変えて引き継がれます。アンインストールは Windows の「設定」→「アプリ」から行えます。このときも設定と記録は残ります。
+Windows では `%APPDATA%\DTXManiaST` に保存されます（設定の `config.toml`、チップ 1 つ 1 つまで残るプレイ記録の `records.sqlite`、ログの `dtxmaniast.log`）。アップデートや再インストールをしても消えません。起動したときに 1 日 1 回（とアップデートの後）、記録と設定を同じフォルダの `backups` に写し、新しいほうから 10 個残します。設定の「全般」の「バックアップから戻す」でその時に戻せ、「記録と設定を書き出す」「読み込む」で ZIP 1 つにまとめて別の PC へ移せます。同じ所の「記録の置き場所」で、記録とバックアップを OneDrive や別のドライブのフォルダに移せます。DTXmaniaNXT という名前だったころから使っている場合は、初めて起動したときに `%APPDATA%\DTXmaniaNXT` のフォルダが中身ごと `DTXManiaST` に名前を変えて引き継がれます。アンインストールは Windows の「設定」→「アプリ」から行えます。このときも設定と記録は残ります。
 </details>
 
 <details>

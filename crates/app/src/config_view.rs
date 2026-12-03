@@ -350,6 +350,10 @@ pub enum ItemId {
     Backups,
     /// バックアップ（新しい順の何番目か）の記録と設定に戻す（再起動して入れ替える）
     RestoreBackup(usize),
+    /// 記録の置き場所を選ぶ（フォルダを選ぶと、記録を移して起動し直す）
+    RecordsFolder,
+    /// 記録の置き場所を既定の場所に戻す
+    RecordsFolderDefault,
     /// 前のバージョンに戻す一覧へ
     Versions,
     /// 一覧の何番目のバージョンに戻す（ダウンロードし終えたら起動し直して入れ替える）
@@ -2112,6 +2116,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                         .to_owned(),
                 ),
             ));
+            records_folder_rows(r);
             r.push(page_row(
                 ItemId::Backups,
                 t("Restore from Backup", "バックアップから戻す"),
@@ -2765,6 +2770,58 @@ fn backup_rows(s: &mut Sections, info: &ConfigInfo<'_>) {
             )
             .to_owned(),
             None,
+        ));
+    }
+}
+
+/// 「記録の置き場所」の行（変えていれば「既定の場所に戻す」も）
+fn records_folder_rows(r: &mut Vec<Row>) {
+    let dir = crate::app_dirs::data().unwrap_or_default();
+    let chosen = crate::app_dirs::data_is_chosen();
+    // 一覧には短く（フォルダの名前 2 つ分）
+    let short = if chosen {
+        let parts: Vec<_> = dir
+            .components()
+            .rev()
+            .take(2)
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        parts
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(std::path::MAIN_SEPARATOR_STR)
+    } else {
+        t("Default", "既定の場所").to_owned()
+    };
+    r.push(action(
+        ItemId::RecordsFolder,
+        t("Records Location", "記録の置き場所"),
+        short,
+        tf!(
+            "The folder for your play records and backups. Choose a folder (OneDrive, another drive…) to move them there; the game restarts.\nIn a OneDrive folder your records survive even if this PC breaks. Don't play on two PCs with the same folder at the same time.\nNow: {}",
+            "遊んだ記録とバックアップを置くフォルダです。決定でフォルダ（OneDrive や別のドライブなど）を選ぶと、記録をそこへ移して起動し直します。\nOneDrive のフォルダにしておくと、PC が壊れても記録が残ります。同じフォルダを 2 台の PC で同時に使わないでください。\n今の場所: {}",
+            dir.display()
+        ),
+        None,
+    ));
+    if chosen {
+        r.push(action(
+            ItemId::RecordsFolderDefault,
+            t("Move Records Back to Default", "記録を既定の場所に戻す"),
+            String::new(),
+            tf!(
+                "Moves your play records and backups back to the default folder, then restarts the game.\nDefault: {}",
+                "遊んだ記録とバックアップを既定のフォルダに戻して、起動し直します。\n既定の場所: {}",
+                crate::app_dirs::default_data().unwrap_or_default().display()
+            ),
+            Some(
+                t(
+                    "Move your records back to the default folder and restart?",
+                    "記録を既定の場所に戻して、起動し直しますか？",
+                )
+                .to_owned(),
+            ),
         ));
     }
 }
@@ -6241,7 +6298,11 @@ mod tests {
         let app = rows(Page::Cat(Cat::App), &with);
         let b = find(&app, ItemId::Backups);
         assert_eq!(app[b].value, "2 個・最新 12/03 09:00");
-        for id in [ItemId::ExportRecords, ItemId::ImportRecords] {
+        for id in [
+            ItemId::ExportRecords,
+            ItemId::ImportRecords,
+            ItemId::RecordsFolder,
+        ] {
             find(&app, id);
         }
         let list = rows(Page::Backups, &with);

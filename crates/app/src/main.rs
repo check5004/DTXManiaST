@@ -777,6 +777,8 @@ const DOUBLE_HIT_US: i64 = 500_000;
 
 impl App {
     fn new(arg: Option<PathBuf>) -> Self {
+        // 前回、記録の置き場所を変えるよう選んでいたら、記録を開く前に移す
+        let moved = app_dirs::apply_move();
         // 前回、記録と設定を戻すよう選んでいたら、設定を読む前に戻す
         let restored = backup::apply_pending();
         let mut config = Config::load();
@@ -834,14 +836,8 @@ impl App {
             config,
             history,
             pending,
-            // 記録と設定を戻して起動し直したら、タイトルで知らせる
-            message: restored.map(|_| {
-                t(
-                    "Records and settings restored. Your previous ones are in the backups.",
-                    "記録と設定を戻しました。戻す前の分もバックアップにあります。",
-                )
-                .to_owned()
-            }),
+            // 記録を移したり戻したりして起動し直したら、タイトルで知らせる
+            message: startup_message(moved, restored.is_some()),
             menu_inputs,
             keys,
             pedals: Vec::new(),
@@ -1311,6 +1307,45 @@ impl App {
             return;
         }
         // 入れ替える更新を落としてあれば、更新を入れたあと Velopack が起動し直す
+        if self.updater.request_restart().is_none() {
+            self.relaunch = true;
+        }
+        self.quit = true;
+    }
+
+    /// 記録の置き場所を選ぶ。選んだフォルダの中の DTXManiaST に移す（選んだのがそのフォルダなら、そこに）
+    fn choose_records_folder(&mut self) {
+        let Some(picked) = ui::pick_folder(t(
+            "Choose Where to Keep Your Records",
+            "記録を置くフォルダを選ぶ",
+        )) else {
+            return;
+        };
+        let dest = if picked.file_name().is_some_and(|n| n == app_dirs::NAME) {
+            picked
+        } else {
+            picked.join(app_dirs::NAME)
+        };
+        if app_dirs::data().is_some_and(|d| d == dest) {
+            self.config_toast(
+                t(
+                    "Your records are already there",
+                    "記録はもうそのフォルダにあります",
+                )
+                .to_owned(),
+            );
+            return;
+        }
+        self.move_records(Some(&dest));
+    }
+
+    /// 記録を `dest`（None なら既定の場所）へ移すよう頼んで、起動し直す
+    fn move_records(&mut self, dest: Option<&Path>) {
+        if let Err(e) = app_dirs::request_move(dest) {
+            log::warn!("cannot ask to move the records: {e:#}");
+            self.config_toast(tf!("Could not move: {e:#}", "移せませんでした: {e:#}"));
+            return;
+        }
         if self.updater.request_restart().is_none() {
             self.relaunch = true;
         }
@@ -2763,6 +2798,8 @@ impl App {
     }
 
     fn title_decide(&mut self) {
+        // 起動したときの知らせ（記録を移した・戻したなど）は、タイトルから先へ進んだら消す
+        self.message = None;
         match self.title.decide() {
             Some(TitleItem::GameStart) => {
                 // 上流と同じく、GAME START の音が無ければ決定の音
@@ -3801,6 +3838,8 @@ impl App {
                     self.restore_from(&dir);
                 }
             }
+            ItemId::RecordsFolder => self.choose_records_folder(),
+            ItemId::RecordsFolderDefault => self.move_records(None),
             ItemId::VersionsReload => self.rollback.load(),
             ItemId::Rollback(i) => {
                 if !self.rollback.download(i)
@@ -5813,6 +5852,44 @@ fn run() -> Result<()> {
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// 起動したときにタイトルで知らせること（記録を移した・戻した、記録の置き場所が見つからない）
+fn startup_message(moved: Option<app_dirs::Moved>, restored: bool) -> Option<String> {
+    if let Some(m) = moved {
+        return Some(match m {
+            app_dirs::Moved::Copied(dir) => tf!(
+                "Your records were moved to {}",
+                "記録を {} に移しました",
+                dir.display()
+            ),
+            app_dirs::Moved::UsedExisting(dir) => tf!(
+                "Now using the records already in {}. The ones in the old place are left as they were.",
+                "{} にあった記録を使います。前の場所の記録はそのまま残しています。",
+                dir.display()
+            ),
+            app_dirs::Moved::Failed(e) => tf!(
+                "Couldn't move your records ({e}). They're still in the same place.",
+                "記録を移せませんでした（{e}）。今までの場所のままです。"
+            ),
+        });
+    }
+    if restored {
+        return Some(
+            t(
+                "Records and settings restored. Your previous ones are in the backups.",
+                "記録と設定を戻しました。戻す前の分もバックアップにあります。",
+            )
+            .to_owned(),
+        );
+    }
+    app_dirs::missing_data().map(|dir| {
+        tf!(
+            "Your records folder ({}) wasn't found, so records are kept in the default folder for now.",
+            "記録の置き場所（{}）が見つからないため、今は既定の場所に記録しています。",
+            dir.display()
+        )
+    })
 }
 
 /// このアプリをもう一度起動する（記録と設定を戻すとき）
