@@ -3008,8 +3008,8 @@ impl App {
         }
     }
 
-    /// 確かめた結果を送る（フォームが無ければクリップボードへ）。
-    /// 本文が長くてもフォームの欄に入らないときに備えて、どちらでもクリップボードにも入れておく
+    /// 確かめた結果を、結果を入れたフォームをブラウザで開いて送ってもらう。
+    /// ブラウザを開けないときや、フォームの欄に入りきらないときに備えて、クリップボードにも入れておく
     fn send_check(&mut self, port: usize) {
         let Some(check) = self.model_check.as_ref().filter(|c| c.port == port) else {
             return;
@@ -3018,30 +3018,23 @@ impl App {
         if let Err(e) = &copied {
             log::warn!("could not copy the check result: {e}");
         }
-        let text = match model_check::form_url(check) {
-            Some(url) => match editor::open_url(&url) {
-                Ok(editor::Opened::Recently) => return,
-                Ok(_) => t(
-                    "Opened the form in your browser. Check it and press Submit.",
-                    "ブラウザでフォームを開きました。中身を見てから「送信」を押してください",
-                ),
-                Err(e) => {
-                    log::warn!("could not open a browser: {e}");
-                    if copied.is_ok() {
-                        t(
-                            "Couldn't open a browser, so the result was copied to the clipboard",
-                            "ブラウザを開けなかったので、結果をクリップボードにコピーしました",
-                        )
-                    } else {
-                        t("Couldn't open a browser", "ブラウザを開けませんでした")
-                    }
-                }
-            },
-            None if copied.is_ok() => t(
-                "Copied the result to the clipboard",
-                "結果をクリップボードにコピーしました",
+        let text = match editor::open_url(&model_check::form_url(check)) {
+            Ok(editor::Opened::Recently) => return,
+            Ok(_) => t(
+                "Opened the form in your browser. Check it and press Submit.",
+                "ブラウザでフォームを開きました。中身を見てから「送信」を押してください",
             ),
-            None => t("Couldn't copy the result", "結果をコピーできませんでした"),
+            Err(e) => {
+                log::warn!("could not open a browser: {e}");
+                if copied.is_ok() {
+                    t(
+                        "Couldn't open a browser, so the result was copied to the clipboard",
+                        "ブラウザを開けなかったので、結果をクリップボードにコピーしました",
+                    )
+                } else {
+                    t("Couldn't open a browser", "ブラウザを開けませんでした")
+                }
+            }
         };
         self.config_toast(text.to_owned());
     }

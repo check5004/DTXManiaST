@@ -106,7 +106,7 @@ Plug in your kit by USB-MIDI before starting and it's found automatically. The s
 
 - **Settings for each kit.** Every MIDI device keeps its own settings: on or off, model, channel, minimum velocity, double trigger filter and pad mapping. A kit and a pad controller can stay plugged in together.
 - **Models from Roland, YAMAHA, Alesis, EFNOTE, Millenium, Simmons and GEWA**, mapped from the makers' official documents ([supported models](docs/drum-models.md)). Models not yet tried on a real kit are marked BETA.
-- **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match. If you own a BETA model, sharing the result in an [issue](https://github.com/check5004/DTXManiaST/issues) helps take the mark off.
+- **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match. If you own a BETA model, **Send the Result** opens a short form with the result filled in (no sign-in needed). It helps take the mark off.
 - **Assign by Hitting.** The game names each lane in turn and you hit the pad for it.
 - **A drum kit for each song on Roland V71, V51 and V31.** Choose a kit in Quick Settings and the module switches to it while the song loads, then goes back when you return to song select. Choosing a kit plays a short beat on the module so you can hear it.
 - **Left bass drum** for twin pedals, with four ways to show it, and a **mixer** for the whole game, the music, your hit sounds, the metronome and sound effects.
