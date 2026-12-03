@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DTXManiaST – 電子ドラムで DTX 譜面を叩けるドラムゲーム兼練習ソフト</title>
+<meta name="description" content="DTXManiaST は、DTX 譜面で遊べるドラム専用の無料のゲーム兼練習ソフトです。ファンが個人で作っている非公式のもので、電子ドラムを USB-MIDI でつないで叩き、何度もミスする小節を見つけて練習できます。Windows 版のほか、macOS 版・Linux 版もあります。">
+<link rel="canonical" href="https://check5004.github.io/DTXManiaST/ja/">
+<link rel="alternate" hreflang="en" href="https://check5004.github.io/DTXManiaST/">
+<link rel="alternate" hreflang="ja" href="https://check5004.github.io/DTXManiaST/ja/">
+<link rel="alternate" hreflang="x-default" href="https://check5004.github.io/DTXManiaST/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="DTXManiaST – 電子ドラムで DTX 譜面を叩く">
+<meta property="og:description" content="DTX 譜面で遊べる、ドラム専用の無料のゲーム兼練習ソフト。ファンが作っている非公式のもので、電子ドラム向けです。">
+<meta property="og:url" content="https://check5004.github.io/DTXManiaST/ja/">
+<meta property="og:image" content="https://check5004.github.io/DTXManiaST/ja/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "DTXManiaST",
+  "applicationCategory": "GameApplication",
+  "operatingSystem": "Windows, macOS, Linux",
+  "description": "DTX 譜面で遊べる、ドラム専用の無料のゲーム兼練習ソフト。ファンが作っている非公式のもので、電子ドラム向けです。",
+  "url": "https://check5004.github.io/DTXManiaST/ja/",
+  "downloadUrl": "https://github.com/check5004/DTXManiaST/releases/latest",
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "JPY"},
+  "inLanguage": ["ja", "en"]
+}
+</script>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <nav class="lang"><a href="../" hreflang="en" lang="en">English</a> · <b>日本語</b></nav>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>DTXManiaST</h1>
+    <p class="lead">電子ドラムで DTX 譜面を叩いて、苦手なフレーズを集中練習。</p>
+    <p>DTXMania の曲の形式である <strong>DTX 譜面</strong>で遊べる、ドラム専用の無料のゲーム兼練習ソフトです。DTXMania のファンが個人で作っている、非公式のサイドプロジェクトです。</p>
+    <p class="cta">
+      <a class="button" href="https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe">Windows 版をダウンロード（無料）</a>
+      <a class="button ghost" href="https://github.com/check5004/DTXManiaST/blob/main/README.ja.md">GitHub で見る</a>
+    </p>
+    <p class="small">対応 OS は Windows（64bit）。macOS 版・Linux 版も<a href="https://github.com/check5004/DTXManiaST/releases/latest">リリースページ</a>にありますが、今のところ自動テストで確かめているだけです。1.0 になるまではベータ版です。</p>
+    <figure>
+      <img src="../img/play.ja.gif" width="1280" height="720" alt="演奏画面。10 色のレーンをチップが判定ラインへ流れてきて、叩くたびに PERFECT や GREAT が表示され、コンボが伸びていく">
+      <figcaption>画像用に用意したデモ曲をプレイしているところ。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>このソフトについて</h2>
+    <p>ドラムだけに絞り、電子ドラムで遊ぶことと、何度もミスする小節を見つけて練習することの 2 つに力を入れています。</p>
+    <p>DTX 形式を生んだ FROM さんの DTXMania、limyz さんと fisyher さんの DTXManiaNX、画面の配置のお手本にさせてもらった BocuD さんの DTXManiaNX v2.0 と、20 年以上にわたる DTXMania のコミュニティの積み重ねがあって、このソフトがあります。これらの開発者とは関係のない非公式のもので、取って代わるつもりもありません。ギターやベース、スキンの差し替え、ASIO での音の出力など、DTXManiaNX にあってこのソフトに無いものはたくさんあります。そうした遊び方をしたいときは、DTXManiaNX を使ってください。</p>
+  </section>
+
+  <section>
+    <h2>特長</h2>
+    <div class="pillars">
+      <article>
+        <h3>🥁 電子ドラムで遊ぶための作り</h3>
+        <p>USB-MIDI でつなげば、すぐに叩けます。</p>
+        <ul>
+          <li>機器ごとに設定でき、Roland・YAMAHA・Alesis・EFNOTE・Millenium・Simmons・GEWA の機種の割り当ても用意</li>
+          <li>ハイハットのペダル、シンバルのチョーク、リム、クロススティック、ベロシティを読み取る</li>
+          <li>メニューも全部パッドで操作できる</li>
+          <li>叩いた瞬間の時刻で判定</li>
+        </ul>
+      </article>
+      <article>
+        <h3>🔁 苦手なところを練習</h3>
+        <p>叩いたチップは 1 つずつ記録しています。</p>
+        <ul>
+          <li>曲を叩くたびに、苦手な小節とフレーズが分かる</li>
+          <li>その区間を遅めのテンポから 100 % までループ</li>
+          <li>曲の練習のやり方は 10 種類</li>
+          <li>曲を使わない基礎練習が 118 種類</li>
+        </ul>
+      </article>
+      <article>
+        <h3>✏️ 譜面を自分で作る</h3>
+        <p>同じ作者の、ブラウザで使える無料の譜面エディタ <a href="https://check5004.github.io/dtx-mania-web-editor/">DTX Web Editor</a> で。</p>
+        <ul>
+          <li>ループやスロー再生で耳コピ</li>
+          <li>原曲のドラムの打点を見つけて並べてくれる</li>
+          <li>保存すればそのまま遊べる曲フォルダに</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <h2>画面</h2>
+    <div class="shots">
+      <figure><img src="../img/practice-menu.ja.jpg" width="1280" height="720" loading="lazy" alt="練習メニュー。苦手な所が譜面の絵で並び、よくミスする音に印が付く"><figcaption>練習メニュー。苦手な所が譜面の絵で分かります。</figcaption></figure>
+      <figure><img src="../img/result-analysis.ja.jpg" width="1280" height="720" loading="lazy" alt="リザルトの 2 ページ目。全小節をミスの多さで塗り分けた帯と、苦手なフレーズの一覧"><figcaption>曲のあとに、苦手な小節とフレーズが分かります。</figcaption></figure>
+      <figure><img src="../img/drills.ja.jpg" width="1280" height="720" loading="lazy" alt="基礎練習。10 の分類と ★ の付いた練習の一覧、パラディドルの譜面とテンポの段"><figcaption>曲を使わず、クリックに合わせて基礎練習。</figcaption></figure>
+      <figure><img src="../img/special-sounds.ja.jpg" width="1280" height="720" loading="lazy" alt="読み込み画面。スプラッシュ・カウベル・クラップを、叩くか自動かで選べる"><figcaption>スプラッシュやカウベル、クラップのどれを叩くか選べます。</figcaption></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>はじめかた</h2>
+    <ol class="steps">
+      <li><strong>インストール</strong>　<a href="https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe">DTXManiaST-Setup.exe</a> をダウンロードして実行します。管理者権限は要りません。まだコード署名をしていないため、「Windows によって PC が保護されました」と出たら「詳細情報」→「実行」と進んでください。初めは英語の画面なので、Config →「General」→「Language」で「日本語」を選びます。</li>
+      <li><strong>曲を追加</strong>　タイトル画面の Config から DTX 譜面の入ったフォルダを追加するか、フォルダをウィンドウにドロップします。</li>
+      <li><strong>電子ドラムをつないで遊ぶ</strong>　起動前に電子ドラムを USB-MIDI でつないでおきます。電子ドラムがなくても、キーボードで遊べます。</li>
+    </ol>
+    <p>操作方法やよくある質問は、<a href="https://github.com/check5004/DTXManiaST/blob/main/README.ja.md">GitHub の README</a> にあります。</p>
+  </section>
+
+  <section>
+    <h2>クレジットと権利</h2>
+    <p>DTXManiaST はファンが作っている非公式のソフトで、DTXMania・DTXManiaNX の開発者の方々とは関係がなく、公認も受けていません。DTXManiaST についての質問や不具合は、それぞれの開発者ではなく<a href="https://github.com/check5004/DTXManiaST/issues">こちらの Issue</a> へお寄せください。ソースコードは Rust で新しく書いたもので MIT ライセンス、スキンはこのソフトのために作った絵と音です（CC BY 4.0。ボイスの VOICEVOX:春日部つむぎ を除く）。詳しいクレジット、DTXMania と派生版の一覧、権利のくわしい扱いは <a href="https://github.com/check5004/DTXManiaST/blob/main/README.ja.md#クレジットと権利">README</a> をご覧ください。</p>
+  </section>
+</main>
+
+<footer>
+  <p><a href="https://github.com/check5004/DTXManiaST">GitHub</a> · <a href="https://github.com/check5004/DTXManiaST/releases">リリース</a> · <a href="https://github.com/check5004/DTXManiaST/issues">Issue</a> · <a href="https://check5004.github.io/dtx-mania-web-editor/">DTX Web Editor</a></p>
+</footer>
+</body>
+</html>
