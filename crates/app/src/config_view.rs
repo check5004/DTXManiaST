@@ -217,6 +217,8 @@ pub enum Page {
     ImportItems,
     /// 起動したときに取ったバックアップの一覧（選ぶとその時の記録と設定に戻す）
     Backups,
+    /// 前のバージョンに戻す（GitHub のリリースから戻せるバージョンの一覧）
+    Versions,
 }
 
 /// 値を変えられる設定（`Config` の欄）
@@ -348,6 +350,12 @@ pub enum ItemId {
     Backups,
     /// バックアップ（新しい順の何番目か）の記録と設定に戻す（再起動して入れ替える）
     RestoreBackup(usize),
+    /// 前のバージョンに戻す一覧へ
+    Versions,
+    /// 一覧の何番目のバージョンに戻す（ダウンロードし終えたら起動し直して入れ替える）
+    Rollback(usize),
+    /// 戻せるバージョンを読めなかったので、もう一度読む（読んでいる間の行も同じ）
+    VersionsReload,
     /// 見つけた DTXMania（何番目か）を読む
     ImportSource(usize),
     /// ショートカット・exe・設定のファイルを選んで読む
@@ -1148,6 +1156,8 @@ pub struct ConfigInfo<'a> {
     pub song_kinds: &'a [KindCount],
     /// 起動したときに取ったバックアップ（新しい順。設定の画面だけ）
     pub backups: &'a [crate::backup::Item],
+    /// 前のバージョンに戻す係（Setup.exe で入れたときだけ。設定の画面だけ）
+    pub rollback: Option<&'a crate::rollback::Rollback>,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -2011,6 +2021,9 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at("").push(value_row(Setting::Update, c));
             s.table(Group::App, v);
             s.at("").push(check_update_row(&info.update));
+            if let Some(rb) = info.rollback {
+                s.at("").push(versions_row(rb));
+            }
             s.at(" ").push(action(
                 ItemId::OpenCredits,
                 t("Credits", "クレジット"),
@@ -2138,6 +2151,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
         }
         Page::Import => import_sources(&mut s, info),
         Page::Backups => backup_rows(&mut s, info),
+        Page::Versions => version_rows(&mut s, info),
         Page::ImportItems => import_items(&mut s, info),
         Page::Lanes => {
             s.at("").push(Row {
@@ -2755,6 +2769,135 @@ fn backup_rows(s: &mut Sections, info: &ConfigInfo<'_>) {
     }
 }
 
+/// 全般の「前のバージョンに戻す」の行（開くと一覧を読む）
+fn versions_row(rb: &crate::rollback::Rollback) -> Row {
+    use crate::rollback::State;
+    let value = match rb.state() {
+        State::Downloading { version, percent } => {
+            tf!("{version} · {percent}%", "{version}・{percent}%")
+        }
+        State::Ready(version) => version.clone(),
+        _ => String::new(),
+    };
+    page_row(
+        ItemId::Versions,
+        t("Roll Back to an Earlier Version", "前のバージョンに戻す"),
+        Page::Versions,
+        value,
+        tf!(
+            "If a new version doesn't work well for you, you can go back to an earlier one (from {} on).\nYour records and settings stay as they are.",
+            "新しいバージョンで困ったときに、前のバージョンに戻せます（{} から）。\n記録と設定はそのまま使えます。",
+            crate::rollback::OLDEST
+        ),
+    )
+}
+
+/// 前のバージョンに戻す一覧（新しい順。今のバージョンは選べない）
+fn version_rows(s: &mut Sections, info: &ConfigInfo<'_>) {
+    use crate::rollback::State;
+    let r = s.at("");
+    let Some(rb) = info.rollback else {
+        return;
+    };
+    match rb.state() {
+        State::Idle | State::Loading => {
+            r.push(row(
+                ItemId::VersionsReload,
+                t("Loading…", "読み込み中…"),
+                String::new(),
+                t(
+                    "Getting the list of versions from GitHub.",
+                    "GitHub からバージョンの一覧を読んでいます。",
+                )
+                .to_owned(),
+                Ctl::Info,
+            ));
+            return;
+        }
+        State::Failed => {
+            r.push(action(
+                ItemId::VersionsReload,
+                t("Try Again", "もう一度読み込む"),
+                t("Couldn't Load", "読み込めませんでした").to_owned(),
+                t(
+                    "Couldn't get the list of versions from GitHub. Check your internet connection, then select to try again.",
+                    "GitHub からバージョンの一覧を読み込めませんでした。インターネットにつながっているか確かめてから、決定でもう一度読み込みます。",
+                )
+                .to_owned(),
+                None,
+            ));
+            return;
+        }
+        State::Listed | State::Downloading { .. } | State::DownloadFailed(_) | State::Ready(_) => {}
+    }
+    let now = crate::version::CURRENT;
+    for (i, c) in rb.choices().iter().enumerate() {
+        // どれもベータなので、BETA の印は付けない
+        let v = c.version.as_str();
+        let size = crate::rollback::size_label(c.size);
+        if c.current {
+            r.push(row(
+                ItemId::Rollback(i),
+                v,
+                t("Current Version", "今のバージョン").to_owned(),
+                tf!(
+                    "{v} is the version you're using now.",
+                    "{v} は今使っているバージョンです。"
+                ),
+                Ctl::Info,
+            ));
+            continue;
+        }
+        let value = match rb.state() {
+            State::Downloading { version, percent } if *version == c.version => {
+                tf!("Downloading {percent}%", "ダウンロード中 {percent}%")
+            }
+            State::DownloadFailed(version) if *version == c.version => {
+                t("Download Failed", "ダウンロードに失敗しました").to_owned()
+            }
+            _ => size,
+        };
+        let newer =
+            crate::update::numbers(&c.version) > crate::update::numbers(crate::version::CURRENT);
+        let desc = if newer {
+            tf!(
+                "When the download ({}) is done, the game closes and starts {v}.\nYour records and settings stay as they are.",
+                "ダウンロード（{}）が終わると、いったん終了して {v} で起動し直します。\n記録と設定はそのまま使えます。",
+                crate::rollback::size_label(c.size)
+            )
+        } else {
+            tf!(
+                "When the download ({}) is done, the game closes and starts {v}.\nYour records and settings stay as they are (a backup is made first).\nYou'll still be told about new versions, and you decide when to update, as usual.",
+                "ダウンロード（{}）が終わると、いったん終了して {v} で起動し直します。\n記録と設定はそのまま使えます（先にバックアップを取ります）。\n戻したあとも新しいバージョンのお知らせは出ます。入れるかどうかは、いつもどおり自分で決められます。",
+                crate::rollback::size_label(c.size)
+            )
+        };
+        r.push(action(
+            ItemId::Rollback(i),
+            v,
+            value,
+            desc,
+            Some(tf!(
+                "Download {v} and switch from {now}?\nThe game restarts when the download is done.",
+                "{v} をダウンロードして、{now} から切り替えますか？\nダウンロードが終わると起動し直します。"
+            )),
+        ));
+    }
+    if !rb.choices().iter().any(|c| !c.current) {
+        r.push(row(
+            ItemId::VersionsReload,
+            t("No Earlier Versions", "戻せるバージョンはありません"),
+            String::new(),
+            tf!(
+                "You can go back to versions from v{} on, from the latest 10 releases.",
+                "最近の 10 個のリリースのうち、{} からのバージョンに戻せます。",
+                crate::rollback::OLDEST
+            ),
+            Ctl::Info,
+        ));
+    }
+}
+
 /// 一覧の題
 fn page_title(page: Page, info: &ConfigInfo<'_>) -> String {
     match page {
@@ -2779,6 +2922,7 @@ fn page_title(page: Page, info: &ConfigInfo<'_>) -> String {
         },
         Page::CheckResult(_) => t("Check Result", "確かめた結果").to_owned(),
         Page::Backups => t("Restore from Backup", "バックアップから戻す").to_owned(),
+        Page::Versions => t("Roll Back to an Earlier Version", "前のバージョンに戻す").to_owned(),
     }
 }
 
@@ -5177,6 +5321,7 @@ mod tests {
             config,
             song_kinds: &[],
             backups: &[],
+            rollback: None,
             kinds: BTreeMap::new(),
             lanes: BTreeMap::from([(
                 DrumLane::SD,
@@ -6113,6 +6258,46 @@ mod tests {
             rows(Page::Cat(Cat::App), &info(&config))[find(&app, ItemId::Backups)].value,
             "まだありません"
         );
+    }
+
+    #[test]
+    fn earlier_versions_are_listed_and_ask_before_switching() {
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        let config = Config::default();
+        let choice = |v: &str, current| crate::rollback::Choice {
+            version: v.to_owned(),
+            size: 27_897_602,
+            current,
+        };
+        let rb = crate::rollback::Rollback::listed(vec![
+            choice(crate::version::CURRENT, true),
+            choice(crate::rollback::OLDEST, false),
+        ]);
+        // Setup.exe で入れていなければ、行を出さない
+        let app = rows(Page::Cat(Cat::App), &info(&config));
+        assert!(!app.iter().any(|r| r.id == Some(ItemId::Versions)));
+        let with = ConfigInfo {
+            rollback: Some(&rb),
+            ..info(&config)
+        };
+        find(&rows(Page::Cat(Cat::App), &with), ItemId::Versions);
+        let list = rows(Page::Versions, &with);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].value, "今のバージョン");
+        assert!(matches!(list[0].ctl, Ctl::Info));
+        assert_eq!(list[1].value, "約 28 MB");
+        assert!(matches!(list[1].ctl, Ctl::Action { confirm: Some(_) }));
+        assert_eq!(list[1].id, Some(ItemId::Rollback(1)));
+        // 今のバージョンしか無ければ、そう出す
+        let only = crate::rollback::Rollback::listed(vec![choice(crate::version::CURRENT, true)]);
+        let list = rows(
+            Page::Versions,
+            &ConfigInfo {
+                rollback: Some(&only),
+                ..info(&config)
+            },
+        );
+        assert_eq!(list.last().unwrap().name, "戻せるバージョンはありません");
     }
 
     #[test]

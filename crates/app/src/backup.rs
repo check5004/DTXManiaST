@@ -50,6 +50,26 @@ pub fn on_start() -> Option<PathBuf> {
     }
 }
 
+/// 今すぐ取る（前のバージョンに戻す前など）。その日に取っていても取る。取ったらそのフォルダを返す
+pub fn take_now() -> Option<PathBuf> {
+    let data = crate::app_dirs::data()?;
+    let config = crate::app_dirs::config()?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+    match take(&data, &config, &stamp, crate::version::CURRENT) {
+        Ok(dir) => {
+            prune(&data.join(DIR), KEEP);
+            if let Some(d) = &dir {
+                log::info!("backup: {}", d.display());
+            }
+            dir
+        }
+        Err(e) => {
+            log::warn!("backup failed: {e:#}");
+            None
+        }
+    }
+}
+
 /// `data` の記録と `config` の設定を、要るなら `data\backups\<stamp>_v<version>` に写す。
 /// `stamp` は `YYYY-MM-DD_HHMMSS`（並べると古い順になる）
 fn run(data: &Path, config: &Path, stamp: &str, version: &str) -> Result<Option<PathBuf>> {

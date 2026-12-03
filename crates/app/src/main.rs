@@ -69,6 +69,7 @@ mod result_drill;
 mod result_training;
 mod result_view;
 mod rim_look;
+mod rollback;
 mod section_sound;
 mod select;
 mod settings;
@@ -524,6 +525,8 @@ struct App {
     backups: Vec<backup::Item>,
     /// 終えたあとで起動し直す（記録と設定を戻すとき）
     relaunch: bool,
+    /// 前のバージョンに戻す係（設定の「前のバージョンに戻す」を開いたときに一覧を読む）
+    rollback: rollback::Rollback,
     /// 届いた MIDI の見張り（設定の画面に出す最後の打撃と、ログ）
     monitor: MidiMonitor,
     /// MIDI の機器がつながったか外れたかを最後に調べた時刻
@@ -846,6 +849,7 @@ impl App {
             awake: awake::Awake::new(),
             backups: Vec::new(),
             relaunch: false,
+            rollback: rollback::Rollback::new(),
             monitor: MidiMonitor::default(),
             ports_checked: Instant::now(),
             last_hh_us: None,
@@ -1123,6 +1127,7 @@ impl App {
         info.import = Some(self.import.info());
         info.check = self.model_check.as_ref();
         info.backups = &self.backups;
+        info.rollback = self.rollback.supported().then_some(&self.rollback);
         config_view::rows(config_view::Page::Cat(config_view::Cat::App), &info)
             .iter()
             .position(|r| r.id == Some(id))
@@ -2811,6 +2816,38 @@ impl App {
         }
     }
 
+    /// 前のバージョンに戻す係の知らせを受け取る。一覧を開いたら読み始め、ダウンロードし終えたら
+    /// 記録と設定をバックアップしてアプリを終える（終えたあと Velopack がそのバージョンを入れて起動し直す）
+    fn poll_rollback(&mut self) {
+        if let Screen::Config(view, _) = &self.screen
+            && view.page() == config_view::Page::Versions
+            && *self.rollback.state() == rollback::State::Idle
+        {
+            self.rollback.load();
+        }
+        match self.rollback.poll() {
+            Some(rollback::Event::Ready(v)) => {
+                backup::take_now();
+                // 「自動」のままだと、戻したバージョンが終えたときに新しいバージョンを入れ直してしまう
+                if self.config.update_mode() == update::UpdateMode::Auto {
+                    self.config.set_update_mode(update::UpdateMode::Notify);
+                    self.config.save();
+                }
+                log::info!("going back to {v}");
+                self.sfx.stop_title();
+                self.applying = Some((v, Instant::now()));
+            }
+            Some(rollback::Event::Failed(v)) => {
+                let v = version::label(&v);
+                self.config_toast(tf!(
+                    "Could not download v{v}",
+                    "v{v} のダウンロードに失敗しました"
+                ));
+            }
+            None => {}
+        }
+    }
+
     /// 別のスレッドからの更新の知らせを受け取り、落とし終えたら知らせる（タイトルと演奏中は、タイトルの行だけで知らせる）
     fn poll_update(&mut self) {
         let Some(event) = self.updater.poll() else {
@@ -2871,6 +2908,7 @@ impl App {
         info.import = Some(self.import.info());
         info.check = self.model_check.as_ref();
         info.backups = &self.backups;
+        info.rollback = self.rollback.supported().then_some(&self.rollback);
         let rows = config_view::rows(view.page(), &info);
         let r = view.input(input, &rows);
         self.config_response(r);
@@ -3761,6 +3799,20 @@ impl App {
                 if let Some(b) = self.backups.get(i) {
                     let dir = b.dir.clone();
                     self.restore_from(&dir);
+                }
+            }
+            ItemId::VersionsReload => self.rollback.load(),
+            ItemId::Rollback(i) => {
+                if !self.rollback.download(i)
+                    && matches!(self.rollback.state(), rollback::State::Downloading { .. })
+                {
+                    self.config_toast(
+                        t(
+                            "Already downloading. Please wait.",
+                            "ダウンロード中です。終わるまでお待ちください",
+                        )
+                        .to_owned(),
+                    );
                 }
             }
             ItemId::ResetPads => {
@@ -4978,6 +5030,7 @@ impl App {
         self.feed_perf();
         let paused_panel = self.quick.is_some() && matches!(self.screen, Screen::Play(..));
         self.poll_update();
+        self.poll_rollback();
         self.title.set_update(self.updater.status());
         // 「更新しています」を少し見せてから閉じる（閉じたあと入れ替えて起動し直す）
         if self
@@ -5207,6 +5260,8 @@ impl App {
                 info.import = Some(self.import.info());
                 info.check = self.model_check.as_ref();
                 info.backups = &self.backups;
+                info.rollback = self.rollback.supported().then_some(&self.rollback);
+                info.rollback = self.rollback.supported().then_some(&self.rollback);
                 let rows = config_view::rows(view.page(), &info);
                 view.draw(&c, &mut self.gfx, &rows, &info);
                 if let Some(m) = &self.message {
@@ -5411,6 +5466,7 @@ fn config_info<'a>(
         check: None,
         song_kinds: &[],
         backups: &[],
+        rollback: None,
     }
 }
 
@@ -5742,7 +5798,10 @@ fn run() -> Result<()> {
     app.kits.finish();
     // 開発者メニューの道具が動いていたら、後片付け（音源の設定を戻すなど）を待ってから終える
     dev_view::shutdown(Duration::from_secs(10));
-    app.updater.apply_on_exit();
+    // 前のバージョンに戻すなら、新しいバージョンのアップデートは入れない
+    if !app.rollback.apply_on_exit() {
+        app.updater.apply_on_exit();
+    }
     let relaunch = app.relaunch;
     let error = app.startup_error.take();
     // 記録を閉じてから起動し直す（次の起動で記録を入れ替えるため）
