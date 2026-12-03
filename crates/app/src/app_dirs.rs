@@ -32,6 +32,11 @@ pub fn data() -> Option<PathBuf> {
         .clone()
 }
 
+/// 消してもかまわない覚えのフォルダ（曲の一覧の覚えなど。Windows は %LOCALAPPDATA%\DTXManiaST）
+pub fn cache() -> Option<PathBuf> {
+    dirs::cache_dir().map(|base| base.join(NAME))
+}
+
 /// ログを始める前に起きたこと（前の名前のフォルダを引き継いだなど）
 pub fn take_notes() -> Vec<String> {
     NOTES

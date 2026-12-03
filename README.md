@@ -104,7 +104,7 @@ Plug in your kit by USB-MIDI before starting and it's found automatically. The s
 
 ### Set it up for your kit
 
-- **Settings for each kit.** Every MIDI device keeps its own settings: on or off, model, channel, minimum velocity and pad mapping. A kit and a pad controller can stay plugged in together.
+- **Settings for each kit.** Every MIDI device keeps its own settings: on or off, model, channel, minimum velocity, double trigger filter and pad mapping. A kit and a pad controller can stay plugged in together.
 - **Models from Roland, YAMAHA, Alesis, EFNOTE, Millenium, Simmons and GEWA**, mapped from the makers' official documents ([supported models](docs/drum-models.md)). Models not yet tried on a real kit are marked BETA.
 - **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match. If you own a BETA model, sharing the result in an [issue](https://github.com/check5004/DTXManiaST/issues) helps take the mark off.
 - **Assign by Hitting.** The game names each lane in turn and you hit the pad for it.
@@ -306,7 +306,7 @@ On Windows, yes. They play behind the lanes, read by Windows' own Media Foundati
 <details>
 <summary><b>Where are my settings and records?</b></summary>
 
-In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmaniast.log`). Updating or reinstalling keeps them. If you used the app back when it was called DTXmaniaNXT, your `%APPDATA%\DTXmaniaNXT` folder is renamed to `DTXManiaST` the first time you start it, with everything inside. Uninstall from Windows Settings → Apps; your settings and records are left in place.
+In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmaniast.log`). Updating or reinstalling keeps them. Once a day when you start the app (and after each update), your records and settings are also copied into `backups` in the same folder, keeping the newest 10. If you used the app back when it was called DTXmaniaNXT, your `%APPDATA%\DTXmaniaNXT` folder is renamed to `DTXManiaST` the first time you start it, with everything inside. Uninstall from Windows Settings → Apps; your settings and records are left in place.
 </details>
 
 <details>
