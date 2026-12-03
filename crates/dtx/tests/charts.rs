@@ -21,6 +21,8 @@ struct Expected {
     hidden: Option<Vec<ExpectedLaneSound>>,
     /// スネアの音符の音のうち、リムの音らしいもの（省略できる）
     rim_wavs: Option<Vec<String>>,
+    /// リムの音の名前から分かる種類（`CrossStick`・`Rimshot`・`Rim`）を `#WAVzz` の番号ごとに（省略できる）
+    rim_names: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -164,6 +166,16 @@ fn shared_test_charts() {
             got.sort_unstable();
             let want: Vec<u16> = want.iter().map(|w| wav(w)).collect();
             assert_eq!(got, want, "{name}: rim wavs");
+        }
+        if let Some(want) = &expected.rim_names {
+            let got: BTreeMap<u16, String> = chart
+                .rim_names(&notes)
+                .into_iter()
+                .map(|(w, n)| (w, format!("{n:?}")))
+                .collect();
+            let want: BTreeMap<u16, String> =
+                want.iter().map(|(w, n)| (wav(w), n.clone())).collect();
+            assert_eq!(got, want, "{name}: rim names");
         }
         checked += 1;
     }

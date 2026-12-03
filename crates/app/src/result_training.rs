@@ -6,7 +6,7 @@
 
 use egui::{Color32, Stroke, StrokeKind};
 use engine::practice::{Section, SpeedPlan, SpotTally, speed_percent};
-use engine::stroke::StrokeTally;
+use engine::stroke::{StrokeCount, StrokeTally};
 use i18n::{Tr, count, t, tf, tr};
 
 use crate::band::{Band, BandData, CLEARED_COLOR};
@@ -945,24 +945,73 @@ pub fn draw_weak(c: &Canvas, g: &mut Gfx, o: &Outcome) {
     }
 }
 
-/// スネアの打ち分けの欄の高さ（線・見出し・棒 2 本・叩けなかった小節）
-const STROKES_H: f32 = 98.0;
-/// リムの棒の色（スネアのチップの黄色）
+/// スネアの打ち分けの欄の、見出しまでの高さと、棒 1 本・叩けなかった小節 1 行の高さ
+const STROKES_HEAD_H: f32 = 36.0;
+const STROKES_ROW_H: f32 = 22.0;
+/// リムショット（と分けないリム）の棒の色（スネアのチップの黄色）
 const RIM_COLOR: Color32 = Color32::from_rgb(0xFF, 0xC8, 0x28);
+/// クロススティックの棒の色
+const CROSS_COLOR: Color32 = Color32::from_rgb(0x78, 0xDC, 0xE6);
 
-/// 苦手な小節の欄の下に、スネアの打ち分け（リムの音符をリムで、普通の音符をヘッドかリムショットで叩けた数）。
+/// 苦手な小節の欄の下に、スネアの打ち分け（リムの音符を合う所で、普通の音符をヘッドかリムショットで叩けた数）。
+/// 叩いた種類だけ棒を出し、リムの音符を違う所で叩いた小節を種類ごとに書く。
 /// 欄の下の端（`limit`）に寄せる。苦手なフレーズなどで場所が無ければ 1 行にまとめる
-fn draw_strokes(c: &Canvas, g: &mut Gfx, t: &StrokeTally, x: f32, ty: f32, pw: f32, limit: f32) {
-    let top = limit - STROKES_H;
+fn draw_strokes(
+    c: &Canvas,
+    g: &mut Gfx,
+    tally: &StrokeTally,
+    x: f32,
+    ty: f32,
+    pw: f32,
+    limit: f32,
+) {
+    let rows: Vec<(&str, StrokeCount, Color32)> = [
+        (t("Rimshot", "リムショット"), tally.rimshot, RIM_COLOR),
+        (
+            t("Cross Stick", "クロススティック"),
+            tally.cross,
+            CROSS_COLOR,
+        ),
+        (t("Rim", "リム"), tally.rim, RIM_COLOR),
+    ]
+    .into_iter()
+    .filter(|r| r.1.hit > 0)
+    .chain([(t("Head", "ヘッド"), tally.head, Color32::from_gray(235))])
+    .collect();
+    let missed: Vec<String> = [
+        (&tally.cross_missed, t("Cross stick", "クロス")),
+        (&tally.rimshot_missed, t("Rimshot", "リムショット")),
+        (&tally.rim_missed, t("Rim", "リム")),
+    ]
+    .into_iter()
+    .filter(|(m, _)| !m.is_empty())
+    .map(|(m, kind)| {
+        let list = measures_text(m, 6);
+        if m.len() == 1 {
+            tf!(
+                "{kind} missed in measure {list}",
+                "{kind}で叩けなかった所: {list} 小節"
+            )
+        } else {
+            tf!(
+                "{kind} missed in measures {list}",
+                "{kind}で叩けなかった所: {list} 小節"
+            )
+        }
+    })
+    .take(2)
+    .collect();
+    let top = limit - STROKES_HEAD_H - STROKES_ROW_H * (rows.len() + missed.len()) as f32 - 4.0;
     if ty > top {
         if ty + 18.0 <= limit {
-            let line = tf!(
-                "Snare strokes   Rim {} / {}   Head {} / {}",
-                "スネアの打ち分け　リム {} / {}　ヘッド {} / {}",
-                t.rim_ok,
-                t.rim_hit,
-                t.head_ok,
-                t.head_hit
+            let counts: Vec<String> = rows
+                .iter()
+                .map(|(label, n, _)| format!("{label} {} / {}", n.ok, n.hit))
+                .collect();
+            let line = format!(
+                "{}{}",
+                t("Snare strokes   ", "スネアの打ち分け　"),
+                counts.join(t("   ", "　"))
             );
             text(c, g, &line, x + 14.0, ty, 15.0, Color32::from_gray(230));
         }
@@ -972,50 +1021,31 @@ fn draw_strokes(c: &Canvas, g: &mut Gfx, t: &StrokeTally, x: f32, ty: f32, pw: f
     text(
         c,
         g,
-        i18n::t("Snare Strokes", "スネアの打ち分け"),
+        t("Snare Strokes", "スネアの打ち分け"),
         x + 14.0,
         top + 8.0,
         17.0,
         Color32::WHITE,
     );
-    let rows = [
-        (i18n::t("Rim", "リム"), t.rim_ok, t.rim_hit, RIM_COLOR),
-        (
-            i18n::t("Head", "ヘッド"),
-            t.head_ok,
-            t.head_hit,
-            Color32::from_gray(235),
-        ),
-    ];
-    let (bx, bw) = (x + 84.0, pw - 190.0);
-    for (i, (label, ok, n, color)) in rows.into_iter().enumerate() {
-        let y = top + 36.0 + i as f32 * 22.0;
+    let (bx, bw) = (x + 140.0, pw - 246.0);
+    let mut y = top + STROKES_HEAD_H;
+    for (label, n, color) in rows {
         text(c, g, label, x + 14.0, y, 15.0, Color32::from_gray(230));
         c.fill(bx, y + 4.0, bw, 10.0, Color32::from_white_alpha(30));
-        if n > 0 {
-            c.fill(bx, y + 4.0, bw * ok as f32 / n as f32, 10.0, color);
+        if n.hit > 0 {
+            c.fill(bx, y + 4.0, bw * n.ok as f32 / n.hit as f32, 10.0, color);
         }
-        let count = if n > 0 {
-            format!("{ok} / {n}")
+        let count = if n.hit > 0 {
+            format!("{} / {}", n.ok, n.hit)
         } else {
             "-".to_owned()
         };
         text(c, g, &count, bx + bw + 12.0, y, 15.0, Color32::WHITE);
+        y += STROKES_ROW_H;
     }
-    if !t.rim_missed_measures.is_empty() {
-        let list = measures_text(&t.rim_missed_measures, 6);
-        let line = if t.rim_missed_measures.len() == 1 {
-            tf!(
-                "Rim missed in measure {list}",
-                "リムで叩けなかった所: {list} 小節"
-            )
-        } else {
-            tf!(
-                "Rim missed in measures {list}",
-                "リムで叩けなかった所: {list} 小節"
-            )
-        };
-        text(c, g, &line, x + 14.0, top + 80.0, 14.0, WEAK_COLOR);
+    for line in missed {
+        text(c, g, &line, x + 14.0, y + 2.0, 14.0, WEAK_COLOR);
+        y += STROKES_ROW_H;
     }
 }
 
