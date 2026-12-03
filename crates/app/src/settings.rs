@@ -127,7 +127,8 @@ const AUTO_SECTION: Tr = tr("Auto Play", "自動で叩く");
 pub const AUDIO_OUTPUT: &str = "audio_output";
 pub const AUDIO_BUFFER: &str = "audio_buffer";
 
-const OUTPUT_SECTION: Tr = tr("Output", "出力");
+/// 音の出し方の小見出し（音を出す機器の行もここに出す）
+pub const OUTPUT_SECTION: Tr = tr("Output", "出力");
 
 /// 早送り・巻き戻しの幅（ミリ秒）
 pub const SKIP_MS: &str = "skip_ms";

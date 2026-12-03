@@ -203,8 +203,11 @@ impl Sfx {
         }
     }
 
-    /// 出口を開き直して効果音を読み直す（音の出し方を変えたとき）。鳴らしていた音は止まる
-    pub fn reopen(&mut self) {
+    /// 出口を開き直してサンプリング周波数が変わっていたら、こちらも開き直して効果音を読み直す。鳴らしていた音は止まる
+    pub fn check_output(&mut self) {
+        if !self.out.as_ref().is_some_and(AudioOut::stale) {
+            return;
+        }
         self.section = None;
         self.preview = None;
         // 先に閉じる（ほかに使っていなければ出口も閉じ、新しい出し方で開き直す）

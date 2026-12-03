@@ -787,7 +787,6 @@ pub struct AudioOut {
     rate: u32,
     start_ms: f64,
     flags: Arc<LaneFlags>,
-    pub device_name: String,
     /// 鳴らし始めた叩いた音の時刻（出力のコールバックから）
     timings: rtrb::Consumer<HitTiming>,
 }
@@ -805,7 +804,7 @@ impl AudioOut {
     /// 音を読み終えてから `start` で鳴らし始める（読んでいるあいだに曲の頭が過ぎないように）
     pub fn open(start_ms: f64) -> Result<Self> {
         let device = Device::get()?;
-        let rate = device.rate;
+        let rate = device.rate();
         let clock = Arc::new(Mutex::new(AudioClock::new(rate, start_ms)));
         let (tx, rx) = rtrb::RingBuffer::<Command>::new(4096);
         let (timing_tx, timings) = rtrb::RingBuffer::<HitTiming>::new(256);
@@ -824,7 +823,6 @@ impl AudioOut {
             buses: bus_gains(),
             fade,
         })?;
-        let device_name = device.name.clone();
         Ok(Self {
             device,
             id,
@@ -833,7 +831,6 @@ impl AudioOut {
             rate,
             start_ms,
             flags,
-            device_name,
             timings,
         })
     }
@@ -856,6 +853,16 @@ impl AudioOut {
 
     pub fn rate(&self) -> u32 {
         self.rate
+    }
+
+    /// 出口を開き直してサンプリング周波数が変わった（読み込んだ音が違う速さで鳴るので、開き直して読み直す）
+    pub fn stale(&self) -> bool {
+        self.device.rate() != self.rate
+    }
+
+    /// 鳴らしている機器の名前
+    pub fn device_name(&self) -> String {
+        self.device.name()
     }
 
     /// ホスト時刻 `host_us` の曲の時刻

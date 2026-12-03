@@ -139,9 +139,20 @@ pub struct Config {
     /// 前回終えたときのウィンドウの位置と大きさ（全画面やボーダーレスなら、その前のウィンドウの）。次に起動したときに使う
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<Placement>,
+    /// 音を出す機器（`None` なら OS の既定の機器で、既定が変わったらついていく）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_device: Option<AudioDevicePick>,
     /// 設定の表（[`crate::settings`]）の項目の値（config.toml の `[settings]`）。書いていないものは既定
     #[serde(skip_serializing_if = "Values::is_empty")]
     pub settings: Values,
+}
+
+/// 選んだ音を出す機器（config.toml の `[audio_device]`）。ID で探し、名前は外れているときに見せる
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioDevicePick {
+    /// [`crate::output::DeviceInfo::id`]
+    pub id: String,
+    pub name: String,
 }
 
 /// パッドの割り当て 1 つ（ノート番号 → レーン）
@@ -244,6 +255,7 @@ impl Default for Config {
             language: String::new(),
             monitor: None,
             window: None,
+            audio_device: None,
             import_offered: false,
             developer: false,
             settings: Values::default(),
