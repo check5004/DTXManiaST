@@ -1,0 +1,72 @@
+/* DTXManiaST の紹介サイト。色は README の図（tools/readme/make_svgs.py）に合わせる */
+:root {
+  --bg: #0b1018;
+  --card: #121a2b;
+  --line: #263247;
+  --ink: #e8eef7;
+  --sub: #9aa8bc;
+  --cyan: #5ce1e6;
+  --magenta: #c77dff;
+  --font: "Segoe UI", "Inter", "Helvetica Neue", Arial, "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans JP", system-ui, sans-serif;
+}
+:lang(ja) {
+  --font: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans JP", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0;
+  background: radial-gradient(ellipse at 80% -10%, rgba(199, 125, 255, 0.18), transparent 55%) no-repeat, var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 17px;
+  line-height: 1.7;
+}
+a { color: var(--cyan); }
+.top, main, footer { max-width: 1040px; margin: 0 auto; padding: 0 16px; }
+.top { display: flex; justify-content: flex-end; padding-top: 14px; }
+.lang { color: var(--sub); font-size: 15px; }
+.lang b { color: var(--ink); }
+section { margin: 56px 0; }
+h1 {
+  margin: 24px 0 4px;
+  font-size: clamp(44px, 9vw, 72px);
+  line-height: 1.05;
+  letter-spacing: -1px;
+  background: linear-gradient(90deg, var(--ink) 70%, var(--magenta));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+h2 { font-size: 28px; margin: 0 0 16px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+h3 { font-size: 19px; margin: 0 0 8px; }
+.lead { font-size: clamp(20px, 3.6vw, 27px); font-weight: 700; margin: 0 0 12px; line-height: 1.4; }
+.small { color: var(--sub); font-size: 15px; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; margin: 20px 0; }
+.button {
+  display: inline-block;
+  padding: 12px 26px;
+  border-radius: 999px;
+  background: linear-gradient(120deg, var(--cyan), var(--magenta));
+  color: #06121b;
+  font-weight: 800;
+  text-decoration: none;
+}
+.button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 600; }
+.button:hover { filter: brightness(1.1); }
+figure { margin: 24px 0 0; }
+img { display: block; max-width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); }
+figcaption { color: var(--sub); font-size: 14px; margin-top: 6px; text-align: center; }
+.pillars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.pillars article { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+.pillars p { margin: 0 0 6px; }
+.pillars ul { margin: 0; padding-left: 20px; color: var(--sub); }
+.pillars li { margin: 4px 0; }
+.shots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
+.shots figure { margin: 0; }
+.steps li { margin: 8px 0; }
+footer { padding-top: 16px; padding-bottom: 40px; border-top: 1px solid var(--line); color: var(--sub); font-size: 15px; }
+@media (max-width: 760px) {
+  .pillars, .shots { grid-template-columns: 1fr; }
+  section { margin: 40px 0; }
+}

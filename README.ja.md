@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <b>日本語</b>
+  <a href="README.md">English</a> · <b>日本語</b> · <a href="https://dtxmaniast.tates.app/ja/">Web サイト</a>
 </p>
 
 <p align="center">
