@@ -46,7 +46,7 @@ text{font-family:'Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic UI','Yu 
 <text x="42" y="183" font-size="14" fill="#5CE1E6" font-weight="800" text-anchor="middle">1</text>
 <text x="66" y="184" font-size="19" fill="#E8EEF7" font-weight="800" text-anchor="start">インストール</text>
 <text x="30" y="210" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">Setup.exe を実行するだけ。</text>
-<text x="30" y="229" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">管理者権限も NX も不要です。</text>
+<text x="30" y="229" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">管理者権限は要りません。</text>
 <rect x="327" y="7" width="304" height="236" rx="16" fill="url(#bg4)" stroke="#263247"/>
 <rect x="342" y="22" width="274" height="122" rx="10" fill="#0E1522" stroke="#1F2A3D"/>
 <rect class="w5" x="328" y="8" width="302" height="234" rx="15" fill="none" stroke="#5CE1E6" stroke-width="2"/>

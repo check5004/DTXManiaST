@@ -1,6 +1,6 @@
 [package]
 name = "dtxmaniast"
-description = "DTXManiaST: native DTX drum game and practice app"
+description = "DTXManiaST: an unofficial, drums-only DTX game and practice app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
