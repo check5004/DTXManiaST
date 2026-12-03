@@ -1,12 +1,15 @@
 //! スネアのリムの絵。NX のスキン（7_chips_drums.png のスネアのチップ、7_pads.png のスネアのパッド）から、
 //! 起動してから作る（スキンの画像は変えない）。
 //!
-//! - リムの音符のチップ（設定の「リムの音符の出し方」で選ぶ 3 通り）
+//! - リムの音符のチップ（4 通り）。リムショット（と分けないリム）はいつも「両はしに印」、
+//!   クロススティックは設定の「スネアのリムの音符」で選ぶ（斜めの棒・縁だけ・白）
 //!   - 両はしに印: いつもの黄色のチップの両はしに、縦の短い棒（ドラムを横から見たときのリムの形）
 //!   - 縁だけ: 中を抜いた黄色の枠
 //!   - 白: チップの色を抜いて白く
+//!   - 斜めの棒: チップを左下から右上へ横切る白い棒（スティックを寝かせて置いた形）
 //! - リムで叩いたときに光らせる、パッドの黄色い輪
 
+use engine::stroke::Stroke;
 use image::{Rgba, RgbaImage};
 
 /// 7_chips_drums.png のスネアのチップの切り出し（左・幅・高さ。上流 `tUpdateAndDraw_Chip_Drums`）
@@ -21,24 +24,43 @@ pub const PAD_SIZE: u32 = 96;
 /// リムの音符の出し方（設定の並びと同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RimLook {
-    /// 両はしに印
-    Ears,
-    /// 縁だけ
+    /// 2 種に分け、クロススティックは斜めの棒
+    Stick,
+    /// 2 種に分け、クロススティックは縁だけ
     Hollow,
-    /// 白
+    /// 2 種に分け、クロススティックは白
     White,
-    /// 出さない（普通の音符と同じ）
+    /// 分けず、どちらも両はしに印
+    Ears,
+    /// 出さない（普通の音符と同じ。分けない）
     Off,
 }
 
 impl RimLook {
-    /// [`rim_chips`] の絵の中の左（出さないなら `None`）
-    pub fn sx(self) -> Option<f32> {
-        let i = match self {
-            Self::Ears => 0,
-            Self::Hollow => 1,
-            Self::White => 2,
-            Self::Off => return None,
+    /// 設定「スネアのリムの音符」（`rim_graphics`）の選んだ番号から
+    pub fn from_choice(i: usize) -> Self {
+        match i {
+            1 => Self::Hollow,
+            2 => Self::White,
+            3 => Self::Ears,
+            4 => Self::Off,
+            _ => Self::Stick,
+        }
+    }
+
+    /// リムショットとクロススティックに分ける
+    pub fn splits(self) -> bool {
+        matches!(self, Self::Stick | Self::Hollow | Self::White)
+    }
+
+    /// 種類 `stroke` の音符の、[`rim_chips`] の絵の中の左（普通の音符か、出さないなら `None`）
+    pub fn sx(self, stroke: Stroke) -> Option<f32> {
+        let i = match (self, stroke) {
+            (Self::Off, _) | (_, Stroke::Head) => return None,
+            (_, Stroke::Rimshot | Stroke::Rim) | (Self::Ears, Stroke::CrossStick) => 0,
+            (Self::Hollow, Stroke::CrossStick) => 1,
+            (Self::White, Stroke::CrossStick) => 2,
+            (Self::Stick, Stroke::CrossStick) => 3,
         };
         Some((i * CHIP_W) as f32)
     }
@@ -61,15 +83,51 @@ fn chip_bounds(chip: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
     b
 }
 
-/// 7_chips_drums.png から、リムの音符のチップを 3 通り横に並べた絵（64 × 3 ドット × 64 ドット）。
-/// 並びは [`RimLook::sx`]
+/// 7_chips_drums.png から、リムの音符のチップを 4 通り横に並べた絵（64 × 4 ドット × 64 ドット）。
+/// 並びは [`RimLook::sx`]（両はしに印・縁だけ・白・斜めの棒）
 pub fn rim_chips(src: RgbaImage) -> RgbaImage {
     let chip = crop(&src, SD_CHIP_SX, 0, CHIP_W, CHIP_H);
-    let mut out = RgbaImage::new(CHIP_W * 3, CHIP_H);
+    let mut out = RgbaImage::new(CHIP_W * 4, CHIP_H);
     paste(&mut out, &ears(&chip), 0);
     paste(&mut out, &hollow(&chip), CHIP_W);
     paste(&mut out, &white(&chip), CHIP_W * 2);
+    paste(&mut out, &stick(&chip), CHIP_W * 3);
     out
+}
+
+/// 斜めの棒: 元のチップを左下から右上へ横切る、黒い縁の白い棒（両はしは丸い）。まわりを白っぽくぼかして光らせる
+fn stick(chip: &RgbaImage) -> RgbaImage {
+    let Some((l, t, r, b)) = chip_bounds(chip) else {
+        return chip.clone();
+    };
+    let cy = (t + b) as f32 / 2.0;
+    let p0 = (l as f32 + 3.0, cy + 12.0);
+    let p1 = (r as f32 - 3.0, cy - 12.0);
+    let mut bar = RgbaImage::new(chip.width(), chip.height());
+    capsule(&mut bar, p0, p1, 5.0, [40, 25, 0]);
+    capsule(&mut bar, p0, p1, 3.5, [255, 250, 235]);
+    let mut out = glow(&bar, 2, [255, 240, 200]);
+    over(&mut out, chip);
+    over(&mut out, &bar);
+    out
+}
+
+/// `p0` から `p1` への、太さ `2 × r` の両はしが丸い棒を色 `rgb` で重ねる（ふちはなめらかに）
+fn capsule(img: &mut RgbaImage, p0: (f32, f32), p1: (f32, f32), r: f32, rgb: [u8; 3]) {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len2 = dx * dx + dy * dy;
+    let mut layer = RgbaImage::new(img.width(), img.height());
+    for (x, y, p) in layer.enumerate_pixels_mut() {
+        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+        let k = (((px - p0.0) * dx + (py - p0.1) * dy) / len2).clamp(0.0, 1.0);
+        let (qx, qy) = (p0.0 + k * dx, p0.1 + k * dy);
+        let d = ((px - qx).powi(2) + (py - qy).powi(2)).sqrt();
+        let a = (r + 0.5 - d).clamp(0.0, 1.0);
+        if a > 0.0 {
+            *p = Rgba([rgb[0], rgb[1], rgb[2], (a * 255.0).round() as u8]);
+        }
+    }
+    over(img, &layer);
 }
 
 /// 両はしに印: 元のチップの両はしに、上下に 11 ドットずつ伸びる幅 4 ドットの棒を足し、まわりをぼかして光らせる
@@ -266,9 +324,9 @@ mod tests {
     }
 
     #[test]
-    fn three_rim_chips_side_by_side() {
+    fn four_rim_chips_side_by_side() {
         let out = rim_chips(sheet());
-        assert_eq!(out.dimensions(), (CHIP_W * 3, CHIP_H));
+        assert_eq!(out.dimensions(), (CHIP_W * 4, CHIP_H));
         // 両はしに印: チップより上の、左の棒の所が見える
         assert!(out.get_pixel(5, 22)[3] > 200);
         assert_eq!(out.get_pixel(30, 22)[3], 0);
@@ -278,8 +336,28 @@ mod tests {
         // 白: 色が抜けて白っぽい
         let p = out.get_pixel(CHIP_W * 2 + 30, 32);
         assert!(p[2] > 220 && p[0] > 220, "{p:?}");
-        assert_eq!(RimLook::Off.sx(), None);
-        assert_eq!(RimLook::White.sx(), Some(128.0));
+        // 斜めの棒: チップより下の左はしと、上の右はしに白い棒がはみ出す。真ん中はチップの上に棒
+        let x0 = CHIP_W * 3;
+        let lo = out.get_pixel(x0 + 9, 43);
+        let hi = out.get_pixel(x0 + 55, 21);
+        assert!(lo[3] > 200 && lo[0] > 200 && lo[2] > 200, "{lo:?}");
+        assert!(hi[3] > 200 && hi[0] > 200 && hi[2] > 200, "{hi:?}");
+        assert!(out.get_pixel(x0 + 55, 43)[3] < 100);
+        let mid = out.get_pixel(x0 + 32, 32);
+        assert!(mid[2] > 200, "{mid:?}");
+    }
+
+    #[test]
+    fn each_kind_of_rim_note_has_its_chip() {
+        use Stroke::*;
+        assert_eq!(RimLook::Stick.sx(CrossStick), Some(192.0));
+        assert_eq!(RimLook::Stick.sx(Rimshot), Some(0.0));
+        assert_eq!(RimLook::Hollow.sx(CrossStick), Some(64.0));
+        assert_eq!(RimLook::White.sx(CrossStick), Some(128.0));
+        assert_eq!(RimLook::Ears.sx(Rim), Some(0.0));
+        assert_eq!(RimLook::Stick.sx(Head), None);
+        assert_eq!(RimLook::Off.sx(Rim), None);
+        assert!(RimLook::Stick.splits() && !RimLook::Ears.splits() && !RimLook::Off.splits());
     }
 
     #[test]

@@ -99,6 +99,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use dtx::DrumLane;
 use engine::input::{InputEvent, MidiMessage, MidiProfile, Normalizer, PedalHold};
+use engine::stroke::SnareRule;
 use i18n::{t, tf};
 use inputs::MidiMonitor;
 use winit::application::ApplicationHandler;
@@ -1794,6 +1795,10 @@ impl App {
             },
             metronome: v.flag(settings::METRONOME),
             retake: true,
+            snare: SnareRule {
+                split: rim_look::RimLook::from_choice(v.choice(settings::RIM_GRAPHICS)).splits(),
+                cross_rim_ok: v.flag(settings::CROSS_RIM_OK),
+            },
         }
     }
 

@@ -176,12 +176,16 @@ pub const LANE_TYPE: &str = "lane_type";
 pub const RD_POSITION: &str = "rd_position";
 pub const HHO_GRAPHICS: &str = "hho_graphics";
 pub const LBD_GRAPHICS: &str = "lbd_graphics";
-/// スネアのリムの音符の出し方
+/// スネアのリムの音符の出し方（リムショットとクロススティックに分けるかも）
 pub const RIM_GRAPHICS: &str = "rim_graphics";
 /// スプラッシュ・チャイナの音符の札（[`crate::sound_kinds`]）
 pub const CYMBAL_TAGS: &str = "cymbal_tags";
 /// 自動で鳴らす特殊な音（クラップなど）の音符を出すか
 pub const AUTO_SOUND_NOTES: &str = "auto_sound_notes";
+/// スネアの音符を違う所で叩いたら、判定の下に札を出す
+pub const STROKE_TAGS: &str = "stroke_tags";
+/// クロススティックの音符をリム（リムショット）で叩いても合っているとする
+pub const CROSS_RIM_OK: &str = "cross_rim_ok";
 /// ずれのバー（叩いた音符のずれを、判定の線の時刻を真ん中にした横の目盛りに印で出す）
 pub const HIT_ERROR_BAR: &str = "hit_error_bar";
 /// 譜面の動画（上流 `bAVIEnabled` と `nMovieAlpha`）
@@ -362,11 +366,13 @@ const LBD_GRAPHICS_CHOICES: &[Choice] = choices![
     "b" => tr("LP Lane (purple)", "LP のレーン（紫）"),
 ];
 
-/// スネアのリムの音符の出し方（並びは [`crate::rim_look::RimLook`] と同じ）
+/// スネアのリムの音符の出し方（並びは [`crate::rim_look::RimLook`] と同じ）。
+/// 前の 3 つはリムショットとクロススティックに分け、クロススティックの見た目を選ぶ
 const RIM_GRAPHICS_CHOICES: &[Choice] = choices![
-    "ears" => tr("Marks on Both Ends", "両端に印"),
-    "hollow" => tr("Outline Only", "縁だけ"),
-    "white" => tr("White", "白"),
+    "stick" => tr("Split: Stick Across", "2 種に分ける（斜めの棒）"),
+    "hollow" => tr("Split: Outline", "2 種に分ける（縁だけ）"),
+    "white" => tr("Split: White", "2 種に分ける（白）"),
+    "ears" => tr("One Kind: Marks on Ends", "まとめて両端に印"),
     "off" => tr("OFF", "区別しない"),
 ];
 
@@ -1012,10 +1018,34 @@ pub const ALL: &[Def] = &[
         tr("Snare Rim Notes", "スネアのリムの音符"),
         RIM_GRAPHICS_CHOICES,
         tr(
-            "Snare notes whose sound is named something like Rim or SideStick are shown as rim notes.\nWith OFF, they look like normal notes.",
-            "音の名前が Rim や SideStick のスネアの音符を、リムの音符として区別して表示します。\n「区別しない」にすると、普通の音符と同じ見た目になります。",
+            "Snare notes whose sound is named like Rim or SideStick are rim notes. \"Split\" tells rimshots (marks on both ends) from cross sticks by the sound's name and tone, and picks the cross-stick look.\n\"One Kind\" treats both alike; OFF makes them look like normal notes.",
+            "音の名前が Rim や SideStick のスネアの音符をリムの音符にします。「2 種に分ける」は、音の名前と響きでリムショット（両端に印）とクロススティックに分け、クロススティックの見た目を選びます。\n「まとめて」は 2 種を同じに扱い、「区別しない」は普通の音符と同じ見た目にします。",
         ),
     ),
+    Def {
+        key: STROKE_TAGS,
+        group: Group::View,
+        section: VIEW_ORDER,
+        name: tr("Wrong Stroke Alerts", "違う叩き方の知らせ"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "When you hit a snare note on the wrong spot (head, rimshot or cross stick), a small tag under the judgment shows the right one.\nThe judgment itself never changes.",
+            "スネアの音符をヘッド・リムショット・クロススティックの違う叩き方で叩いたとき、判定の下に正しい叩き方を小さく出します。\n判定は変わりません。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: CROSS_RIM_OK,
+        group: Group::View,
+        section: VIEW_ORDER,
+        name: tr("Rim OK on Cross Sticks", "クロスはリムでも可"),
+        kind: Kind::Toggle { default: false },
+        desc: tr(
+            "Counts a rimshot on a cross-stick note as correct.\nFor kits or settings that don't send cross stick (XStick off, for example).",
+            "クロススティックの音符をリムショットで叩いても合っているとします。\nクロススティックを送らない電子ドラムや設定（XStick を使わないなど）向けです。",
+        ),
+        in_play: false,
+    },
     view_choice(
         CYMBAL_TAGS,
         VIEW_ORDER,

@@ -2,7 +2,7 @@
 //! 練習（区間ループ）も同じ形で動かす。練習の時計は「始めてからの実時間」で、周ごとに音符と BGM を後ろへ足す。
 //! 基礎練習（ドリル）は型から作った譜面を、ふつうの演奏と同じ時計と判定で動かす。
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -13,7 +13,7 @@ use engine::input::{Articulation, InputEvent, MidiMessage, MidiProfile, Normaliz
 use engine::judge::{Hit, HitWindows, Judge, JudgeEvent, Judgement, LaneGroups, Tally};
 use engine::practice::{Attempt, Section, SectionTimes, SpeedPlan, place};
 use engine::practice_way::{Way, cut_span};
-use engine::stroke::{Stroke, StrokeTally};
+use engine::stroke::{SnareRule, Stroke, StrokeTally};
 use i18n::tf;
 use records::{Lap, NoteHit, SectionClear, Session, SessionKind, StrayHit};
 
@@ -167,6 +167,8 @@ pub struct Rules {
     /// 早すぎた GOOD と POOR はすぐに決めず、もっと近い打撃が来たら取り直す（[`Judge::set_retake`]）。
     /// 遊ぶときはいつも使う。前の版で遊んだ記録のリプレイは使わない（遊んだときと同じ判定にする）
     pub retake: bool,
+    /// スネアの打ち分け（リムの音符をリムショットとクロススティックに分けるかなど）
+    pub snare: SnareRule,
 }
 
 /// 叩いた音の鳴らし方（上流の HH / FT / CY Priority と Muting LP）
@@ -447,8 +449,11 @@ pub struct Play {
     pub song_offset_ms: f64,
     /// 叩いたときに譜面の音を鳴らすか（モジュールの音を使うなら切る）
     pub drum_sounds: bool,
-    /// スネアの音符の音のうち、リムの音らしいもの（その音のスネアの音符がリムの音符）
-    rim_wavs: HashSet<u16>,
+    /// スネアの音符の音のうち、リムの音らしいものと、その種類（リムショットかクロススティック。
+    /// 分けない設定ならリム）。その音のスネアの音符がリムの音符
+    rim_strokes: HashMap<u16, Stroke>,
+    /// スネアの打ち分けの決まり
+    snare_rule: SnareRule,
     /// 自動で鳴らす特殊な音（クラップなど）の音符。判定には入れず、見せ方を選べば薄く流す
     pub auto_sound_notes: Vec<dtx::DrumNote>,
     /// 自動で鳴らした特殊な音の種類（この譜面にあったもの。記録の設定に残す）
@@ -736,7 +741,12 @@ impl Play {
         // 普通の演奏は、曲を始める前に特殊な音の扱いを選び直せるよう、分ける前の音符を取っておく
         let plain = practice.is_none() && drill.is_none();
         let all_notes = (plain && !all_kinds.is_empty()).then(|| notes.clone());
-        let rim_wavs = chart.rim_wavs(&notes);
+        let rim_strokes = rim_strokes(
+            &chart,
+            &notes,
+            path.parent().unwrap_or(Path::new(".")),
+            rules.snare,
+        );
         let KindSplit {
             auto_notes: auto_kind_notes,
             notes,
@@ -893,7 +903,8 @@ impl Play {
             input_offset_ms,
             song_offset_ms: 0.0,
             drum_sounds,
-            rim_wavs,
+            rim_strokes,
+            snare_rule: rules.snare,
             auto_sound_notes: auto_kind_notes,
             auto_kinds,
             cymbal_kinds,
@@ -1990,7 +2001,7 @@ impl Play {
         if let (Some(a), Some(i), None) = (articulation, struck.took(), kind) {
             let note = &self.judge.notes()[i];
             if note.lane == DrumLane::SD
-                && let Some(want) = Stroke::of_note(self.is_rim_note(note)).wrong_for(a)
+                && let Some(want) = self.note_stroke(note).wrong_for(a, self.snare_rule)
             {
                 self.push_fx(Fx::WrongStroke { want });
             }
@@ -2052,7 +2063,20 @@ impl Play {
 
     /// レーン `lane` の音 `wav` の音符が、スネアのリムの音符か
     pub fn is_rim(&self, lane: DrumLane, wav: u16) -> bool {
-        lane == DrumLane::SD && self.rim_wavs.contains(&wav)
+        self.stroke_of(lane, wav).is_rim()
+    }
+
+    /// スネアの音符をどこで叩くか（スネアでなければヘッド）
+    pub fn note_stroke(&self, note: &dtx::DrumNote) -> Stroke {
+        self.stroke_of(note.lane, note.wav)
+    }
+
+    /// レーン `lane` の音 `wav` の音符をどこで叩くか（スネアのリムの音符でなければヘッド）
+    pub fn stroke_of(&self, lane: DrumLane, wav: u16) -> Stroke {
+        match lane {
+            DrumLane::SD => self.rim_strokes.get(&wav).copied().unwrap_or(Stroke::Head),
+            _ => Stroke::Head,
+        }
     }
 
     /// 叩くスプラッシュ・チャイナの音符がある（札を付ける）
@@ -2111,13 +2135,13 @@ impl Play {
 
     /// 譜面にスネアのリムの音符がある
     pub fn has_rim_notes(&self) -> bool {
-        !self.rim_wavs.is_empty()
+        !self.rim_strokes.is_empty()
     }
 
     /// 音符の無い所でレーン `lane` を叩いたときの音。上流と同じく、空打ちの音（0xB1〜）を決めてあればそれ、
     /// 無ければそのレーンの一番近い音符（見えない音符 0x31〜 も含む）の音。
     /// 練習は周ごとに時刻を並べ直すので、並べた音符のうち一番近いものの音にする
-    /// スネアは、ヘッドならヘッドの音符の、クロススティックならリムの音符の一番近いものの音を先にする
+    /// スネアは、叩いた所と同じ種類の音符（ヘッド・リムショット・クロススティック）の一番近いものの音を先にする
     fn stray_wav(
         &self,
         lane: DrumLane,
@@ -2130,30 +2154,38 @@ impl Play {
             return Some(w);
         }
         let want = match (lane, articulation) {
-            (DrumLane::SD, Some(Articulation::CrossStick)) if self.has_rim_notes() => {
-                Some(Stroke::Rim)
-            }
-            (DrumLane::SD, Some(Articulation::Head)) if self.has_rim_notes() => Some(Stroke::Head),
+            (DrumLane::SD, Some(a)) if self.has_rim_notes() => Some(Stroke::of_hit(a)),
             _ => None,
         };
         want.and_then(|w| self.snare_wav(w, ms))
             .or_else(|| self.lane_wav(lane, ms))
     }
 
-    /// スネアの音符のうち、種類が `stroke` で曲の時刻 `ms` に一番近いものの音
+    /// スネアの音符のうち、種類が `stroke` で曲の時刻 `ms` に一番近いものの音。
+    /// リムショットもクロススティックも、分けない設定のリムの音符でよい（無ければ、リムショットはヘッドの音）
     fn snare_wav(&self, stroke: Stroke, ms: f64) -> Option<u16> {
-        self.judge
-            .notes()
-            .iter()
-            .filter(|n| n.lane == DrumLane::SD && Stroke::of_note(self.is_rim_note(n)) == stroke)
-            .min_by(|a, b| (a.ms - ms).abs().total_cmp(&(b.ms - ms).abs()))
-            .map(|n| n.wav)
+        let nearest = |want: &dyn Fn(Stroke) -> bool| {
+            self.judge
+                .notes()
+                .iter()
+                .filter(|n| n.lane == DrumLane::SD && want(self.note_stroke(n)))
+                .min_by(|a, b| (a.ms - ms).abs().total_cmp(&(b.ms - ms).abs()))
+                .map(|n| n.wav)
+        };
+        match stroke {
+            Stroke::Head => nearest(&|s| s == Stroke::Head),
+            Stroke::Rimshot => nearest(&|s| matches!(s, Stroke::Rimshot | Stroke::Rim))
+                .or_else(|| nearest(&|s| s == Stroke::Head)),
+            Stroke::CrossStick => nearest(&|s| matches!(s, Stroke::CrossStick | Stroke::Rim)),
+            Stroke::Rim => nearest(&|s| s.is_rim()),
+        }
     }
 
     /// 叩いて音符 `note` を取ったときの音。叩いたパッドのレーン `lane` と音符のレーンが違い（叩き分けを共通にした）、
     /// パッドの音を先にする設定なら、そのパッドのレーンの一番近い音符の音（上流 `tProcessDrumHit` の P>C）。
     /// 譜面に無いレーンは、上流と同じく開いたハイハットと左シンバルを閉じたハイハット、ライドを右シンバルとして探す。
     /// スネアは叩いた所に合わせる（リムの音符をヘッドで叩いたら、一番近いヘッドの音符の音。[`Stroke::sound_for`]）。
+    /// 合う種類の音符が譜面に無ければ、その音符の音のまま。
     /// 返すのは音と、その音のレーン
     fn hit_wav(
         &self,
@@ -2166,8 +2198,8 @@ impl Play {
         if note.lane == SD
             && let Some(a) = articulation
         {
-            let stroke = Stroke::of_note(self.is_rim_note(note));
-            let want = stroke.sound_for(a);
+            let stroke = self.note_stroke(note);
+            let want = stroke.sound_for(a, self.snare_rule);
             if want != stroke {
                 return (self.snare_wav(want, ms).unwrap_or(note.wav), SD);
             }
@@ -2681,10 +2713,10 @@ impl Play {
                 continue;
             }
             if let Some(a) = h.articulation {
-                t.add(Stroke::of_note(self.is_rim_note(note)), a, note.at.measure);
+                t.add(self.note_stroke(note), a, note.at.measure, self.snare_rule);
             }
         }
-        (t.rim_hit + t.head_hit > 0).then_some(t)
+        t.any().then_some(t)
     }
 
     fn show(&mut self, events: &[JudgeEvent]) {
@@ -2772,6 +2804,46 @@ fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// スネアのリムの音符の音ごとの種類。名前でクロススティックと分からない音は、音を読んで胴鳴りの目安で分ける
+/// （[`Stroke::of_rim`]）。読めない音は名前だけで決める
+fn rim_strokes(
+    chart: &Chart,
+    notes: &[dtx::DrumNote],
+    dir: &Path,
+    rule: SnareRule,
+) -> HashMap<u16, Stroke> {
+    chart
+        .rim_names(notes)
+        .into_iter()
+        .map(|(wav, name)| {
+            let body = (rule.split && name != dtx::RimName::CrossStick)
+                .then(|| rim_body_db(chart, wav, dir))
+                .flatten();
+            let stroke = Stroke::of_rim(name, body, rule);
+            log::info!(
+                "rim sound {}: {name:?}, body {body:?} dB -> {stroke:?}",
+                chart.wav(wav).unwrap_or("?")
+            );
+            (wav, stroke)
+        })
+        .collect()
+}
+
+/// `#WAVzz` の音の胴鳴りの目安（[`engine::stroke::snare_body_db`]）
+fn rim_body_db(chart: &Chart, wav: u16, dir: &Path) -> Option<f32> {
+    const RATE: u32 = 44_100;
+    let path = dir.join(chart.wav(wav)?.replace('\\', "/"));
+    let sound = load_sound(&path, RATE).ok()?;
+    let mono: Vec<f32> = sound
+        .samples()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[l, r]| (l + r) * 0.5)
+        .collect();
+    engine::stroke::snare_body_db(&mono, RATE)
 }
 
 /// お手本の音（作った音）の番号
@@ -3192,20 +3264,25 @@ mod tests {
 
     #[test]
     fn snare_sounds_and_strokes_follow_where_you_hit() {
-        // BPM 60 で 1 小節 4000ms。スネアは 4000ms（ヘッド 01）、5000ms（リム 02）、6000ms（ヘッド 01）、
-        // 8000ms（リム 03、注釈で見分ける）
+        // BPM 60 で 1 小節 4000ms。スネアは 4000ms（ヘッド 01）、5000ms（クロス 02、37 番）、6000ms（ヘッド 01）、
+        // 7000ms（リムショット 04）、8000ms（リム 03、注釈で見分け、音が読めないのでクロス）
         let text = "#BPM 60\n#WAV01 snare.ogg\n#WAV02 Rim_37.ogg\n#WAV03 sn.ogg ;Snare Rim\n\
-                    #00112: 01020100\n#00212: 03\n";
+                    #WAV04 Snare_RimShot.ogg\n#00112: 01020104\n#00212: 03\n";
         let mut p = load_text("snare-rim", text, &Rules::default());
         assert!(p.has_rim_notes());
         let notes = p.judge.notes().to_vec();
-        let rims: Vec<bool> = notes.iter().map(|n| p.is_rim_note(n)).collect();
-        assert_eq!(rims, [false, true, false, true]);
+        let strokes: Vec<Stroke> = notes.iter().map(|n| p.note_stroke(n)).collect();
+        use Stroke::{CrossStick as X, Head as H, Rimshot as R};
+        assert_eq!(strokes, [H, X, H, R, X]);
         use Articulation::*;
-        // リムの音符をリムで叩いたらリムの音、ヘッドで叩いたら一番近いヘッドの音符の音
-        assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Rim)).0, 2);
+        // 音符に合う所で叩いたらその音、違う所なら叩いた所と同じ種類の一番近い音符の音
+        assert_eq!(
+            p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(CrossStick))
+                .0,
+            2
+        );
         assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Head)).0, 1);
-        // 普通の音符のリムショットはそのまま、クロススティックなら一番近いリムの音符の音
+        assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Rim)).0, 4);
         assert_eq!(p.hit_wav(DrumLane::SD, &notes[2], 6000.0, Some(Rim)).0, 1);
         assert_eq!(
             p.hit_wav(DrumLane::SD, &notes[2], 6000.0, Some(CrossStick)),
@@ -3215,14 +3292,21 @@ mod tests {
             p.hit_wav(DrumLane::SD, &notes[2], 7900.0, Some(CrossStick)),
             (3, DrumLane::SD)
         );
+        assert_eq!(p.hit_wav(DrumLane::SD, &notes[3], 7000.0, Some(Rim)).0, 4);
+        assert_eq!(p.hit_wav(DrumLane::SD, &notes[3], 7000.0, Some(Head)).0, 1);
+        assert_eq!(
+            p.hit_wav(DrumLane::SD, &notes[3], 7000.0, Some(CrossStick))
+                .0,
+            3
+        );
         // キーボードは譜面の音のまま
         assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, None).0, 2);
         // 空打ちも叩いた所に合わせる
         assert_eq!(p.stray_wav(DrumLane::SD, 5100.0, Some(Head)), Some(1));
         assert_eq!(p.stray_wav(DrumLane::SD, 5900.0, Some(CrossStick)), Some(2));
-        assert_eq!(p.stray_wav(DrumLane::SD, 5900.0, Some(Rim)), Some(1));
+        assert_eq!(p.stray_wav(DrumLane::SD, 5900.0, Some(Rim)), Some(4));
 
-        // 電子ドラムで叩いた音符だけを数える
+        // 電子ドラムで叩いた音符だけを種類ごとに数える
         assert_eq!(p.stroke_tally(), None);
         let hit = |n: &dtx::DrumNote, a: Option<Articulation>| {
             Some(NoteHit {
@@ -3239,10 +3323,39 @@ mod tests {
         p.note_hits[0] = hit(&notes[0], Some(Head));
         p.note_hits[1] = hit(&notes[1], Some(Head));
         p.note_hits[2] = hit(&notes[2], None);
-        p.note_hits[3] = hit(&notes[3], Some(CrossStick));
+        p.note_hits[3] = hit(&notes[3], Some(Rim));
+        p.note_hits[4] = hit(&notes[4], Some(CrossStick));
         let t = p.stroke_tally().unwrap();
-        assert_eq!((t.rim_hit, t.rim_ok, t.head_hit, t.head_ok), (2, 1, 1, 1));
-        assert_eq!(t.rim_missed_measures, vec![1]);
+        let n = |c: engine::stroke::StrokeCount| (c.hit, c.ok);
+        assert_eq!(
+            (n(t.head), n(t.rimshot), n(t.cross), n(t.rim)),
+            ((1, 1), (1, 1), (2, 1), (0, 0))
+        );
+        assert_eq!(t.cross_missed, vec![1]);
+        assert!(t.rimshot_missed.is_empty());
+
+        // クロスはリムでも可の設定なら、クロスの音符をリムで叩いても合っている（音も音符のまま）
+        let easy = Rules {
+            snare: SnareRule {
+                split: true,
+                cross_rim_ok: true,
+            },
+            ..Rules::default()
+        };
+        let p = load_text("snare-rim-easy", text, &easy);
+        assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Rim)).0, 2);
+        // 分けない設定なら、リムの音符はどれもリム（リムショットでもクロスでも合っている）
+        let one = Rules {
+            snare: SnareRule {
+                split: false,
+                cross_rim_ok: false,
+            },
+            ..Rules::default()
+        };
+        let p = load_text("snare-rim-one", text, &one);
+        let strokes: Vec<Stroke> = notes.iter().map(|n| p.note_stroke(n)).collect();
+        assert_eq!(strokes, [H, Stroke::Rim, H, Stroke::Rim, Stroke::Rim]);
+        assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Rim)).0, 2);
 
         // リムの音が無い譜面では数えない
         let plain = load_text(
