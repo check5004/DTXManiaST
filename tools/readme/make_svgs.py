@@ -154,9 +154,9 @@ def hero(lang: str) -> Svg:
         960,
         420,
         "DTXManiaST",
-        "An unofficial, fan-made drum game and practice app for DTX charts. Notes fall down ten lanes and are judged as you hit."
+        "An unofficial, fan-made drum game and practice app for DTX charts, made for electronic drums. Notes fall down ten lanes and are judged as you hit."
         if en
-        else "ファンが作っている非公式の、DTX 譜面で遊べるドラムゲーム兼練習ソフト。10 のレーンにチップが流れてきて、叩くと判定が出る。",
+        else "ファンが作っている非公式の、電子ドラムで DTX 譜面を叩けるドラムゲーム兼練習ソフト。10 のレーンにチップが流れてきて、叩くと判定が出る。",
     )
     card_bg(s, glow=("0.82", "0.35", MAGENTA))
     # 題
@@ -167,17 +167,17 @@ def hero(lang: str) -> Svg:
     )
     s.add(f'<text x="52" y="122" font-size="58" font-weight="800" fill="{INK}" letter-spacing="-1">DTXMania<tspan fill="url(#{gid})">ST</tspan></text>')
     if en:
-        s.add(text(54, 160, "Play DTX drum charts.", 25, INK, 700))
+        s.add(text(54, 160, "Play DTX charts on your e-drums.", 25, INK, 700))
         s.add(text(54, 192, "Practice the parts you miss.", 25, INK, 700))
-        s.add(text(54, 226, "An unofficial, fan-made practice app. Drums only.", 15, SUB))
-        s.add(text(54, 248, "Made for electronic drums. Windows first, macOS and Linux too.", 15, SUB))
-        tags = [("E-drums (MIDI)", CYAN), ("Practice mode", GREEN), ("Timing tools", YELLOW), ("Free", MAGENTA)]
+        s.add(text(54, 226, "An unofficial, fan-made app. Drums only.", 15, SUB))
+        s.add(text(54, 248, "Windows first, macOS and Linux too.", 15, SUB))
+        tags = [("E-drums (MIDI)", CYAN), ("Practice mode", GREEN), ("Drills", YELLOW), ("Free", MAGENTA)]
     else:
-        s.add(text(54, 160, "DTX 譜面で遊んで、", 25, INK, 700))
+        s.add(text(54, 160, "電子ドラムで DTX 譜面を叩いて、", 25, INK, 700))
         s.add(text(54, 192, "苦手なフレーズを集中練習。", 25, INK, 700))
-        s.add(text(54, 226, "ファンが作っている非公式の練習ソフト。ドラム専用です。", 15, SUB))
-        s.add(text(54, 248, "電子ドラム向け。Windows 版のほか、macOS・Linux 版もあります。", 15, SUB))
-        tags = [("電子ドラム（MIDI）", CYAN), ("練習モード", GREEN), ("タイミング調整", YELLOW), ("無料", MAGENTA)]
+        s.add(text(54, 226, "ファンが作っている非公式のソフト。ドラム専用です。", 15, SUB))
+        s.add(text(54, 248, "Windows 版のほか、macOS・Linux 版もあります。", 15, SUB))
+        tags = [("電子ドラム（MIDI）", CYAN), ("練習モード", GREEN), ("基礎練習", YELLOW), ("無料", MAGENTA)]
     x = 52
     for label, col in tags:
         x += pill(s, x, 274, label, col) + 10

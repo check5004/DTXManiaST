@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/readme/hero.svg" width="960" alt="DTXManiaST: play DTX drum charts and practice the parts you miss. An unofficial, fan-made practice app, drums only. Made for electronic drums. Windows first, macOS and Linux too.">
+  <img src="docs/readme/hero.svg" width="960" alt="DTXManiaST: play DTX charts on your electronic drums and practice the parts you miss. An unofficial, fan-made app, drums only. Windows first, macOS and Linux too.">
 </p>
 
 <p align="center">
@@ -11,10 +11,9 @@
 </p>
 
 <p align="center">
-  A free, drums-only game and practice app for <b>DTX charts</b>, the song format of DTXMania.<br>
-  Windows (64-bit). macOS (Apple silicon) and Linux (x86_64) builds are on the <a href="https://github.com/check5004/DTXManiaST/releases/latest">releases page</a>, but so far they have only been checked by automated tests, not on a real Mac or Linux PC.<br>
-  <b>Beta:</b> it's a beta until version 1.0, so things may still change. Bug reports and feedback are welcome in <a href="https://github.com/check5004/DTXManiaST/issues">issues</a>.<br>
-  <sub>In English and Japanese. Formerly called DTXmaniaNXT.</sub>
+  A free, drums-only game and practice app for <b>DTX charts</b>, the song format of DTXMania, for Windows (64-bit).<br>
+  The macOS and Linux builds on the <a href="https://github.com/check5004/DTXManiaST/releases/latest">releases page</a> have only been checked by automated tests so far.<br>
+  <sub>It's a beta until version 1.0, so things may still change. Feedback is welcome in <a href="https://github.com/check5004/DTXManiaST/issues">issues</a>. Formerly called DTXmaniaNXT.</sub>
 </p>
 
 <p align="center">
@@ -25,7 +24,7 @@
 
 ## About this project
 
-DTXManiaST is an unofficial side project made by a DTXMania fan. It only does drums, and it's built around practice: finding the bars you keep missing and working on them.
+DTXManiaST is an unofficial side project made by a DTXMania fan. It only does drums, and it's built around two things: playing on electronic drums, and practice that finds the bars you keep missing.
 
 It exists thanks to more than twenty years of work by the DTXMania community: DTXMania by FROM (where the DTX format began), DTXManiaNX by limyz and fisyher, and DTXManiaNX v2.0 by BocuD, whose screen layout this app follows. DTXManiaST isn't affiliated with them, and it isn't meant to replace their games. DTXManiaNX does a lot that this app doesn't, such as guitar and bass, custom skins and ASIO audio, so if that's what you're after, play DTXManiaNX. More in [Credits and rights](#credits-and-rights).
 
@@ -33,45 +32,39 @@ It exists thanks to more than twenty years of work by the DTXMania community: DT
 
 <table>
 <tr>
-<td width="33%" valign="top">
-<b>🥁 Plays your DTX songs</b><br>
-Point it at your song folder, or drop the folder on the window. Got a new song as a zip? Drop the zip and it's added and selected. <code>set.def</code>, <code>box.def</code>, WAV / OGG / MP3 and old XA sounds all work.
-</td>
-<td width="33%" valign="top">
-<b>🎛️ Made for electronic drums</b><br>
-Plug in by USB-MIDI and play. Hi-hat openness, chokes, rim shots, cross-sticks and velocity are read. Splash, china and clap sounds in charts are handled too. The keyboard works too.
-</td>
-<td width="33%" valign="top">
-<b>🎯 Judged on arrival</b><br>
-Each hit is timestamped when it arrives and judged against where the music is playing.
-</td>
+<th width="33%">🥁 Made for electronic drums</th>
+<th width="33%">🔁 Practice the parts you miss</th>
+<th width="33%">✏️ Make your own charts</th>
 </tr>
 <tr>
 <td valign="top">
-<b>🔁 Practice mode</b><br>
-Loop a few bars and climb 70 → 80 → 90 → 100 %. It shows the exact beat you keep missing.
+Plug in your kit by USB-MIDI and play.
+<ul>
+<li>Settings for each kit, with models from seven makers</li>
+<li>Reads the hi-hat pedal, chokes, rim shots, cross-sticks and velocity</li>
+<li>Every menu works from the pads</li>
+<li>Hits are timed the moment they arrive</li>
+</ul>
+<a href="#made-for-electronic-drums">More about e-drums</a>
 </td>
 <td valign="top">
-<b>📈 Finds your weak spots</b><br>
-Every note you play is recorded. The result screen shows your weak bars, weak phrases and timing habits.
+Every note you play is recorded.
+<ul>
+<li>Your weak bars and phrases after every song</li>
+<li>Loop them from a slower speed up to 100 %</li>
+<li>Ten ways to practice a song</li>
+<li>118 drills that need no song</li>
+</ul>
+<a href="#practice-the-parts-you-miss">More about practice</a>
 </td>
 <td valign="top">
-<b>🖼️ Familiar screens</b><br>
-The screen layout follows BocuD's DTXManiaNX v2.0, drawn with artwork and sounds made for this app. They're built in, so there's nothing else to install.
-</td>
-</tr>
-<tr>
-<td valign="top">
-<b>🥢 Drills, no song needed</b><br>
-118 short exercises with a click: timing, rudiments, accents, beats, fills, feet and more, each rated Easy, Normal or Hard. Most take under a minute. Today's Menu builds a 5, 10 or 15 minute session for you.
-</td>
-<td valign="top">
-<b>🧭 Ten ways to practise a song</b><br>
-Besides climbing the speed steps: part practice, watch then play, build up, song break, hidden notes, a weak spot tour, fills only, transitions, and a wait mode that holds the song until you hit the right pad.
-</td>
-<td valign="top">
-<b>🎬 Replays and records</b><br>
-Watch any past play again, from the result screen or the score ranking on song select. Your practice time and progress for each song are a press away.
+With DTX Web Editor, a free chart editor in your browser by the same author.
+<ul>
+<li>Transcribe by ear, with loops and slow playback</li>
+<li>Drum hits found in the original song for you</li>
+<li>Saves a song folder you can play right away</li>
+</ul>
+<a href="#make-your-own-charts">More about the editor</a>
 </td>
 </tr>
 </table>
@@ -100,51 +93,67 @@ Watch any past play again, from the result screen or the score ranking on song s
 | Quit the song (while playing) | <kbd>Esc</kbd> twice | |
 | Back out of a song you started by mistake | <kbd>Esc</kbd> twice | LC twice before the first note |
 
-The game is built for people who keep tapping their kit between songs:
+Playing on the keyboard: <kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> are LC, HH, LP, SD, HT, BD, LT, FT, CY and RD, and <kbd>Q</kbd> is the open hi-hat. While playing, <kbd>↑</kbd> <kbd>↓</kbd> change the scroll speed, <kbd>R</kbd> restarts and <kbd>←</kbd> <kbd>→</kbd> skip back and forward. <kbd>F11</kbd> or <kbd>Alt</kbd>+<kbd>Enter</kbd> toggles full screen, <kbd>F9</kbd> shows the frame rate and latency, and <kbd>F12</kbd> saves a screenshot. Mashing <kbd>Esc</kbd> goes back one screen at a time and stops there, so it never quits the game.
+</details>
+
+## Made for electronic drums
+
+<p align="center"><img src="docs/readme/devices.svg" width="960" alt="Every drum kit keeps its own settings: an e-drum module with the Roland preset on channel 10, a pad controller with custom notes, and the keyboard, all feeding the same ten lanes."></p>
+
+Plug in your kit by USB-MIDI before starting and it's found automatically. The settings are built around real kits, and you can run the whole game from your pads.
+
+### Set it up for your kit
+
+- **Settings for each kit.** Every MIDI device keeps its own settings: on or off, model, channel, minimum velocity and pad mapping. A kit and a pad controller can stay plugged in together.
+- **Models from Roland, YAMAHA, Alesis, EFNOTE, Millenium, Simmons and GEWA**, mapped from the makers' official documents ([supported models](docs/drum-models.md)). Models not yet tried on a real kit are marked BETA.
+- **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match. If you own a BETA model, sharing the result in an [issue](https://github.com/check5004/DTXManiaST/issues) helps take the mark off.
+- **Assign by Hitting.** The game names each lane in turn and you hit the pad for it.
+- **A drum kit for each song on Roland V71, V51 and V31.** Choose a kit in Quick Settings and the module switches to it while the song loads, then goes back when you return to song select. Choosing a kit plays a short beat on the module so you can hear it.
+- **Left bass drum** for twin pedals, with four ways to show it, and a **mixer** for the whole game, the music, your hit sounds, the metronome and sound effects.
+
+### Read the way you play
+
+- **Hi-hat.** How far the pedal is pressed (CC4) is read. A half-open hit counts for both closed and open notes, closing the hi-hat cuts its ring, and the pedal on screen stays down while you hold it.
+- **Cymbal chokes.** Grab a cymbal and its sound stops.
+- **Rim shots and cross-sticks.** DTX has no rim lane, so the game looks at the names of the chart's snare sounds (and, if the name doesn't say, at the sound itself). Cross-sticks get a stick drawn across the note, rim shots get marks on both ends, and a small label tells you when you hit the other way. It never changes your judgement. If your kit has no cross-stick, turn on **Rim OK on Cross Sticks**.
+- **Splash, china, cowbell, clap and more.** Charts often put these on a regular lane, so the game spots them by their sound names. Play splash, china and cowbell on their lane's pad or on a pad you assign (an extra cymbal works well). Claps, tambourines and shakers play by themselves. When a song has them, the loading screen lets you choose for each.
+- **Stray hits.** If a hit lands far too early, like the soft hi-hat some modules send when you press the pedal, a hit closer to the note can still take it.
+- **Velocity.** Accent drills show whether your accents stood out, compared with your own normal strokes.
+
+<p align="center"><img src="docs/readme/shots/special-sounds.jpg" width="720" alt="Loading screen of a song with special sounds: a panel lists Splash (8 in LC, Play), Cowbell (12 in RD, Play) and Clap (6 in SD, Auto), a Don't Ask Next Time switch and a Start with These Settings button."><br><sub>Before a song with splash, cowbell or clap sounds, choose which ones you play.</sub></p>
+
+### Run it from your kit
+
+Every menu works from the pads: HT and LT move, CY chooses and LC goes back (all of them are under **Controls** above). The game is also made for people who keep tapping their kit between songs:
 
 - The foot pedals (BD, LP) never control menus.
 - Right after the screen changes, pads do nothing for a moment. If you keep hitting, they wait until you stop.
-- Things that are a hassle to undo need the same pad twice in a row, then a confirmation (CY for yes, LC for no). On the result screen that is SD (play again), RD (practice), HH (replay) and FT (offset). The drill menu's HH and RD and the replay's RD work the same way. Keyboard shortcuts work right away.
-- Mashing <kbd>Esc</kbd> goes back one screen at a time and stops there, so it never quits the game.
+- Things that are a hassle to undo, like playing again or starting practice from the result screen, need the same pad twice in a row and then a confirmation (CY for yes, LC for no). Keyboard shortcuts work right away.
 
-Playing on the keyboard: <kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> are LC, HH, LP, SD, HT, BD, LT, FT, CY and RD, and <kbd>Q</kbd> is the open hi-hat. While playing, <kbd>↑</kbd> <kbd>↓</kbd> change the scroll speed, <kbd>R</kbd> restarts and <kbd>←</kbd> <kbd>→</kbd> skip back and forward. <kbd>F11</kbd> or <kbd>Alt</kbd>+<kbd>Enter</kbd> toggles full screen, <kbd>F9</kbd> shows the frame rate and latency, and <kbd>F12</kbd> saves a screenshot.
-</details>
+### Timing and latency
 
-## Play
+<p align="center"><img src="docs/readme/timing.svg" width="960" alt="Judged by when the hit arrives: each MIDI hit gets a timestamp on arrival and is compared with the audio playback position."></p>
 
-<p align="center">
-  <img src="docs/readme/shots/select.gif" width="720" alt="Song select: the song list scrolls smoothly, each song with a lamp in the colour of the cleared difficulty, and the panel under the jacket shows the rank and achievement for each difficulty.">
-</p>
+Your drum hits are timestamped the moment they arrive and compared with where the song actually is in the audio, so the window size and frame rate don't change your judgements.
 
-Song select follows the DTXManiaNX v2.0 layout: browse your folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty.
-If you played these songs in DTXManiaNX, the best results in its `score.ini` files are read once, so your lamps and ranks show up here too.
-The top-left of song select shows your five best scores for the chart. Plays marked ▶ can be watched again: click one, or press <kbd>V</kbd> and choose it with the arrow keys. On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Each hit is drawn as a line that reaches the judgement line when you hit it, blue if you were early and red if late, like the timing numbers while you play. Pause a replay to see those bars as notes with your timing, and practise them from there.
-Quick Settings (<kbd>F2</kbd> or RD) also has the metronome, and **This Song's Records**: your practice time over the last four weeks, and your best and how far you've come on each song.
+<p align="center"><img src="docs/readme/hit-error.svg" width="960" alt="A hit error bar: early on the left, late on the right, coloured bands for the judgement windows, a tick for each hit and a marker for the average of the last 20 hits."></p>
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/readme/shots/result.jpg" alt="Result screen: rank S and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel with a histogram of early and late hits and a suggested offset, and a Weak Measures panel.">
-<br><sub>The result screen, with your timing and a suggested offset.</sub>
-</td>
-<td width="50%" valign="top">
-<img src="docs/readme/shots/result-analysis.jpg" alt="Second page of the result: a bar of all measures coloured from green to red by how often they were missed, and the weakest phrases with a Practice button each.">
-<br><sub>Page 2: your weak bars and phrases, one press away from practice.</sub>
-</td>
-</tr>
-</table>
+- **Hit error bar.** While you play, a small bar under the score shows each hit as early or late. It never covers the lanes.
+- **Offsets.** One offset for your whole setup (for audio and MIDI latency), plus one per song for charts whose music is a little off.
+- **Suggested offset.** The result screen works out an offset from your recent plays. Hit FT twice and confirm with CY (or press <kbd>O</kbd>) to use it.
+- <kbd>F9</kbd> shows the frame rate and how long it takes from a hit to its sound.
 
 ## Practice the parts you miss
 
 <p align="center"><img src="docs/readme/practice.svg" width="960" alt="Climb the steps to clear: four laps per step at 70, 80, 90 and 100 percent. A map of the section marks beats missed once in yellow and twice in red. Missing the same beat twice means try that step again, and two tries again in a row drop one step."></p>
 
-Press <kbd>P</kbd> on song select or the result screen to open the practice menu (on drums: RD twice and then CY on the result screen, or RD then CY on song select). It lists your weak spots from past plays. Each one comes with a picture of its notes, and the notes you often miss are marked, so you can see which phrase it is, not just a bar number. The selected spot also plays on a loop so you can hear it, starting a bar early with the same count-in as practice. Pick one, or choose your own bars, and start. The section loops with a count-in and a metronome, from a slower speed up to your target. When you finish, you are back in the practice menu with the next weak spot selected.
+Every note you play is recorded, so the game knows where you slip. Press <kbd>P</kbd> on song select or the result screen to open the practice menu (on drums: RD then CY on song select, or RD twice then CY on the result screen). It lists your weak spots from past plays, each drawn as notes with the ones you often miss marked, and plays the selected one on a loop so you can hear it. Pick one, or choose your own bars, and start.
 
-- **One step is 4 laps.** If you don't miss the same beat twice, you move up to the next speed without stopping.
+- **Climb the speed steps.** The section loops with a count-in and a metronome, from a slower speed up to your target. One step is 4 laps. If you don't miss the same beat twice, you move up without stopping.
 - **Same beat missed twice?** You try that step again. Two tries in a row and it steps down 10 %.
 - **Clear the top step** and the section is marked as cleared. When you later play the whole song and that part is no longer weak, the result says so.
-- Slowing down keeps the pitch of the music. Timing windows stay in real milliseconds, so slow laps are not easier to judge.
-- **Other modes.** Change the **Mode** row in the practice menu to play only your part, alternate with a demo, build the section up bar by bar, let the music drop out for two bars at a time, hide some notes (the hidden part is shown as a dark band with a ?, and the notes come back after two missed bars), tour several weak spots or fills, or use Wait Mode, where the song waits for the right pad.
+- Slowing down keeps the pitch of the music. Timing windows stay in real milliseconds, so slow laps aren't easier to judge.
+- When you finish, you're back in the practice menu with the next weak spot selected.
 
 <table>
 <tr>
@@ -164,41 +173,79 @@ Press <kbd>P</kbd> on song select or the result screen to open the practice menu
 </td>
 <td valign="top">
 <img src="docs/readme/shots/practice-result.jpg" alt="Practice result: the ladder from 70% to 100% all cleared, practice time, laps played and laps with no misses, and the notes of the section with any missed ones marked.">
-<br><sub>What you practised and where you missed. Next, back to the practice menu.</sub>
+<br><sub>What you practiced and where you missed. Next, back to the practice menu.</sub>
 </td>
 </tr>
 </table>
 
-**Drills** on the title screen are short exercises that don't need a song: 118 of them in ten groups, from single strokes and paradiddles to shuffles, odd meters and gap clicks that test your inner clock. Each group lists its drills from Easy (★☆☆) to Hard (★★★), and every drill says in one line what it's for. Each run counts you in, gets faster step by step and ends on its own, then shows your timing for each hand. On drums with velocity, accent drills also show whether your accents stood out, compared with your own normal strokes (it never fails you for it). Your best is shown as the fastest tempo you got through without a miss. Pick a mode (Speed Up, Limit Test, Endurance, Eyes Off, Call and Response) or let **Today's Menu** choose a 5, 10 or 15 minute set. If you're new, it starts you on Easy drills and brings in harder ones as you clear them.
+<details>
+<summary><b>Ten ways to practice</b> (the <b>Mode</b> row in the practice menu)</summary>
 
-<p align="center"><img src="docs/readme/shots/drills.jpg" width="800" alt="Drills: ten groups on the left, the drills of the Rudiments group in the middle, each with one to three stars, and on the right the Paradiddle pattern with R and L for each hand and accent marks, the mode and lead hand to choose, the tempo steps from 70 to 100 BPM and a Start button."><br><sub>Drills: pick a group, then a drill. The stars show how hard it is.</sub></p>
+| Mode | What it does |
+| --- | --- |
+| Step Up | Climbs from the start speed to your target, one step at a time. |
+| Part Practice | You play one part (hands, feet, hi-hat, snare, toms or cymbals) and the rest plays itself. |
+| Watch, Then Play | Watch and listen to one loop played for you, then play the next loop yourself. |
+| Build Up | Starts with one bar and makes it longer each time you clear it. |
+| Song Break | The music and the click drop out every other two bars. Keep the beat going. |
+| Hidden Notes | Learn it on the first loop, then play from memory with some notes hidden (shown as a dark band with a ?). Miss two bars in a row and the next two show the notes again. |
+| Weak Spot Tour | Visits several weak spots in a mixed-up order. |
+| Fills Only | Plays each fill in the song, through the first hit after it. |
+| Transitions | Plays the bars around each place where the beat changes, like verse to chorus. |
+| Wait Mode | The notes wait until you hit the right pad, so you can learn the order before the timing. |
 
-## How timing is judged
+</details>
 
-<p align="center"><img src="docs/readme/timing.svg" width="960" alt="Judged by when the hit arrives: each MIDI hit gets a timestamp on arrival and is compared with the audio playback position."></p>
+### Drills
 
-Your drum hits are timestamped the moment they arrive and compared with where the song actually is in the audio, so the window size and frame rate don't change your judgements.
+<p align="center"><img src="docs/readme/shots/drills.jpg" width="800" alt="Drills: ten groups on the left, the drills of the Rudiments group in the middle, each with one to three stars, and on the right the Paradiddle pattern with R and L for each hand and accent marks, the mode and lead hand to choose, the tempo steps from 70 to 100 BPM and a Start button."><br><sub>Pick a group, then a drill. The stars show how hard it is.</sub></p>
 
-<p align="center"><img src="docs/readme/hit-error.svg" width="960" alt="A hit error bar: early on the left, late on the right, coloured bands for the judgement windows, a tick for each hit and a marker for the average of the last 20 hits."></p>
+**Drills** on the title screen are short exercises that don't need a song.
 
-- **Hit error bar.** While you play, a small bar under the score shows each hit as early or late. It never covers the lanes.
-- **Offsets.** One offset for your whole setup (for audio and MIDI latency), plus one per song for charts whose music is a little off.
-- **Suggested offset.** The result screen works out an offset from your recent plays. Hit FT twice and confirm with CY (or press <kbd>O</kbd>) to use it.
+- 118 drills in ten groups, from single strokes and paradiddles to shuffles, odd meters and gap clicks that test your inner clock. Each is rated from Easy (★☆☆) to Hard (★★★) and says in one line what it's for.
+- A run counts you in, gets faster step by step and ends on its own, then shows your timing for each hand. Your best is the fastest tempo you got through without a miss.
+- On drums with velocity, accent drills also show whether your accents stood out. It never fails you for it.
+- Pick a mode (Speed Up, Limit Test, Endurance, Eyes Off, Call and Response), or let **Today's Menu** choose a 5, 10 or 15 minute set. If you're new, it starts you on Easy drills.
 
-## Made for electronic drums
+## Make your own charts
 
-<p align="center"><img src="docs/readme/devices.svg" width="960" alt="Every drum kit keeps its own settings: an e-drum module with the Roland preset on channel 10, a pad controller with custom notes, and the keyboard, all feeding the same ten lanes."></p>
+<p align="center"><a href="https://check5004.github.io/dtx-mania-web-editor/"><img src="docs/readme/shots/editor.png" width="800" alt="DTX Web Editor: a 10-lane chart in the middle, the drum hits and spectrum of the original song beside it, and a track for each instrument below."></a><br><sub>DTX Web Editor, looping the chorus of the demo song “Neon Skyline”.</sub></p>
 
-- Each MIDI device keeps its own settings: on or off, model, channel, minimum velocity and pad mapping. Models are mapped from the makers' official documents; ones not yet tested on a real kit are marked BETA ([supported models](docs/drum-models.md)). If you own one, **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match.
-- **Map pads by hitting them.** The app names each lane in turn and you hit the pad for it.
-- Hi-hat openness (CC4), cymbal chokes and the snare's head, rim and cross-stick are read.
-- **Rim shots and cross-sticks.** DTX has no rim lane, so the game looks at the names of the chart's snare sounds (and, if the name doesn't say, at the sound itself). Cross-sticks get a stick drawn across the note, rim shots get marks on both ends, and a small label tells you when you hit the head or the other kind instead. It never changes your judgement. If your kit has no cross-stick, turn on **Rim OK on Cross Sticks**.
-- **Splash, china, cowbell, clap and more.** Charts often put these on a regular lane, so the game spots them by their sound names. Splash, china and cowbell are yours to play, on the pad of their lane or one you assign (an extra cymbal works well for splash and china). Claps, tambourines and shakers play by themselves. When a song has them, the loading screen lists what it found and lets you choose for each. Turn on **Don't Ask Next Time** to skip the question.
-- Left bass drum for twin pedals, with four ways to show it.
-- **Roland V71, V51 and V31:** choose a drum kit for each song in Quick Settings. The module switches to it while the song loads and goes back when you return to song select. Choosing a kit plays a short beat on the module so you can hear it.
-- A volume mixer for the whole game, the music, your hit sounds, the metronome and sound effects.
+[**DTX Web Editor**](https://check5004.github.io/dtx-mania-web-editor/) is a free drum chart editor by the same author. It runs in your browser with nothing to install, on a PC, iPad or iPhone, and saves song folders you can play in DTXManiaST and DTXMania.
 
-<p align="center"><img src="docs/readme/shots/special-sounds.jpg" width="720" alt="Loading screen of a song with special sounds: a panel lists Splash (8 in LC, Play), Cowbell (12 in RD, Play) and Clap (6 in SD, Auto), a Don't Ask Next Time switch and a Start with These Settings button."><br><sub>Before a song with splash, cowbell or clap sounds, choose which ones you play.</sub></p>
+- **Transcribe by ear.** Loop and slow down the song, listen to just the low, mid or high band, and see the drum hits a transcription AI finds in the original lined up beside the chart. It all runs in your browser.
+- **Write faster.** Tab completion suggests the next bars from what you've already written.
+- **Split the song** into drums, bass, vocals and other, and use the mix without drums as the BGM.
+- **Record from your e-drums** while the song plays (Web MIDI, in Chrome or Edge on a PC).
+- **Make the easier difficulties** from your MASTER chart in one go, by rules or with AI (using your own OpenRouter key).
+- <kbd>Ctrl</kbd>+<kbd>S</kbd> saves `set.def`, the DTX files and the sounds you used as one song folder.
+
+In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving a chart into your song folder, choose **Rescan Songs** to see it in the list. There's much more in the [editor's README](https://github.com/check5004/dtx-mania-web-editor).
+
+## Songs, scores and replays
+
+<p align="center">
+  <img src="docs/readme/shots/select.gif" width="720" alt="Song select: the song list scrolls smoothly, each song with a lamp in the colour of the cleared difficulty, and the panel under the jacket shows the rank and achievement for each difficulty.">
+</p>
+
+- **Your songs.** Add your song folder in Config, or drop it onto the window. Drop a downloaded zip or song folder later and it's copied in and selected. `set.def`, `box.def`, WAV, OGG, MP3 and old XA sounds all work, and chart videos (#AVI) play on Windows.
+- **Song select** follows the DTXManiaNX v2.0 layout, drawn with artwork and sounds made for this app. Browse folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty.
+- **Quick Settings** (<kbd>F2</kbd> or RD) has the settings you change most, the metronome, and **This Song's Records**: your practice time over the last four weeks and how far you've come on each song.
+- **Results** show your rank, judgements and timing, with a suggested offset. Page 2 shows your weak bars and phrases, one press away from practice.
+- **Replays.** The top-left of song select shows your five best scores for the chart, and plays marked ▶ can be watched again (click one, or press <kbd>V</kbd>). On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Pause a replay to see your timing on the notes and practice those bars from there.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/readme/shots/result.jpg" alt="Result screen: rank S and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel with a histogram of early and late hits and a suggested offset, and a Weak Measures panel.">
+<br><sub>The result screen, with your timing and a suggested offset.</sub>
+</td>
+<td width="50%" valign="top">
+<img src="docs/readme/shots/result-analysis.jpg" alt="Second page of the result: a bar of all measures coloured from green to red by how often they were missed, and the weakest phrases with a Practice button each.">
+<br><sub>Page 2: your weak bars and phrases, one press away from practice.</sub>
+</td>
+</tr>
+</table>
 
 ## Updates
 
@@ -247,7 +294,7 @@ Yes. The game starts in English. Change it under Config → General → Language
 
 These builds have only been checked by automated tests so far; nobody has played them on a real Mac or Linux PC yet. If you try one, please tell us how it went in an [issue](https://github.com/check5004/DTXManiaST/issues).
 
-Download the `.tar.gz` for your system from the [releases page](https://github.com/check5004/DTXManiaST/releases/latest) and extract it. On macOS, run `xattr -d com.apple.quarantine dtxmaniast` in the extracted folder before the first start, because the app isn't signed. Linux needs ALSA (`libasound2`). Automatic updates are Windows only.
+Download the `.tar.gz` for your system (macOS on Apple silicon, or Linux on x86_64) from the [releases page](https://github.com/check5004/DTXManiaST/releases/latest) and extract it. On macOS, run `xattr -d com.apple.quarantine dtxmaniast` in the extracted folder before the first start, because the app isn't signed. Linux needs ALSA (`libasound2`). Automatic updates are Windows only.
 </details>
 
 <details>
@@ -265,7 +312,7 @@ In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlit
 <details>
 <summary><b>How do I make my own charts?</b></summary>
 
-Use [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor), a free drum chart editor that runs in your browser (by the same author). You can open it from Config → Songs → Open Chart Editor. It saves DTX song folders you can play here and in DTXMania; choose Rescan Songs to see your edits in the list.
+With [DTX Web Editor](https://check5004.github.io/dtx-mania-web-editor/), a free chart editor in your browser. See [Make your own charts](#make-your-own-charts).
 </details>
 
 <details>
@@ -300,23 +347,27 @@ The names and the order above follow the DTXManiaNX READMEs and the projects' ow
 ### What is in this repository
 
 - **The code** (the `main` branch) is new code written in Rust for this project. It contains no code from DTXMania or DTXManiaNX, but much of how it behaves, from reading DTX files to judgement and the screen layout, follows those projects, which we studied as a reference. We owe them a great deal. The code is under the [MIT License](LICENSE).
-- **The skin** (`assets/skin`, the images and sounds you see and hear) started as the DTXManiaNX v2.0 skin. So that we can license and ship everything in the app ourselves, every file has since been **replaced with artwork made for DTXManiaST**, in three steps. It keeps the v2.0 file names and layout, and it is built into the app. Details for every file: [assets/README.md](assets/README.md).
-
-  | Step | What | Now |
-  | --- | --- | --- |
-  | 1 | Images that contained KONAMI's GITADORA artwork or logos (backgrounds, title logo, shutter, STAGE FAILED, ranks and more) | **Replaced** with artwork made for DTXManiaST (23 files). Unused ones were deleted. |
-  | 2 | Sound effects and voices | **Replaced** with sounds made for DTXManiaST (25 files). Unused ones were deleted. |
-  | 3 | All other images (lanes, notes, pads, judgement text, numbers, gauge, song bars, sort icons and more) | **Replaced** with artwork made for DTXManiaST (116 files). Unused ones were deleted. |
-
-  - **Our artwork and sounds** are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); please credit “DTXManiaST”. **The voices are the exception** (see below).
-    - Images, step 1: made with an image-generation AI (OpenAI GPT Image 2.6 Sunburst, through OpenRouter), then cropped, resized and lettered (with IPA Gothic and Inter). The prompts are in `tools/skin/prompts.json`; they don't name any existing game or product.
-    - Images, step 3: mostly drawn by `tools/skin/build_stage3.py` from shapes and fonts (Rubik Spray Paint and Inter, both SIL Open Font License). The result lettering, the sort icons and the practice medal come from two more images made with the same AI.
-    - Menu sounds: synthesized by `tools/skin/ui_sounds.py`.
-    - Title music and the short jingles (stage clear, full combo, game start, loading and others): made with Google's music model Lyria 3 (through OpenRouter). The prompts don't name any existing song or artist. Lyria's output carries an inaudible SynthID watermark.
-    - Voices (difficulty and sort names, and the voice over the jingles): **VOICEVOX:春日部つむぎ** (Kasukabe Tsumugi). They are under neither CC BY nor the MIT License; they follow the [VOICEVOX terms](https://voicevox.hiroshiba.jp/term/) and the [Kasukabe Tsumugi terms](https://tsumugi-official.studio.site/rule). They are only for use inside DTXManiaST, so please don't extract them for other works or redistribute them. The credit is also shown in the app under Config → General → Credits.
-  - **Older releases** still contain files from the DTXManiaNX v2.0 skin (the `Runtime/System` folder of [BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) at tag `V2.0.0-20260121-5`): the step 1 images up to 0.8.0, the sounds up to 0.9.1 and the step 3 images up to 0.10.0. So do older commits. Bundling them in DTXManiaST was our own decision, and the responsibility for that is ours. Those files are under neither the MIT License nor CC BY. Their rights stay with their original creators; there is no record of who made each image. The DTXManiaNX repositories have no license file, and DTXMania's own license (`Runtime/Licenses/dtxmania.txt`, MIT-style) covers the DTXMania software, not these files.
+- **The skin** (`assets/skin`, the images and sounds you see and hear) started as the DTXManiaNX v2.0 skin. So that we can license and ship everything in the app ourselves, every file has since been **replaced with artwork and sounds made for DTXManiaST**, in three steps (see below). It keeps the v2.0 file names and layout, and it is built into the app. Our artwork and sounds are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); please credit “DTXManiaST”. Details for every file: [assets/README.md](assets/README.md).
+- **The voices** (difficulty and sort names, and the voice over the jingles) are **VOICEVOX:春日部つむぎ** (Kasukabe Tsumugi), and they are the exception. They are under neither CC BY nor the MIT License; they follow the [VOICEVOX terms](https://voicevox.hiroshiba.jp/term/) and the [Kasukabe Tsumugi terms](https://tsumugi-official.studio.site/rule). They are only for use inside DTXManiaST, so please don't extract them for other works or redistribute them. The credit is also shown in the app under Config → General → Credits.
+- **Older releases** still contain files from the DTXManiaNX v2.0 skin (the `Runtime/System` folder of [BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) at tag `V2.0.0-20260121-5`): the step 1 images up to 0.8.0, the sounds up to 0.9.1 and the step 3 images up to 0.10.0. So do older commits. Bundling them in DTXManiaST was our own decision, and the responsibility for that is ours. Those files are under neither the MIT License nor CC BY. Their rights stay with their original creators; there is no record of who made each image. The DTXManiaNX repositories have no license file, and DTXMania's own license (`Runtime/Licenses/dtxmania.txt`, MIT-style) covers the DTXMania software, not these files.
 - **The app icon** is a remake of DTXManiaNX's `dtx.ico` (an icon handed down from DTXMania): redrawn with image generation on top of the original as an electronic drum kit, keeping its layout, with the “DTX” lettering changed to “ST”. Because it is based on that icon, it is not under the MIT License either.
 - **The `master` branch** keeps the upstream C# DTXManiaNX code for reference only. Our license doesn't apply to it.
+
+<details>
+<summary><b>How the skin was replaced</b></summary>
+
+| Step | What | Now |
+| --- | --- | --- |
+| 1 | Images that contained KONAMI's GITADORA artwork or logos (backgrounds, title logo, shutter, STAGE FAILED, ranks and more) | **Replaced** with artwork made for DTXManiaST (23 files). Unused ones were deleted. |
+| 2 | Sound effects and voices | **Replaced** with sounds made for DTXManiaST (25 files). Unused ones were deleted. |
+| 3 | All other images (lanes, notes, pads, judgement text, numbers, gauge, song bars, sort icons and more) | **Replaced** with artwork made for DTXManiaST (116 files). Unused ones were deleted. |
+
+- Images, step 1: made with an image-generation AI (OpenAI GPT Image 2.6 Sunburst, through OpenRouter), then cropped, resized and lettered (with IPA Gothic and Inter). The prompts are in `tools/skin/prompts.json`; they don't name any existing game or product.
+- Images, step 3: mostly drawn by `tools/skin/build_stage3.py` from shapes and fonts (Rubik Spray Paint and Inter, both SIL Open Font License). The result lettering, the sort icons and the practice medal come from two more images made with the same AI.
+- Menu sounds: synthesized by `tools/skin/ui_sounds.py`.
+- Title music and the short jingles (stage clear, full combo, game start, loading and others): made with Google's music model Lyria 3 (through OpenRouter). The prompts don't name any existing song or artist. Lyria's output carries an inaudible SynthID watermark.
+
+</details>
 
 ### Trademarks
 
@@ -333,7 +384,7 @@ GITADORA is a trademark of Konami Digital Entertainment Co., Ltd. The screen lay
 
 ### About the pictures
 
-The screenshots and clips come from the current development build, so details may differ slightly from the release you download. They show the current skin, which is all original artwork, with the English screens (the Japanese README shows the Japanese screens). All songs shown are demo songs made for these pictures, not real songs: “Neon Skyline” is the original demo song of DTX Web Editor, and the other titles are made-up names given to copies of it. The play records shown are made up as well.
+The screenshots and clips come from the current development build, so details may differ slightly from the release you download. They show the current skin, which is all original artwork, with the English screens (the Japanese README shows the Japanese screens). The picture of DTX Web Editor comes from its own README. All songs shown are demo songs made for these pictures, not real songs: “Neon Skyline” is the original demo song of DTX Web Editor, and the other titles are made-up names given to copies of it. The play records shown are made up as well.
 
 ## For developers
 
