@@ -520,6 +520,10 @@ struct App {
     held_keys: HashSet<KeyCode>,
     /// 遊んでいる間は画面を消さないよう OS に頼む（MIDI は OS の「触った」に数えられないため）
     awake: awake::Awake,
+    /// 起動したときに取ったバックアップ（設定の「バックアップから戻す」の一覧。設定を開くたびに読み直す）
+    backups: Vec<backup::Item>,
+    /// 終えたあとで起動し直す（記録と設定を戻すとき）
+    relaunch: bool,
     /// 届いた MIDI の見張り（設定の画面に出す最後の打撃と、ログ）
     monitor: MidiMonitor,
     /// MIDI の機器がつながったか外れたかを最後に調べた時刻
@@ -770,6 +774,8 @@ const DOUBLE_HIT_US: i64 = 500_000;
 
 impl App {
     fn new(arg: Option<PathBuf>) -> Self {
+        // 前回、記録と設定を戻すよう選んでいたら、設定を読む前に戻す
+        let restored = backup::apply_pending();
         let mut config = Config::load();
         i18n::set_lang(config.lang());
         if config.take_over_nx() {
@@ -825,12 +831,21 @@ impl App {
             config,
             history,
             pending,
-            message: None,
+            // 記録と設定を戻して起動し直したら、タイトルで知らせる
+            message: restored.map(|_| {
+                t(
+                    "Records and settings restored. Your previous ones are in the backups.",
+                    "記録と設定を戻しました。戻す前の分もバックアップにあります。",
+                )
+                .to_owned()
+            }),
             menu_inputs,
             keys,
             pedals: Vec::new(),
             held_keys: HashSet::new(),
             awake: awake::Awake::new(),
+            backups: Vec::new(),
+            relaunch: false,
             monitor: MidiMonitor::default(),
             ports_checked: Instant::now(),
             last_hh_us: None,
@@ -1082,6 +1097,7 @@ impl App {
         };
         self.load_timing(chart.as_deref());
         self.refresh_monitors(true);
+        self.backups = backup::items();
         // タイトルの「見つかりました」の知らせは、それを見て設定を開いたら消す（もう出さない）。
         // 設定はいつも「よく使う」から開く（引き継ぐ画面へ飛ばすと、探し終えた時刻しだいで
         // 2 回目以降に急に飛ぶことがあり、いつ飛ぶのか分からなかった）
@@ -1106,6 +1122,7 @@ impl App {
         );
         info.import = Some(self.import.info());
         info.check = self.model_check.as_ref();
+        info.backups = &self.backups;
         config_view::rows(config_view::Page::Cat(config_view::Cat::App), &info)
             .iter()
             .position(|r| r.id == Some(id))
@@ -1231,6 +1248,70 @@ impl App {
     }
 
     /// 設定をすべて初めに戻す（記録・曲のフォルダ・言語・割り当ては残す）。前の設定は別のファイルに残す
+    /// 記録と設定を ZIP に書き出す（保存する場所は OS のダイアログで選ぶ）
+    fn export_records(&mut self) {
+        let name = format!(
+            "DTXManiaST-records-{}.zip",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        let Some(dest) = ui::save_file(
+            t("Export Records & Settings", "記録と設定を書き出す"),
+            (t("ZIP file", "ZIP ファイル"), &["zip"]),
+            &name,
+        ) else {
+            return;
+        };
+        let text = match backup::export(&dest) {
+            Ok(()) => {
+                log::info!("backup: exported to {}", dest.display());
+                tf!(
+                    "Saved {}",
+                    "{} に保存しました",
+                    dest.file_name().unwrap_or_default().to_string_lossy()
+                )
+            }
+            Err(e) => {
+                log::warn!("backup: could not export: {e:#}");
+                tf!("Could not save: {e:#}", "保存できませんでした: {e:#}")
+            }
+        };
+        self.config_toast(text);
+    }
+
+    /// 書き出した ZIP を選んで、その記録と設定に戻す（起動し直す）
+    fn import_records(&mut self) {
+        let Some(zip) = ui::pick_file(
+            t("Import Records & Settings", "記録と設定を読み込む"),
+            (t("ZIP file", "ZIP ファイル"), &["zip"]),
+        ) else {
+            return;
+        };
+        match backup::stage_import(&zip) {
+            Ok(dir) => self.restore_from(&dir),
+            Err(e) => {
+                log::warn!("backup: could not import {}: {e:#}", zip.display());
+                self.config_toast(tf!(
+                    "This file has no DTXManiaST records or settings: {e:#}",
+                    "この ZIP ファイルには DTXManiaST の記録と設定が入っていません: {e:#}"
+                ));
+            }
+        }
+    }
+
+    /// `dir` の記録と設定に戻すよう印を残して、起動し直す（記録を閉じてからでないと入れ替えられないため）
+    fn restore_from(&mut self, dir: &Path) {
+        if let Err(e) = backup::request_restore(dir) {
+            log::warn!("backup: could not restore from {}: {e:#}", dir.display());
+            self.config_toast(tf!("Could not restore: {e:#}", "戻せませんでした: {e:#}"));
+            return;
+        }
+        // 入れ替える更新を落としてあれば、更新を入れたあと Velopack が起動し直す
+        if self.updater.request_restart().is_none() {
+            self.relaunch = true;
+        }
+        self.quit = true;
+    }
+
     fn reset_settings(&mut self) {
         if let Some(path) = Config::before_reset_path()
             && let Err(e) = self.config.save_copy(&path)
@@ -2789,6 +2870,7 @@ impl App {
         info.timing = self.timing.as_ref().map(SongTiming::info);
         info.import = Some(self.import.info());
         info.check = self.model_check.as_ref();
+        info.backups = &self.backups;
         let rows = config_view::rows(view.page(), &info);
         let r = view.input(input, &rows);
         self.config_response(r);
@@ -3673,6 +3755,14 @@ impl App {
             ItemId::ImportApply => self.import_apply(),
             ItemId::ImportUndo => self.import_undo(),
             ItemId::ResetSettings => self.reset_settings(),
+            ItemId::ExportRecords => self.export_records(),
+            ItemId::ImportRecords => self.import_records(),
+            ItemId::RestoreBackup(i) => {
+                if let Some(b) = self.backups.get(i) {
+                    let dir = b.dir.clone();
+                    self.restore_from(&dir);
+                }
+            }
             ItemId::ResetPads => {
                 inputs::reset_all(&mut self.config);
                 self.config.save();
@@ -5086,6 +5176,9 @@ impl App {
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
                 self.title.draw(&c, &mut self.gfx, scanning);
+                if let Some(msg) = &self.message {
+                    ui::message_overlay(&ctx, msg);
+                }
             }
             Screen::Drills(m) => {
                 let ctx = ui.ctx().clone();
@@ -5113,6 +5206,7 @@ impl App {
                 info.timing = self.timing.as_ref().map(SongTiming::info);
                 info.import = Some(self.import.info());
                 info.check = self.model_check.as_ref();
+                info.backups = &self.backups;
                 let rows = config_view::rows(view.page(), &info);
                 view.draw(&c, &mut self.gfx, &rows, &info);
                 if let Some(m) = &self.message {
@@ -5316,6 +5410,7 @@ fn config_info<'a>(
         update: updater.view(),
         check: None,
         song_kinds: &[],
+        backups: &[],
     }
 }
 
@@ -5648,9 +5743,24 @@ fn run() -> Result<()> {
     // 開発者メニューの道具が動いていたら、後片付け（音源の設定を戻すなど）を待ってから終える
     dev_view::shutdown(Duration::from_secs(10));
     app.updater.apply_on_exit();
-    match app.startup_error.take() {
+    let relaunch = app.relaunch;
+    let error = app.startup_error.take();
+    // 記録を閉じてから起動し直す（次の起動で記録を入れ替えるため）
+    drop(app);
+    if relaunch {
+        relaunch_self();
+    }
+    match error {
         Some(e) => Err(e),
         None => Ok(()),
+    }
+}
+
+/// このアプリをもう一度起動する（記録と設定を戻すとき）
+fn relaunch_self() {
+    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn()) {
+        Ok(_) => log::info!("restarting"),
+        Err(e) => log::warn!("cannot restart: {e}"),
     }
 }
 

@@ -215,6 +215,8 @@ pub enum Page {
     Import,
     /// 他の DTXMania から引き継ぐ: 引き継ぐ項目を選ぶ
     ImportItems,
+    /// 起動したときに取ったバックアップの一覧（選ぶとその時の記録と設定に戻す）
+    Backups,
 }
 
 /// 値を変えられる設定（`Config` の欄）
@@ -338,6 +340,14 @@ pub enum ItemId {
     ImportUndo,
     /// 設定をすべて初めに戻す（記録・曲のフォルダ・言語・割り当ては残す）
     ResetSettings,
+    /// 記録と設定を ZIP に書き出す
+    ExportRecords,
+    /// 書き出した ZIP を読み込む（今の記録と設定はバックアップに残し、再起動して入れ替える）
+    ImportRecords,
+    /// バックアップの一覧へ
+    Backups,
+    /// バックアップ（新しい順の何番目か）の記録と設定に戻す（再起動して入れ替える）
+    RestoreBackup(usize),
     /// 見つけた DTXMania（何番目か）を読む
     ImportSource(usize),
     /// ショートカット・exe・設定のファイルを選んで読む
@@ -1136,6 +1146,8 @@ pub struct ConfigInfo<'a> {
     pub check: Option<&'a Check>,
     /// 選んでいる曲にある特殊な音（簡易設定だけ。開いたときに譜面から数える）
     pub song_kinds: &'a [KindCount],
+    /// 起動したときに取ったバックアップ（新しい順。設定の画面だけ）
+    pub backups: &'a [crate::backup::Item],
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -2067,6 +2079,45 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     ),
                 ));
             }
+            let r = s.at(t("Records & Backups", "記録とバックアップ"));
+            r.push(action(
+                ItemId::ExportRecords,
+                t("Export Records & Settings", "記録と設定を書き出す"),
+                "ZIP".to_owned(),
+                t("Saves your play records and settings as one ZIP file.\nUse it to move to another PC or to keep a copy yourself.", "遊んだ記録と設定を 1 つの ZIP ファイルに保存します。\n別の PC に移すときや、自分で取っておきたいときに。")
+                    .to_owned(),
+                None,
+            ));
+            r.push(action(
+                ItemId::ImportRecords,
+                t("Import Records & Settings", "記録と設定を読み込む"),
+                String::new(),
+                t("Loads a ZIP file saved with Export Records & Settings, then restarts the game.\nYour current records and settings are kept as a backup first.", "「記録と設定を書き出す」で保存した ZIP ファイルを読み込んで、ゲームを起動し直します。\n今の記録と設定は、先にバックアップに残します。")
+                    .to_owned(),
+                Some(
+                    t("Replace your records and settings with the ones in a ZIP file and restart?\nYour current ones are kept as a backup.", "ZIP ファイルの記録と設定に置き換えて、起動し直しますか？\n今の記録と設定はバックアップに残します。")
+                        .to_owned(),
+                ),
+            ));
+            r.push(page_row(
+                ItemId::Backups,
+                t("Restore from Backup", "バックアップから戻す"),
+                Page::Backups,
+                match info.backups.first() {
+                    Some(b) => tf!(
+                        "{n} · Latest {}",
+                        "{n} 個・最新 {}",
+                        b.when,
+                        n = info.backups.len()
+                    ),
+                    None => t("None Yet", "まだありません").to_owned(),
+                },
+                tf!(
+                    "The game backs up your records and settings when you start it (once a day, and after each update) and keeps the newest {}.\nChoose one to go back to how things were then.",
+                    "ゲームを起動したとき（1 日 1 回と、アップデートのあと）に、記録と設定をバックアップして、新しいほうから {} 個残しています。\n選ぶと、その時の記録と設定に戻せます。",
+                    crate::backup::KEEP
+                ),
+            ));
             s.at(t("Reset", "初めに戻す")).push(action(
                 ItemId::ResetSettings,
                 t("Reset All Settings", "設定をすべて初めに戻す"),
@@ -2086,6 +2137,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             ));
         }
         Page::Import => import_sources(&mut s, info),
+        Page::Backups => backup_rows(&mut s, info),
         Page::ImportItems => import_items(&mut s, info),
         Page::Lanes => {
             s.at("").push(Row {
@@ -2667,6 +2719,42 @@ fn seek_row(p: PlayPos, skip_ms: i64) -> Row {
     )
 }
 
+/// バックアップの一覧（新しい順）
+fn backup_rows(s: &mut Sections, info: &ConfigInfo<'_>) {
+    let r = s.at("");
+    for (i, b) in info.backups.iter().enumerate() {
+        r.push(action(
+            ItemId::RestoreBackup(i),
+            &b.when,
+            format!("v{}", b.version),
+            tf!(
+                "Records and settings as of {} (version {}).\nSelect to go back to them. The game restarts, and what you have now is kept as a backup first.",
+                "{}（バージョン {}）の時点の記録と設定です。\n決定でこの時に戻します。ゲームを起動し直し、今の記録と設定は先にバックアップに残します。",
+                b.when,
+                b.version
+            ),
+            Some(tf!(
+                "Go back to your records and settings as of {} and restart?\nWhat you have now is kept as a backup.",
+                "{} の記録と設定に戻して、起動し直しますか？\n今の記録と設定はバックアップに残します。",
+                b.when
+            )),
+        ));
+    }
+    if info.backups.is_empty() {
+        r.push(action(
+            ItemId::Backups,
+            t("No Backups Yet", "バックアップはまだありません"),
+            String::new(),
+            t(
+                "A backup is made the next time you start the game.",
+                "次にゲームを起動したときに作ります。",
+            )
+            .to_owned(),
+            None,
+        ));
+    }
+}
+
 /// 一覧の題
 fn page_title(page: Page, info: &ConfigInfo<'_>) -> String {
     match page {
@@ -2690,6 +2778,7 @@ fn page_title(page: Page, info: &ConfigInfo<'_>) -> String {
             None => t("Model", "機種").to_owned(),
         },
         Page::CheckResult(_) => t("Check Result", "確かめた結果").to_owned(),
+        Page::Backups => t("Restore from Backup", "バックアップから戻す").to_owned(),
     }
 }
 
@@ -5087,6 +5176,7 @@ mod tests {
         ConfigInfo {
             config,
             song_kinds: &[],
+            backups: &[],
             kinds: BTreeMap::new(),
             lanes: BTreeMap::from([(
                 DrumLane::SD,
@@ -5981,6 +6071,48 @@ mod tests {
             Some(ConfigAction::Run(ItemId::DevMenu))
         );
         find(&app, ItemId::DevOff);
+    }
+
+    #[test]
+    fn backups_are_listed_newest_first_and_ask_before_restoring() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let config = Config::default();
+        let items = [
+            crate::backup::Item {
+                dir: "b2".into(),
+                when: "12/03 09:00".to_owned(),
+                version: "0.19.0".to_owned(),
+            },
+            crate::backup::Item {
+                dir: "b1".into(),
+                when: "12/02 21:14".to_owned(),
+                version: "0.18.0".to_owned(),
+            },
+        ];
+        let with = ConfigInfo {
+            backups: &items,
+            ..info(&config)
+        };
+        let app = rows(Page::Cat(Cat::App), &with);
+        let b = find(&app, ItemId::Backups);
+        assert_eq!(app[b].value, "2 個・最新 12/03 09:00");
+        for id in [ItemId::ExportRecords, ItemId::ImportRecords] {
+            find(&app, id);
+        }
+        let list = rows(Page::Backups, &with);
+        let names: Vec<&str> = list.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["12/03 09:00", "12/02 21:14"]);
+        assert_eq!(list[1].value, "v0.18.0");
+        assert!(matches!(list[1].ctl, Ctl::Action { confirm: Some(_) }));
+        assert_eq!(list[1].id, Some(ItemId::RestoreBackup(1)));
+        // まだ無ければ、そう出す
+        let none = rows(Page::Backups, &info(&config));
+        assert_eq!(none.len(), 1);
+        assert_eq!(none[0].name, "バックアップはまだありません");
+        assert_eq!(
+            rows(Page::Cat(Cat::App), &info(&config))[find(&app, ItemId::Backups)].value,
+            "まだありません"
+        );
     }
 
     #[test]

@@ -306,7 +306,7 @@ On Windows, yes. They play behind the lanes, read by Windows' own Media Foundati
 <details>
 <summary><b>Where are my settings and records?</b></summary>
 
-In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmaniast.log`). Updating or reinstalling keeps them. Once a day when you start the app (and after each update), your records and settings are also copied into `backups` in the same folder, keeping the newest 10. If you used the app back when it was called DTXmaniaNXT, your `%APPDATA%\DTXmaniaNXT` folder is renamed to `DTXManiaST` the first time you start it, with everything inside. Uninstall from Windows Settings → Apps; your settings and records are left in place.
+In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmaniast.log`). Updating or reinstalling keeps them. Once a day when you start the app (and after each update), your records and settings are also copied into `backups` in the same folder, keeping the newest 10. Config → General → Restore from Backup takes you back to one of them, and Export / Import Records & Settings moves everything to another PC as one ZIP file. If you used the app back when it was called DTXmaniaNXT, your `%APPDATA%\DTXmaniaNXT` folder is renamed to `DTXManiaST` the first time you start it, with everything inside. Uninstall from Windows Settings → Apps; your settings and records are left in place.
 </details>
 
 <details>

@@ -35,6 +35,8 @@ dirs = "7"
 # 画面を残すファイルの名前に、この PC の日時を使う
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rfd = "0.17"
+# 記録と設定を ZIP に書き出す・読み込む（library と同じ版）
+zip = { version = "8", default-features = false, features = ["deflate"] }
 # 練習で BGM を音程を保ったまま遅くする（Rust だけで書かれていて、ビルドに C++ や LLVM が要らない）
 timestretch = { version = "0.16", default-features = false }
 # NX のスキンの画像（PNG・JPEG・BMP）を読む

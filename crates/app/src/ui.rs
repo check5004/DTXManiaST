@@ -412,6 +412,15 @@ pub fn pick_file(title: &str, filter: (&str, &[&str])) -> Option<PathBuf> {
         .pick_file()
 }
 
+/// 保存するファイルを選ぶ（OS のダイアログ）。`filter` は名前と拡張子、`name` は初めの名前
+pub fn save_file(title: &str, filter: (&str, &[&str]), name: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter(filter.0, filter.1)
+        .set_file_name(name)
+        .save_file()
+}
+
 /// 演奏の画面で、レーンの下に短い知らせを出す
 pub fn play_toast(ctx: &egui::Context, c: &Canvas, msg: &str, (x, y): (f32, f32)) {
     // 文ごとに別の Id にする（egui は Area の大きさを Id ごとに覚えるので、同じ Id だと
