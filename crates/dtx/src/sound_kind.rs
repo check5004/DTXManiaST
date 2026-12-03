@@ -197,23 +197,32 @@ pub fn sound_kind_of_name(name: &str) -> Option<SoundKind> {
     None
 }
 
-/// レーンの名前で始まる注釈（`LC Splash Cymbal`）。音の名前でなく、置くレーンの見出しとして付けたもの。
-/// ユーザーの曲では、同じ `LC Splash Cymbal` がスナップ（HT）や左のシンバル（LC）の音にも付いていた
-/// （2026-12-02）ので、種類の手がかりにしない
-fn lane_heading(comment: &str) -> bool {
-    let mut words = comment.split(|c: char| c.is_whitespace() || matches!(c, '_' | '-' | ':'));
-    let first = words.next().unwrap_or("");
-    DrumLane::from_name(&first.to_ascii_uppercase()).is_some() && words.any(|w| !w.is_empty())
+/// 音の名前でなく、見出しとして付いた注釈。1 語目がレーンの名前（`LC Splash Cymbal`）、レーンの名前と `*`
+/// （`HH* Open Hi-hat`、`CY* Ride Cymbal 1`）、`SE` と数字（`SE1 Hand Clap`）で、そのあとに語が続くもの。
+/// DTXCreator のひな形の見出しが、入れた音と関係なくそのまま残っている譜面がある。ユーザーの曲では、
+/// 同じ `LC Splash Cymbal` がスナップ（HT）や左のシンバル（LC）の音にも付いていた（2026-12-02）。
+/// 番号付きのフォルダの 24 曲では、ペダルハイハットの音に `SE1 Hand Clap`、クラッシュの音に `SE4 Tambourine`、
+/// 普通のスネアの音に `SE1 Side Stick` と付いていた（2026-12-03）ので、種類やリムの手がかりにしない
+pub(crate) fn heading_comment(comment: &str) -> bool {
+    let mut words = comment
+        .trim()
+        .split(|c: char| c.is_whitespace() || matches!(c, '_' | '-' | ':'));
+    let first = words.next().unwrap_or("").to_ascii_uppercase();
+    let lane = DrumLane::from_name(first.strip_suffix('*').unwrap_or(&first)).is_some();
+    let se = first
+        .strip_prefix("SE")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    (lane || se) && words.any(|w| !w.is_empty())
 }
 
 impl Chart {
     /// `#WAVzz` の音を `lane` のレーンに置いたとき、ドラムのレーンに無い音か（名前で分からなければ `None`）。
-    /// ファイル名で分からなければ注釈を見る（レーンの名前で始まる注釈は見ない）。ハイハットと左ペダルのレーンの
+    /// ファイル名で分からなければ注釈を見る（見出しの注釈は見ない。[`heading_comment`]）。ハイハットと左ペダルのレーンの
     /// スプラッシュは、ハイハットのフットスプラッシュなので入れない
     pub fn sound_kind(&self, id: u16, lane: DrumLane) -> Option<SoundKind> {
         let kind = self.wav(id).and_then(sound_kind_of_name).or_else(|| {
             self.wav_comment(id)
-                .filter(|c| !lane_heading(c))
+                .filter(|c| !heading_comment(c))
                 .and_then(sound_kind_of_name)
         })?;
         let hi_hat_lane = matches!(lane, DrumLane::HH | DrumLane::HHO | DrumLane::LP);
@@ -365,9 +374,48 @@ mod tests {
         assert_eq!(chart.sound_kind(3, DrumLane::LC), Some(China));
         // レーンの名前で始まらない注釈は今までどおり見る
         assert_eq!(chart.sound_kind(4, DrumLane::CY), Some(Splash));
-        assert!(lane_heading("cy crash"));
-        assert!(!lane_heading("LC"));
-        assert!(!lane_heading("Clap"));
+        assert!(heading_comment("cy crash"));
+        assert!(!heading_comment("LC"));
+        assert!(!heading_comment("Clap"));
+    }
+
+    #[test]
+    fn template_headings_are_not_sound_names() {
+        // 番号付きのフォルダの曲（2026-12-03）。DTXCreator のひな形の見出しが、入れた音と関係なく残っている
+        let chart = crate::load(
+            "#BPM 120\n#WAV01 HNG-PHIHAT.ogg\t;SE1 Hand Clap\n#WAV02 HRS-CYMRIGHT2.ogg\t;SE4 Tambourine\n\
+             #WAV03 KAIJU-RIDEBLEED.ogg\t;SE1 Cowbell\n#WAV04 HY-OHIHAT.ogg\t;SE3 Vibra Slap\n\
+             #WAV05 UA-CLAP.ogg\t;SE1 Side Stick\n#WAV06 se06.ogg\t;CY* China\n#WAV07 se07.ogg\t;Cowbell\n\
+             #0011B: 01\n#00116: 0206\n#00119: 0307\n#00118: 04\n#00112: 05\n"
+                .as_bytes(),
+        );
+        assert_eq!(chart.sound_kind(1, DrumLane::LP), None);
+        assert_eq!(chart.sound_kind(2, DrumLane::CY), None);
+        assert_eq!(chart.sound_kind(3, DrumLane::RD), None);
+        assert_eq!(chart.sound_kind(4, DrumLane::HHO), None);
+        assert_eq!(chart.sound_kind(6, DrumLane::CY), None);
+        // ファイル名で分かればそちら
+        assert_eq!(chart.sound_kind(5, DrumLane::SD), Some(Clap));
+        // 見出しでない注釈は今までどおり見る
+        assert_eq!(chart.sound_kind(7, DrumLane::RD), Some(Cowbell));
+        for c in [
+            "SE1 Hand Clap",
+            "se12 Tambourine",
+            "HH* Open Hi-hat",
+            "CY* Ride Cymbal 1",
+        ] {
+            assert!(heading_comment(c), "{c}");
+        }
+        for c in [
+            "SE1",
+            "SE Clap",
+            "SEX Cowbell",
+            "Hand Clap",
+            "Snare Rim",
+            "CROSS STICK",
+        ] {
+            assert!(!heading_comment(c), "{c}");
+        }
     }
 
     #[test]

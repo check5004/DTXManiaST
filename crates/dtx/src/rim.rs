@@ -3,6 +3,8 @@
 //! DTX にはリムのレーンが無い（上流 DTXManiaNX にも仕組みは無い）。譜面の作者はスネアのレーンに
 //! リムショットやクロススティックの音（`Rim_37_92.ogg`、`SideStick_37_92.ogg`、`037_Rimshot.ogg ;Snare Rim` など）を置いて表す。
 //! そこで、音のファイル名と `#WAVzz` の行の注釈（DTXCreator が書く音の名前）から見当をつける。
+//! 注釈のうち、ひな形の見出し（`SE1 Side Stick`、`SD Snare Drum 1` など）は入れた音と関係ないので見ない
+//! （[`crate::sound_kind`] と同じ）。
 //!
 //! リムショットかクロススティックかは、名前から分かるときだけ [`RimName`] で返す。
 //! クロススティックの方は名前で分かりやすい（side stick・cross stick・xstick・rim click・GM の 37 番）。
@@ -14,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::lane::DrumLane;
 use crate::parse::Chart;
+use crate::sound_kind::heading_comment;
 use crate::timing::DrumNote;
 
 /// 音の名前がリムの音らしいか。大文字と小文字、全角と半角のカタカナを問わない。
@@ -96,11 +99,16 @@ fn stronger(a: Option<RimName>, b: Option<RimName>) -> Option<RimName> {
 }
 
 impl Chart {
+    /// `#WAVzz` の行の注釈のうち、音の名前として見るもの（見出しの注釈は除く）
+    fn name_comment(&self, id: u16) -> Option<&str> {
+        self.wav_comment(id).filter(|c| !heading_comment(c))
+    }
+
     /// `#WAVzz` のリムの音の名前の手がかり（ファイル名と注釈の強い方）。リムの音らしくなければ `None`
     pub fn rim_name(&self, id: u16) -> Option<RimName> {
         stronger(
             self.wav(id).and_then(rim_name),
-            self.wav_comment(id).and_then(rim_name),
+            self.name_comment(id).and_then(rim_name),
         )
     }
 
@@ -116,7 +124,7 @@ impl Chart {
     /// `#WAVzz` がリムの音らしいか（ファイル名か注釈で見分ける。[`is_rim_sound_name`]）
     pub fn is_rim_wav(&self, id: u16) -> bool {
         self.wav(id).is_some_and(is_rim_sound_name)
-            || self.wav_comment(id).is_some_and(is_rim_sound_name)
+            || self.name_comment(id).is_some_and(is_rim_sound_name)
     }
 
     /// スネアの音符に使われている音のうち、リムの音らしいものの番号
@@ -223,6 +231,23 @@ mod tests {
                 (4, Rimshot),
                 (5, Rim)
             ])
+        );
+    }
+
+    #[test]
+    fn template_headings_are_not_rim_names() {
+        // 番号付きのフォルダの曲（2026-12-03）。普通のスネアの音（胴鳴り +2〜+14 dB）にひな形の見出しが残っていた
+        let chart = crate::load(
+            "#BPM 120\n#WAV01 HNG-SNARE5.ogg\t;SE1 Side Stick\n#WAV02 UA-CLAP.ogg\t;SE1 Side Stick\n\
+             #WAV03 HNG-STICK.ogg\t;SE1 Side Stick\n#WAV04 sn.ogg\t;SD Rim Shot\n#WAV05 sn_b.ogg\t;Snare Rim\n\
+             #00112: 0102030405\n"
+                .as_bytes(),
+        );
+        let notes = crate::TempoMap::build(&chart).drum_notes(&chart);
+        assert_eq!(chart.rim_wavs(&notes), HashSet::from([3, 5]));
+        assert_eq!(
+            chart.rim_names(&notes),
+            HashMap::from([(3, RimName::CrossStick), (5, RimName::Rim)])
         );
     }
 
