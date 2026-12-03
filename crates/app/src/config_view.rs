@@ -1492,26 +1492,18 @@ fn check_rows(s: &mut Sections, c: &Check) {
         "It contains the model ({model}), the device name, the notes and velocities that arrived for each part, the hi-hat pedal range and the app version. It doesn't include folder paths or your PC's name.",
         "入るもの: 機種（{model}）、機器の名前、叩いた所ごとに届いたノート番号とベロシティ、ハイハットのペダルの値の幅、アプリのバージョン。フォルダの場所や PC の名前は入れません。"
     );
-    let (label, desc) = if model_check::can_send() {
-        (
+    s.at("").push(Row {
+        tone: Tone::Strong,
+        ..action(
+            ItemId::SendCheck(c.port),
             t("Send the Result", "結果を送る"),
+            String::new(),
             tf!(
                 "Opens a form in your browser with the result filled in. Check it and press Submit. No sign-in needed.\n{contents}",
                 "結果を入れたフォームをブラウザで開きます。中身を見てから「送信」を押してください。ログインは要りません。\n{contents}"
             ),
+            None,
         )
-    } else {
-        (
-            t("Copy the Result", "結果をコピーする"),
-            tf!(
-                "Copies the result as text to the clipboard.\n{contents}",
-                "結果を文字にしてクリップボードにコピーします。\n{contents}"
-            ),
-        )
-    };
-    s.at("").push(Row {
-        tone: Tone::Strong,
-        ..action(ItemId::SendCheck(c.port), label, String::new(), desc, None)
     });
     let summary = if skipped == 0 {
         tf!(
@@ -6061,9 +6053,10 @@ mod tests {
             dev[find(&dev, ItemId::CheckModel(0))].value,
             "1 / 2 が表のとおり"
         );
-        // 結果の一覧: 送る（フォームが無ければコピー）、まとめ、場所ごと、ペダル、もう一度
+        // 結果の一覧: 送る、まとめ、場所ごと、ペダル、もう一度
         let list = rows(Page::CheckResult(0), &info);
         assert_eq!(list[0].id, Some(ItemId::SendCheck(0)));
+        assert_eq!(list[0].name, "結果を送る");
         assert!(list.iter().any(|r| r.ctl == Ctl::Heading
             && r.name == "叩いた 2 か所のうち 1 か所が表のとおり（24 か所は飛ばした）"));
         let kick = &list[find(&list, ItemId::CheckStep(0))];
