@@ -10,7 +10,7 @@ use dtx::{DrumLane, NotePos};
 use engine::analysis::{NoteResult, TimedHit};
 use engine::input::Articulation;
 use engine::judge::{Judgement, Tally};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
 mod progress;
 
@@ -405,6 +405,20 @@ pub struct PlayTakes {
 
 pub struct Records {
     conn: Connection,
+}
+
+/// 記録のファイル `src` を `dest` に写す（バックアップ）。表の形は書き換えずに、読むだけで開く。
+/// `VACUUM INTO` なので、書きかけの分（WAL）も含めて形のそろった 1 つのファイルになる。`dest` があれば失敗する
+pub fn backup_file(src: &Path, dest: &Path) -> Result<()> {
+    let conn = Connection::open_with_flags(
+        src,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let dest = dest
+        .to_str()
+        .ok_or_else(|| rusqlite::Error::InvalidPath(dest.to_owned()))?;
+    conn.execute("VACUUM INTO ?1", [dest])?;
+    Ok(())
 }
 
 impl Records {
@@ -1890,5 +1904,44 @@ mod tests {
         // 前の版の音符は拍の位置が無いので、くせには入らない
         assert!(r.recent_timed_hits(10).unwrap().is_empty());
         assert_eq!(r.recent_results("a.dtx", 10, 10, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn backup_copies_without_upgrading() {
+        let dir = std::env::temp_dir().join(format!("st-records-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("records.sqlite");
+        {
+            // 前の版の形のまま（開いたまま、書きかけの分が WAL に残っていても写せる）
+            let conn = Connection::open(&src).unwrap();
+            conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute(
+                "INSERT INTO charts VALUES (1, 'a.dtx', 'A', '', '00', 0)",
+                [],
+            )
+            .unwrap();
+            let dest = dir.join("copy.sqlite");
+            backup_file(&src, &dest).unwrap();
+            // 同じ所へもう一度は写さない
+            assert!(backup_file(&src, &dest).is_err());
+            let copy = Connection::open(&dest).unwrap();
+            let v: i64 = copy
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(v, 1);
+            let n: i64 = copy
+                .query_row("SELECT count(*) FROM charts", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(n, 1);
+        }
+        let v: i64 = Connection::open(&src)
+            .unwrap()
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(v, 1, "写すときに元の形を書き換えない");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

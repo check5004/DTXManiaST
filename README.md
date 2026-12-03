@@ -183,7 +183,7 @@ Your drum hits are timestamped the moment they arrive and compared with where th
 
 <p align="center"><img src="docs/readme/devices.svg" width="960" alt="Every drum kit keeps its own settings: an e-drum module with the Roland preset on channel 10, a pad controller with custom notes, and the keyboard, all feeding the same ten lanes."></p>
 
-- Each MIDI device keeps its own settings: on or off, model, channel, minimum velocity and pad mapping. Models are mapped from the makers' official documents; ones not yet tested on a real kit are marked BETA ([supported models](docs/drum-models.md)). If you own one, **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match.
+- Each MIDI device keeps its own settings: on or off, model, channel, minimum velocity, double trigger filter and pad mapping. Models are mapped from the makers' official documents; ones not yet tested on a real kit are marked BETA ([supported models](docs/drum-models.md)). If you own one, **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match.
 - **Map pads by hitting them.** The app names each lane in turn and you hit the pad for it.
 - Hi-hat openness (CC4), cymbal chokes and the snare's head, rim and cross-stick are read.
 - **Rim shots and cross-sticks.** DTX has no rim lane, so the game looks at the names of the chart's snare sounds (and, if the name doesn't say, at the sound itself). Cross-sticks get a stick drawn across the note, rim shots get marks on both ends, and a small label tells you when you hit the head or the other kind instead. It never changes your judgement. If your kit has no cross-stick, turn on **Rim OK on Cross Sticks**.
@@ -245,7 +245,7 @@ On Windows, yes. They play behind the lanes, read by Windows' own Media Foundati
 <details>
 <summary><b>Where are my settings and records?</b></summary>
 
-In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmaniast.log`). Updating or reinstalling keeps them. If you used the app back when it was called DTXmaniaNXT, your `%APPDATA%\DTXmaniaNXT` folder is renamed to `DTXManiaST` the first time you start it, with everything inside. Uninstall from Windows Settings → Apps; your settings and records are left in place.
+In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlite` for every note you played, and `dtxmaniast.log`). Updating or reinstalling keeps them. Once a day when you start the app (and after each update), your records and settings are also copied into `backups` in the same folder, keeping the newest 10. If you used the app back when it was called DTXmaniaNXT, your `%APPDATA%\DTXmaniaNXT` folder is renamed to `DTXManiaST` the first time you start it, with everything inside. Uninstall from Windows Settings → Apps; your settings and records are left in place.
 </details>
 
 <details>

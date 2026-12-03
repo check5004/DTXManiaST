@@ -127,6 +127,8 @@ pub fn profile_for(config: &Config, device: Option<&MidiDevice>, port_name: &str
         Some(d) => {
             p.channel = (1..=16).contains(&d.channel).then(|| d.channel - 1);
             p.min_velocity = d.min_velocity.min(127);
+            p.retrigger_guard_us = (d.retrigger_ms > 0)
+                .then(|| i64::from(d.retrigger_ms.min(RETRIGGER_MAX_MS)) * 1000);
             p.apply_overrides(&note_overrides(&d.notes));
         }
         None => p.apply_overrides(&config.pad_overrides()),
@@ -171,6 +173,7 @@ pub fn device_mut<'a>(
                 preset: Preset::detect(base_name(&info.name)).name().to_owned(),
                 channel: 0,
                 min_velocity: 0,
+                retrigger_ms: 0,
                 disabled: false,
                 notes,
             });
@@ -269,6 +272,9 @@ pub fn reset_all(config: &mut Config) {
 }
 
 /// キーボードの既定の割り当て（DTX Web Editor と同じ並び。Q は HH オープン）
+/// 二度打ちを無視する間の上限（ミリ秒）。速いロールでも同じパッドの間はこれより長い
+pub const RETRIGGER_MAX_MS: u8 = 50;
+
 pub const DEFAULT_KEYS: [(KeyCode, DrumLane); 11] = [
     (KeyCode::KeyA, DrumLane::LC),
     (KeyCode::KeyS, DrumLane::HH),
@@ -632,11 +638,18 @@ mod tests {
         let ports = [port("Finger Drum Pad", "fgdp"), port("V51", "v51")];
         device_mut(&mut c, &ports, 0).unwrap().channel = 10;
         device_mut(&mut c, &ports, 0).unwrap().min_velocity = 8;
+        device_mut(&mut c, &ports, 0).unwrap().retrigger_ms = 200;
         device_mut(&mut c, &ports, 1).unwrap().disabled = true;
         let p = profiles(&c, &ports);
         assert_eq!(p[0].channel, Some(9));
         assert_eq!(p[0].min_velocity, 8);
+        // 二度打ちを無視する間は上限で止める
+        assert_eq!(
+            p[0].retrigger_guard_us,
+            Some(i64::from(RETRIGGER_MAX_MS) * 1000)
+        );
         assert_eq!(p[1].min_velocity, 0);
+        assert_eq!(p[1].retrigger_guard_us, None);
         assert_eq!(p[1].channel, None);
         assert_eq!(ports_to_open(&c, &port_keys(&ports)), vec![true, false]);
     }

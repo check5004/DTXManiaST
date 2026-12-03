@@ -16,6 +16,8 @@
 mod app_dirs;
 mod app_icon;
 mod audio;
+mod awake;
+mod backup;
 mod band;
 mod capture;
 mod chart_picture;
@@ -516,6 +518,8 @@ struct App {
     pedals: Vec<PedalHold>,
     /// 押しているキー（LP のキーを押している間は、左ペダルの絵を沈めたままにする）
     held_keys: HashSet<KeyCode>,
+    /// 遊んでいる間は画面を消さないよう OS に頼む（MIDI は OS の「触った」に数えられないため）
+    awake: awake::Awake,
     /// 届いた MIDI の見張り（設定の画面に出す最後の打撃と、ログ）
     monitor: MidiMonitor,
     /// MIDI の機器がつながったか外れたかを最後に調べた時刻
@@ -796,6 +800,8 @@ impl App {
         let ports = midi.as_ref().map_or(&[][..], |m| m.ports.as_slice());
         let menu_inputs = inputs::normalizers(&config, ports);
         let keys = inputs::keyboard_map(&config);
+        // 記録を開く（アップデートなら形を書き換える）前に、記録と設定のバックアップを取る
+        backup::on_start();
         let history = History::open();
         songs.set_stats(history.chart_stats());
         let updater = update::Updater::start(
@@ -824,6 +830,7 @@ impl App {
             keys,
             pedals: Vec::new(),
             held_keys: HashSet::new(),
+            awake: awake::Awake::new(),
             monitor: MidiMonitor::default(),
             ports_checked: Instant::now(),
             last_hh_us: None,
@@ -1221,6 +1228,32 @@ impl App {
             )
             .to_owned(),
         );
+    }
+
+    /// 設定をすべて初めに戻す（記録・曲のフォルダ・言語・割り当ては残す）。前の設定は別のファイルに残す
+    fn reset_settings(&mut self) {
+        if let Some(path) = Config::before_reset_path()
+            && let Err(e) = self.config.save_copy(&path)
+        {
+            log::warn!("cannot save {}: {e:#}", path.display());
+            self.config_toast(
+                t(
+                    "Couldn't save your current settings, so nothing was reset",
+                    "今の設定を保存できなかったため、戻すのをやめました",
+                )
+                .to_owned(),
+            );
+            return;
+        }
+        self.config = self.config.reset_settings();
+        self.config.save();
+        log::info!("settings reset");
+        apply_volumes(&self.config);
+        self.updater.set_mode(self.config.update_mode());
+        self.updater
+            .set_small(self.config.settings.flag(settings::SMALL_UPDATES));
+        self.refresh_pads();
+        self.config_toast(t("All settings were reset", "設定をすべて初めに戻しました").to_owned());
     }
 
     /// シャッターを閉じ、閉じ終えたら `next` へ移る（閉じているあいだは操作を受け付けない）
@@ -2402,6 +2435,21 @@ impl App {
             None => Vec::new(),
         };
         let paused_panel = self.quick.is_some();
+        // パッドを叩いている間と遊んでいる間は、画面を消さない
+        let now = Instant::now();
+        let hit = received.iter().any(|(_, msgs)| {
+            msgs.iter()
+                .any(|m| matches!(m, MidiMessage::NoteOn { velocity, .. } if *velocity > 0))
+        });
+        if hit {
+            self.awake.hit(now);
+        }
+        let playing = match &self.screen {
+            Screen::Play(..) => !paused_panel,
+            Screen::Loading(_) | Screen::Replay(_) => true,
+            _ => false,
+        };
+        self.awake.update(playing, now);
         self.track_scene();
         let checking = !closing && self.checking();
         if checking {
@@ -3175,6 +3223,19 @@ impl App {
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Pause)));
     }
 
+    /// ほかのウィンドウへ移ったときに一時停止してよいか（演奏中で、止めていなくて、STAGE FAILED でも終わりかけでもない）
+    fn can_auto_pause(&self) -> bool {
+        match &self.screen {
+            Screen::Play(play, view) => {
+                self.quick.is_none()
+                    && self.after_close.is_none()
+                    && !play.paused()
+                    && view.frozen_ms().is_none()
+            }
+            _ => false,
+        }
+    }
+
     /// 一時停止の板を閉じて、演奏を続ける
     fn resume_play(&mut self) {
         self.quick = None;
@@ -3404,6 +3465,14 @@ impl App {
                     self.refresh_pads();
                 }
             }
+            ItemId::DeviceRetrigger(port) => {
+                let ports = self.ports().to_vec();
+                if let Some(d) = inputs::device_mut(&mut self.config, &ports, port) {
+                    d.retrigger_ms = v.clamp(0, i64::from(inputs::RETRIGGER_MAX_MS)) as u8;
+                    self.config.save();
+                    self.refresh_pads();
+                }
+            }
             ItemId::ImportMidi(i) => {
                 if let Some(m) = self.import.plan.as_mut().and_then(|p| p.midi.get_mut(i)) {
                     m.on = v != 0;
@@ -3603,6 +3672,7 @@ impl App {
             }
             ItemId::ImportApply => self.import_apply(),
             ItemId::ImportUndo => self.import_undo(),
+            ItemId::ResetSettings => self.reset_settings(),
             ItemId::ResetPads => {
                 inputs::reset_all(&mut self.config);
                 self.config.save();
@@ -5224,6 +5294,7 @@ fn config_info<'a>(
                 default_preset: engine::input::Preset::detect(midi::base_name(&p.name)),
                 channel: profiles[i].channel.map_or(0, |c| c + 1),
                 min_velocity: profiles[i].min_velocity,
+                retrigger_ms: d.map_or(0, |d| d.retrigger_ms),
                 changes: d.map_or(config.pad_notes.len(), |d| d.notes.len()),
                 last: monitor.last(i).map(str::to_owned),
             }
@@ -5441,6 +5512,10 @@ impl ApplicationHandler for App {
                 // ほかの窓へ移ると、離したキーが届かないことがある
                 if !focused {
                     self.held_keys.clear();
+                    // 設定で選んでいれば一時停止する（MIDI は裏でも届くので、既定は止めない）
+                    if self.config.settings.flag(settings::PAUSE_ON_BLUR) && self.can_auto_pause() {
+                        self.open_pause();
+                    }
                 }
             }
             _ => {}
