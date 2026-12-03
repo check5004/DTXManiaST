@@ -1,8 +1,8 @@
 # スキン（`assets/skin`）
 
-DTXManiaST の画面の画像と効果音です。リリースのビルドではアプリ（exe）に埋め込むので、exe だけで動きます（読み込みは `crates/app/src/skin.rs`）。ファイル名と配置（アプリが絵を切り出す位置）は DTXManiaNX v2.0 のスキンに合わせていますが、中身は段階を分けてすべて DTXManiaST のために作り直しました（2026-11-23 に終わり）。
+DTXManiaST の画面の画像と効果音です。リリースのビルドではアプリ（exe）に埋め込むので、exe だけで動きます（読み込みは `crates/app/src/skin.rs`）。ファイル名と配置（アプリが絵を切り出す位置）は DTXManiaNX v2.0 のスキンに合わせていますが、中身は、アプリに入れるものをすべて自分たちのライセンスで配れるよう、段階を分けて DTXManiaST のために作った素材に置き換えました（2026-11-23 に終わり）。
 
-## 作り直しの経過
+## 置き換えの経過
 
 | 段階 | 範囲 | 状態 |
 |---|---|---|
@@ -69,11 +69,11 @@ DTXManiaST の画面の画像と効果音です。リリースのビルドでは
 
 ## もとにした DTXManiaNX v2.0 のスキン
 
-0.10.0 までのリリースには、作り直していない画像が DTXManiaNX v2.0 のスキンのまま入っていました。今の `assets/skin` には、v2.0 から写したファイルは残っていません。ファイル名と、アプリが絵を切り出す位置は v2.0 に合わせています。
+0.10.0 までのリリースには、まだ置き換えていない画像が DTXManiaNX v2.0 のスキンのまま入っていました。今の `assets/skin` には、v2.0 から写したファイルは残っていません。ファイル名と、アプリが絵を切り出す位置は v2.0 に合わせています。画面の作りのお手本にさせてもらった v2.0 の作者の BocuD さんに感謝します。
 
 - 写していたのは [BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX)（DTXManiaNX v2.0）のタグ `V2.0.0-20260121-5`（コミット `76c2c35`、v2.0.0 Beta 20260121）の `Runtime/System`（`Graphics` と `Sounds`）です。0.2.0 までは limyz 版の `Runtime/System`（このリポジトリの `master` ブランチのコミット `9cdabe2`）でした。
 - BocuD/DTXmaniaNX は [limyz/DTXmaniaNX](https://github.com/limyz/DTXmaniaNX) 1.4.2 からのフォークで、DTXManiaNX は DTXMania（DTXMania Group）から DTXManiaXG verK などを経て続くフォークです。上流に入っていた DTXMania の著作権の表記: Copyright (C) 2000 2010 DTXMania Group
-- 過去のリリースとコミットに入っている v2.0 のファイルには、このリポジトリの MIT ライセンスも CC BY 4.0 も及びません。権利は元の作者にあります。上流のリポジトリにはライセンスの記載がなく、`Runtime/Licenses/dtxmania.txt`（DTXMania Group の使用許諾）は DTXMania のソフトウェアについてのものです。
+- 過去のリリースとコミットに入っている v2.0 のファイルには、このリポジトリの MIT ライセンスも CC BY 4.0 も及びません。権利は元の作者にあります。これらを DTXManiaST に入れて配ったのはこちらの判断で、その責任はこちらにあります。上流のリポジトリにはライセンスの記載がなく、`Runtime/Licenses/dtxmania.txt`（DTXMania Group の使用許諾）は DTXMania のソフトウェアについてのものです。
 - 画面の配置は KONAMI の「GITADORA」シリーズにならっています。「GITADORA」は株式会社コナミデジタルエンタテインメントの商標です。このアプリは KONAMI とは関係ありません。
 - 権利をお持ちの方から求めがあれば、対応します。[Issue](https://github.com/check5004/DTXManiaST/issues) でお知らせください。
 

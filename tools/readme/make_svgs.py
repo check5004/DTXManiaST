@@ -154,9 +154,9 @@ def hero(lang: str) -> Svg:
         960,
         420,
         "DTXManiaST",
-        "A drum game and practice app for DTX charts. Notes fall into the NX-style lanes and are judged as you hit."
+        "An unofficial, fan-made drum game and practice app for DTX charts, made for electronic drums. Notes fall down ten lanes and are judged as you hit."
         if en
-        else "DTX 譜面で遊べるドラムゲーム兼練習ソフト。DTXManiaNX と同じレーンにチップが流れてきて、叩くと判定が出る。",
+        else "ファンが作っている非公式の、電子ドラムで DTX 譜面を叩けるドラムゲーム兼練習ソフト。10 のレーンにチップが流れてきて、叩くと判定が出る。",
     )
     card_bg(s, glow=("0.82", "0.35", MAGENTA))
     # 題
@@ -167,17 +167,17 @@ def hero(lang: str) -> Svg:
     )
     s.add(f'<text x="52" y="122" font-size="58" font-weight="800" fill="{INK}" letter-spacing="-1">DTXMania<tspan fill="url(#{gid})">ST</tspan></text>')
     if en:
-        s.add(text(54, 160, "Play DTX drum charts.", 25, INK, 700))
+        s.add(text(54, 160, "Play DTX charts on your e-drums.", 25, INK, 700))
         s.add(text(54, 192, "Practice the parts you miss.", 25, INK, 700))
-        s.add(text(54, 226, "Written from scratch in Rust, laid out like DTXManiaNX v2.0.", 15, SUB))
-        s.add(text(54, 248, "Made for electronic drums. Windows first, macOS and Linux too.", 15, SUB))
-        tags = [("E-drums (MIDI)", CYAN), ("Practice mode", GREEN), ("Timing tools", YELLOW), ("Free", MAGENTA)]
+        s.add(text(54, 226, "An unofficial, fan-made app. Drums only.", 15, SUB))
+        s.add(text(54, 248, "Windows first, macOS and Linux too.", 15, SUB))
+        tags = [("E-drums (MIDI)", CYAN), ("Practice mode", GREEN), ("Drills", YELLOW), ("Free", MAGENTA)]
     else:
-        s.add(text(54, 160, "DTX 譜面で遊んで、", 25, INK, 700))
+        s.add(text(54, 160, "電子ドラムで DTX 譜面を叩いて、", 25, INK, 700))
         s.add(text(54, 192, "苦手なフレーズを集中練習。", 25, INK, 700))
-        s.add(text(54, 226, "画面の配置は DTXManiaNX v2.0、中身は Rust でゼロから作り直し。", 15, SUB))
-        s.add(text(54, 248, "電子ドラム向け。Windows 版のほか、macOS・Linux 版もあります。", 15, SUB))
-        tags = [("電子ドラム（MIDI）", CYAN), ("練習モード", GREEN), ("タイミング調整", YELLOW), ("無料", MAGENTA)]
+        s.add(text(54, 226, "ファンが作っている非公式のソフト。ドラム専用です。", 15, SUB))
+        s.add(text(54, 248, "Windows 版のほか、macOS・Linux 版もあります。", 15, SUB))
+        tags = [("電子ドラム（MIDI）", CYAN), ("練習モード", GREEN), ("基礎練習", YELLOW), ("無料", MAGENTA)]
     x = 52
     for label, col in tags:
         x += pill(s, x, 274, label, col) + 10
@@ -300,7 +300,7 @@ def steps(lang: str) -> Svg:
     )
     period = 6.0
     cards = [
-        ("Install" if en else "インストール", ["Run DTXManiaST-Setup.exe.", "No admin rights, no NX needed."] if en else ["Setup.exe を実行するだけ。", "管理者権限も NX も不要です。"]),
+        ("Install" if en else "インストール", ["Run DTXManiaST-Setup.exe.", "No admin rights needed."] if en else ["Setup.exe を実行するだけ。", "管理者権限は要りません。"]),
         ("Add your songs" if en else "曲を追加", ["Pick your DTX song folder", "or drop it on the window."] if en else ["DTX の曲フォルダを選ぶか、", "ウィンドウにドロップします。"]),
         ("Plug in and play" if en else "つないで遊ぶ", ["Connect your e-drum by USB-MIDI.", "Found automatically."] if en else ["電子ドラムを USB-MIDI で", "つなげば自動で認識します。"]),
     ]
@@ -364,18 +364,19 @@ def timing(lang: str) -> Svg:
     s = Svg(
         lang,
         960,
-        300,
+        260,
         "Judged by when the hit arrives" if en else "叩いた瞬間の時刻で判定",
-        "Each MIDI hit is stamped the moment it arrives and compared with where the music is playing, not rounded to the next screen frame."
+        "Each MIDI hit is stamped the moment it arrives and compared with where the music is playing."
         if en
-        else "MIDI 入力を受け取った時刻と曲の再生位置を比べて判定する。画面のフレーム単位には丸めない。",
+        else "MIDI 入力を受け取った時刻と、曲の再生位置を比べて判定する。",
     )
     card_bg(s)
     period = 4.0
     ms = 7.0  # 1 ms の幅
     cx = 520
     hit_ms = 3
-    s.add(text(40, 46, "Timing is measured, not guessed" if en else "フレーム単位ではなく、叩いた瞬間で判定", 22, INK, 800))
+    y = 150
+    s.add(text(40, 46, "Judged by when the hit arrives" if en else "叩いた瞬間の時刻で判定", 22, INK, 800))
     s.add(
         text(
             40,
@@ -387,51 +388,33 @@ def timing(lang: str) -> Svg:
             SUB,
         )
     )
-    rows = [
-        (130, "If judged per frame" if en else "フレーム単位の判定", False),
-        (226, "DTXManiaST", True),
-    ]
-    frame_ms = 1000 / 60
-    for y, label, ours in rows:
-        s.add(text(40, y + 5, label, 15, CYAN if ours else SUB, 700))
-        x0, x1 = cx - 40 * ms, cx + 40 * ms
-        s.add(f'<line x1="{x0}" y1="{y}" x2="{x1}" y2="{y}" stroke="#33415A" stroke-width="2"/>')
-        # 判定の幅（PERFECT ±34 の一部）
-        s.add(f'<rect x="{cx - 34 * ms}" y="{y - 14}" width="{68 * ms}" height="28" rx="6" fill="{GREEN}" fill-opacity="0.06"/>')
-        s.add(f'<line x1="{cx}" y1="{y - 22}" x2="{cx}" y2="{y + 22}" stroke="{INK}" stroke-width="2"/>')
-        s.add(text(cx, y - 28, "note" if en else "チップ", 11, SUB, 600, "middle"))
-        if not ours:
-            first = -37.0
-            k = 0
-            while first + k * frame_ms <= 40:
-                fx = cx + (first + k * frame_ms) * ms
-                s.add(f'<line x1="{fx:.1f}" y1="{y - 10}" x2="{fx:.1f}" y2="{y + 10}" stroke="#56657E" stroke-width="2"/>')
-                k += 1
-            s.add(text(x1 + 12, y + 5, "frames (60 fps)" if en else "フレーム（60fps）", 11, DIM))
-        else:
-            s.add(f'<path d="M{x0} {y + 30} ' + " ".join(f"L{x0 + k * 4} {y + 30 + 5 * math.sin(k * 0.9) * math.sin(k * 0.13)}" for k in range(int((x1 - x0) / 4))) + f'" stroke="{MAGENTA}" stroke-opacity="0.6" fill="none"/>')
-            s.add(text(x1 + 12, y + 34, "audio position" if en else "曲の再生位置", 11, MAGENTA))
-    # 打撃の印（両方の行に同時に届く）
+    s.add(f'<circle cx="47" cy="{y}" r="6" fill="{ORANGE}"/>')
+    s.add(text(60, y + 5, "your hit (MIDI)" if en else "ドラムの入力（MIDI）", 14, SUB, 700))
+    x0, x1 = cx - 40 * ms, cx + 40 * ms
+    s.add(f'<line x1="{x0}" y1="{y}" x2="{x1}" y2="{y}" stroke="#33415A" stroke-width="2"/>')
+    # 判定の幅（PERFECT ±34 の一部）
+    s.add(f'<rect x="{cx - 34 * ms}" y="{y - 14}" width="{68 * ms}" height="28" rx="6" fill="{GREEN}" fill-opacity="0.06"/>')
+    s.add(f'<line x1="{cx}" y1="{y - 22}" x2="{cx}" y2="{y + 22}" stroke="{INK}" stroke-width="2"/>')
+    s.add(text(cx, y - 28, "note" if en else "チップ", 11, SUB, 600, "middle"))
+    s.add(f'<path d="M{x0} {y + 30} ' + " ".join(f"L{x0 + k * 4} {y + 30 + 5 * math.sin(k * 0.9) * math.sin(k * 0.13)}" for k in range(int((x1 - x0) / 4))) + f'" stroke="{MAGENTA}" stroke-opacity="0.6" fill="none"/>')
+    s.add(text(x1 + 12, y + 34, "audio position" if en else "曲の再生位置", 11, MAGENTA))
+    # 打撃の印
     hx = cx + hit_ms * ms
     arrive = 1.0
-    # フレームで見る場合: 次のフレームまで待つ
-    next_frame = -37.0 + math.ceil((hit_ms + 37.0) / frame_ms) * frame_ms
-    fx = cx + next_frame * ms
     s.css.append(
         f"@keyframes inA{{0%{{transform:translateY(-34px);opacity:0}}{arrive / period * 100:.2f}%{{transform:translateY(0);opacity:1}}100%{{transform:translateY(0);opacity:1}}}}"
         f".ia{{animation:inA {period}s ease-out infinite}}"
     )
-    for y, _, ours in rows:
-        s.add(f'<g class="ia"><circle cx="{hx}" cy="{y}" r="7" fill="{ORANGE}"/></g>')
+    s.add(f'<g class="ia"><circle cx="{hx}" cy="{y}" r="7" fill="{ORANGE}"/></g>')
     w1 = s.window(period, [(arrive, period - 0.3)], fade=0.1)
-    w2 = s.window(period, [(arrive + 0.6, period - 0.3)], fade=0.1)
-    yA, yB = rows[0][0], rows[1][0]
-    s.add(f'<g class="{w2}"><circle cx="{fx}" cy="{yA}" r="9" fill="none" stroke="{SUB}" stroke-width="2"/>'
-          f'<path d="M{hx + 8} {yA - 16} Q {(hx + fx) / 2} {yA - 30} {fx} {yA - 12}" stroke="{SUB}" fill="none" stroke-dasharray="3 3"/>'
-          + text(fx + 16, yA - 18, (f"seen at the next frame: +{next_frame:.0f} ms" if en else f"次のフレームで検出: +{next_frame:.0f} ms"), 13, SUB, 700)
-          + "</g>")
-    s.add(f'<g class="{w1}">' + text(hx + 16, yB - 18, (f"stamped on arrival: +{hit_ms} ms" if en else f"入力時刻で判定: +{hit_ms} ms"), 14, ORANGE, 800) + "</g>")
-    s.add(text(40, 284, "Up to 16.7 ms of error at 60 fps is avoided. Window size and frame rate do not change your judgement." if en else "60fps のフレーム単位の判定で生じる最大 16.7ms の誤差がありません。ウィンドウサイズやフレームレートにも左右されません。", 13, DIM))
+    s.add(f'<g class="{w1}">' + text(hx + 16, y - 18, (f"stamped on arrival: +{hit_ms} ms" if en else f"入力時刻で判定: +{hit_ms} ms"), 14, ORANGE, 800) + "</g>")
+    w2 = s.window(period, [(arrive + 0.5, period - 0.3)], fade=0.1)
+    s.add(
+        f'<g class="{w2}">'
+        + text(cx, y - 52, "PERFECT", 20, YELLOW, 800, "middle", extra=' font-style="italic"')
+        + "</g>"
+    )
+    s.add(text(40, 238, "Window size and frame rate don't change your judgement." if en else "ウィンドウサイズやフレームレートで判定が変わることはありません。", 13, DIM))
     return s
 
 
@@ -715,8 +698,9 @@ def update(lang: str) -> Svg:
             for k, item in enumerate(("Start", "Config", "Quit")):
                 s.add(text(mx, sy + 34 + k * 20, item, 13, "#C8D3E3", 700, "middle"))
         if i == 0:
-            s.add(f'<rect x="{sx + 28}" y="{sy + 84}" width="{sw - 56}" height="24" rx="6" fill="{GREEN}" fill-opacity="0.18" stroke="{GREEN}"/>')
-            s.add(text(mx, sy + 101, f"{SAMPLE_VERSION} Available" if en else f"新しい版 {SAMPLE_VERSION}", 12, GREEN, 800, "middle"))
+            pad = 28 if en else 12
+            s.add(f'<rect x="{sx + pad}" y="{sy + 84}" width="{sw - pad * 2}" height="24" rx="6" fill="{GREEN}" fill-opacity="0.18" stroke="{GREEN}"/>')
+            s.add(text(mx, sy + 101, f"{SAMPLE_VERSION} Available" if en else f"新しいバージョン {SAMPLE_VERSION}", 12, GREEN, 800, "middle"))
         elif i == 1:
             # 演奏の画面と隅の %
             for k, name in enumerate(LANES):
@@ -727,7 +711,7 @@ def update(lang: str) -> Svg:
                 s.add(text(sx + sw - 31, sy + sh - 13, f"{k}%", 11, CYAN, 800, "middle", f"{w} mono"))
         elif i == 2:
             s.add(f'<rect x="{sx + 22}" y="{sy + 84}" width="{sw - 44}" height="24" rx="6" fill="{ORANGE}" fill-opacity="0.18" stroke="{ORANGE}"/>')
-            s.add(text(mx, sy + 101, "Restart to Update" if en else "再起動して入れ替える", 12, ORANGE, 800, "middle"))
+            s.add(text(mx, sy + 101, "Restart to Update" if en else "再起動してアップデート", 12, ORANGE, 800, "middle"))
         else:
             s.add(f'<rect x="{sx + 22}" y="{sy + 84}" width="{sw - 44}" height="24" rx="12" fill="{CYAN}" fill-opacity="0.18"/>')
             s.add(text(mx, sy + 101, f"Updated to {SAMPLE_VERSION}" if en else f"{SAMPLE_VERSION} になりました", 12, CYAN, 800, "middle"))
@@ -746,58 +730,65 @@ def lineage(lang: str) -> Svg:
     s = Svg(
         lang,
         960,
-        300,
-        "Where DTXManiaST comes from" if en else "DTXManiaST の系譜",
-        "DTXMania, DTXManiaXG verK, DTXManiaNX by limyz, DTXManiaNX v2.0 by BocuD, and DTXManiaST. DTXManiaST is new code. It follows the v2.0 screen layout; its skin started from v2.0's and is now all its own artwork."
+        320,
+        "The DTXMania family" if en else "DTXMania と派生版",
+        "DTXMania, then DTXManiaXG verK, DTXManiaNX by limyz and fisyher, and DTXManiaNX v2.0 by BocuD, each forked from the one before. "
+        "DTXManiaST is an unofficial side project outside this line: its code is new, it follows the v2.0 screen layout, and its skin started from v2.0's and is now all its own artwork."
         if en
-        else "DTXMania、DTXManiaXG verK、limyz 版 DTXManiaNX、BocuD 版 DTXManiaNX v2.0、DTXManiaST の順。DTXManiaST のソースコードは新規。画面の配置は v2.0 にならい、スキンは v2.0 のものから始めて、すべて自前の素材に置き換えた。",
+        else "DTXMania から DTXManiaXG verK、limyz・fisyher の DTXManiaNX、BocuD の DTXManiaNX v2.0 へと、それぞれ前のプロジェクトからフォークして続いている。"
+        "DTXManiaST はこの流れの外にある非公式のサイドプロジェクトで、ソースコードは新規。画面の配置は v2.0 にならい、スキンは v2.0 のものから始めて、今はすべて自前の素材。",
     )
     card_bg(s)
+    s.add(text(40, 44, "The DTXMania family" if en else "DTXMania と派生版", 20, INK, 800))
+    s.add(text(40, 68, "As described in the DTXManiaNX READMEs and the projects' own pages." if en else "DTXManiaNX の README と各プロジェクトのページの記載をもとにしています。", 13, SUB))
     nodes = [
-        ("DTXMania", "FROM · DTXMania Group", "2000 –", "#8FA3BF"),
-        ("DTXManiaXG verK", "kairera0467", "", "#8FA3BF"),
-        ("DTXManiaNX", "limyz · fisyher", "", "#8FA3BF"),
-        ("DTXManiaNX v2.0", "BocuD", "", MAGENTA),
-        ("DTXManiaST", "this project · Rust" if en else "本作 · Rust", "2026 –", CYAN),
+        ("DTXMania", "FROM · DTXMania Group", "2000 –"),
+        ("DTXManiaXG verK", "kairera0467", ""),
+        ("DTXManiaNX", "limyz · fisyher", ""),
+        ("DTXManiaNX v2.0", "BocuD", ""),
     ]
-    w, gap, y = 166, 22, 92
-    for i, (name, who, when, col) in enumerate(nodes):
-        x = 30 + i * (w + gap)
-        s.add(f'<rect x="{x}" y="{y}" width="{w}" height="78" rx="12" fill="#111827" stroke="{col}" stroke-width="{2.5 if i >= 3 else 1.5}"/>')
+    w, gap, y, h = 200, 26, 90, 78
+    x_start = (960 - (4 * w + 3 * gap)) // 2
+    for i, (name, who, when) in enumerate(nodes):
+        x = x_start + i * (w + gap)
+        s.add(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="12" fill="#111827" stroke="#8FA3BF" stroke-width="1.5"/>')
         s.add(text(x + w / 2, y + 30, name, 15, INK, 800, "middle"))
-        s.add(text(x + w / 2, y + 52, who, 12, col, 600, "middle"))
+        s.add(text(x + w / 2, y + 52, who, 12, "#B9C6D8", 600, "middle"))
         if when:
             s.add(text(x + w / 2, y + 69, when, 11, DIM, 600, "middle"))
         if i < 3:
             ax = x + w + 2
             s.add(f'<path d="M{ax} {y + 39} h{gap - 6} m-6 -5 l6 5 l-6 5" stroke="#8FA3BF" stroke-width="2" fill="none"/>')
-    # v2.0 → DTXManiaST は、画面の配置とスキンの出発点だけ（点線）
-    x3 = 30 + 3 * (w + gap) + w
-    s.add(f'<path d="M{x3 + 2} {y + 39} h{gap - 6} m-6 -5 l6 5 l-6 5" stroke="{MAGENTA}" stroke-width="2" fill="none" stroke-dasharray="4 3"/>')
-    s.add(text(40, 44, "Where it comes from" if en else "DTXManiaST の系譜", 20, INK, 800))
-    s.add(text(40, 68, "Code lineage of the DTXMania family, as described in the DTXManiaNX READMEs." if en else "DTXManiaNX の README の記載をもとにした、DTXMania から続く派生の流れ。", 13, SUB))
+    # DTXManiaST は流れの外に、小さく置く（v2.0 から画面の配置だけを借りている）
+    vx = x_start + 3 * (w + gap) + w / 2
+    sw, sh, sy = 184, 60, 222
+    sx = vx - sw / 2
+    s.add(f'<path d="M{vx} {y + h + 2} V{sy - 6} m-5 -6 l5 6 l5 -6" stroke="#6E7F99" stroke-width="1.5" fill="none" stroke-dasharray="4 3"/>')
+    s.add(text(vx - 10, y + h + 34, "screen layout" if en else "画面の配置", 11, SUB, 600, "end"))
+    s.add(f'<rect x="{sx}" y="{sy}" width="{sw}" height="{sh}" rx="10" fill="#0E1420" stroke="#3A4A66" stroke-dasharray="4 3"/>')
+    s.add(text(vx, sy + 25, "DTXManiaST", 14, SUB, 700, "middle"))
+    s.add(text(vx, sy + 45, "unofficial side project" if en else "非公式のサイドプロジェクト", 11, DIM, 600, "middle"))
     # 下の説明
     notes = (
         [
-            ("— code", "Each project was forked from the one before it.", "#8FA3BF", False),
-            ("- - screens", "DTXManiaST follows the v2.0 screen layout. Its skin started from v2.0's and is now all its own artwork.", MAGENTA, True),
-            ("", "DTXManiaST's code is written from scratch in Rust. No upstream code is copied.", CYAN, False),
+            ("— code", "Each project was forked from the one before it. Thank you to everyone who built them.", False),
+            ("- - layout", "DTXManiaST follows the v2.0 screen layout. Its code is new (Rust),", True),
+            ("", "and its skin started from v2.0's and is now all its own artwork.", None),
         ]
         if en
         else [
-            ("— コード", "各プロジェクトは、左隣のプロジェクトからのフォークです。", "#8FA3BF", False),
-            ("- - 画面のみ", "DTXManiaST は v2.0 の画面の配置にならっています。スキンは v2.0 のものから始め、今はすべて自前の素材です。", MAGENTA, True),
-            ("", "DTXManiaST のソースコードは Rust で新規に書いたもので、上流のコードは含みません。", CYAN, False),
+            ("— コード", "各プロジェクトは、左隣のプロジェクトからのフォークです。作ってきた皆さんに感謝します。", False),
+            ("- - 配置", "DTXManiaST は v2.0 の画面の配置にならっています。ソースコードは新規（Rust）で、", True),
+            ("", "スキンは v2.0 のものから始め、今はすべて自前の素材です。", None),
         ]
     )
-    for k, (lab, body, col, dashed) in enumerate(notes):
-        yy = 210 + k * 26
+    for k, (lab, body, dashed) in enumerate(notes):
+        yy = 222 + k * 24
         if lab:
+            col = "#8FA3BF" if not dashed else "#6E7F99"
             s.add(f'<line x1="40" y1="{yy - 4}" x2="70" y2="{yy - 4}" stroke="{col}" stroke-width="2" {"stroke-dasharray=\"4 3\"" if dashed else ""}/>')
             s.add(text(78, yy, lab.replace("— ", "").replace("- - ", ""), 12, col, 700))
-        else:
-            s.add(f'<circle cx="55" cy="{yy - 4}" r="5" fill="{col}"/>')
-        s.add(text(200 if lab or True else 78, yy, body, 13, INK if not lab else SUB))
+        s.add(text(150, yy, body, 13, SUB))
     return s
 
 

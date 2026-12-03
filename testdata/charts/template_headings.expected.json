@@ -1,0 +1,18 @@
+{
+  "title": "ひな形の見出し",
+  "notes": [
+    { "ms": 2000, "lane": "HH", "measure": 1, "pos": "0" },
+    { "ms": 2000, "lane": "CY", "measure": 1, "pos": "0" },
+    { "ms": 2000, "lane": "RD", "measure": 1, "pos": "0" },
+    { "ms": 3000, "lane": "CY", "measure": 1, "pos": "1/2" },
+    { "ms": 3000, "lane": "HHO", "measure": 1, "pos": "1/2" },
+    { "ms": 3000, "lane": "LP", "measure": 1, "pos": "1/2" },
+    { "ms": 4000, "lane": "SD", "measure": 2, "pos": "0" },
+    { "ms": 4500, "lane": "SD", "measure": 2, "pos": "1/4" },
+    { "ms": 5000, "lane": "SD", "measure": 2, "pos": "1/2" },
+    { "ms": 5500, "lane": "SD", "measure": 2, "pos": "3/4" }
+  ],
+  "rim_wavs": ["08", "09"],
+  "rim_names": { "08": "CrossStick", "09": "CrossStick" },
+  "sound_kinds": [{ "wav": "06", "lane": "SD", "kind": "clap" }]
+}
