@@ -1,0 +1,25 @@
+{
+  "title": "特殊な音",
+  "notes": [
+    { "ms": 2000, "lane": "CY", "measure": 1, "pos": "0" },
+    { "ms": 2000, "lane": "RD", "measure": 1, "pos": "0" },
+    { "ms": 2000, "lane": "LP", "measure": 1, "pos": "0" },
+    { "ms": 2500, "lane": "HH", "measure": 1, "pos": "1/4" },
+    { "ms": 2500, "lane": "SD", "measure": 1, "pos": "1/4" },
+    { "ms": 2500, "lane": "CY", "measure": 1, "pos": "1/4" },
+    { "ms": 3000, "lane": "RD", "measure": 1, "pos": "1/2" },
+    { "ms": 3000, "lane": "LC", "measure": 1, "pos": "1/2" },
+    { "ms": 3500, "lane": "SD", "measure": 1, "pos": "3/4" },
+    { "ms": 3500, "lane": "HT", "measure": 1, "pos": "3/4" },
+    { "ms": 3500, "lane": "LC", "measure": 1, "pos": "3/4" }
+  ],
+  "sound_kinds": [
+    { "wav": "02", "lane": "CY", "kind": "splash" },
+    { "wav": "02", "lane": "LC", "kind": "splash" },
+    { "wav": "03", "lane": "RD", "kind": "china" },
+    { "wav": "04", "lane": "SD", "kind": "clap" },
+    { "wav": "06", "lane": "HT", "kind": "percussion" },
+    { "wav": "08", "lane": "RD", "kind": "cowbell" },
+    { "wav": "09", "lane": "HH", "kind": "tambourine" }
+  ]
+}

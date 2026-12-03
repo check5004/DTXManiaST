@@ -206,6 +206,55 @@ pub fn accent_mark(c: &Canvas, tip_x: f32, y: f32, alpha: f32) {
     }
 }
 
+/// スプラッシュの札の色（水色）とチャイナの札の色（橙）
+pub(crate) const SPLASH_TAG: Color32 = Color32::from_rgb(90, 220, 255);
+pub(crate) const CHINA_TAG: Color32 = Color32::from_rgb(255, 140, 60);
+
+/// レーン `lane` の y にあるチップのすぐ上に、スプラッシュ・チャイナの札を 1 枚。
+/// 札の文字はレーンの名前（HH・CY）と同じく、どの言葉でも英字のまま
+fn draw_tag(
+    c: &Canvas,
+    g: &mut Gfx,
+    looks: &Looks,
+    (lane, y): (DrumLane, f32),
+    kind: dtx::SoundKind,
+    alpha: f32,
+) {
+    let (label, color) = match kind {
+        dtx::SoundKind::Splash => ("SPLASH", SPLASH_TAG),
+        dtx::SoundKind::China => ("CHINA", CHINA_TAG),
+        _ => return,
+    };
+    let style = Style {
+        px: 11.0,
+        color,
+        bold: true,
+        shadow: None,
+        edge: None,
+        gradient: None,
+    };
+    let Some(t) = g.texts.get(label, &style) else {
+        return;
+    };
+    let (x, _, w, _) = chip(looks, lane);
+    let cx = x - 5.0 + w / 2.0;
+    let (tw, th) = (t.w + 10.0, 15.0);
+    let top = y - 22.0;
+    let bg = Color32::from_rgba_unmultiplied(10, 12, 20, 235).gamma_multiply(alpha);
+    crate::settings_ui::round_fill(c, cx - tw / 2.0, top, tw, th, 4.0, bg);
+    crate::settings_ui::round_frame(
+        c,
+        cx - tw / 2.0,
+        top,
+        tw,
+        th,
+        4.0,
+        1.0,
+        color.gamma_multiply(alpha),
+    );
+    t.draw(c, cx - t.w / 2.0, top + (th - t.h) / 2.0, 1.0, alpha);
+}
+
 /// チップの x と、7_chips_drums.png の切り出しの左と幅、まわりの模様（下の段のコマ送り）を描くか
 /// （上流 `tUpdateAndDraw_Chip_Drums` と `tUpdateAndDraw_Chip_PatternOnly_Drums`）。
 /// 水色の左バスドラムは、[`left_bass_chips`] の絵から切り出す（BD のレーンなら BD の列、足したレーンなら LP の列）
@@ -745,6 +794,10 @@ pub struct Looks {
     pub rim: RimLook,
     /// スネアの音符を違う所で叩いたら、判定の下に札を出す
     pub stroke_tags: bool,
+    /// スプラッシュ・チャイナの音符に札を付ける
+    pub cymbal_tags: bool,
+    /// 自動で鳴らす特殊な音（クラップなど）の音符を薄く流す
+    pub auto_sound_notes: bool,
     /// 譜面の動画を流す（上流 `bAVIEnabled`）
     pub movie: bool,
     /// レーンの板の不透明度（0〜1。上流 `nMovieAlpha` から）
@@ -806,6 +859,8 @@ impl Looks {
             },
             rim: RimLook::from_choice(v.choice(s::RIM_GRAPHICS)),
             stroke_tags: v.flag(s::STROKE_TAGS),
+            cymbal_tags: v.choice(s::CYMBAL_TAGS) == 0,
+            auto_sound_notes: v.choice(s::AUTO_SOUND_NOTES) == 1,
             movie: v.flag(s::AVI),
             lane_alpha: 1.0 - v.number(s::MOVIE_ALPHA) as f32 / 100.0,
         }
@@ -1254,6 +1309,7 @@ impl PlayView {
         self.draw_lines(c, g, play, now_ms, px_per_ms);
         self.draw_waiting(c, play, now);
         self.draw_chips(c, g, play, now_ms, px_per_ms, now);
+        self.draw_tags(c, g, play, now_ms, px_per_ms);
         self.draw_hands(c, g, play, now_ms, px_per_ms);
         self.draw_shutters(c, g);
         if self.looks.progress {
@@ -1718,6 +1774,22 @@ impl PlayView {
                 }
             }
         }
+        // 自動で鳴らす特殊な音（クラップなど）の音符は、選べば薄く流す（判定の線に来たら消える）。
+        // 練習は周ごとに時刻を並べ直すので出さない
+        if looks.auto_sound_notes && play.practice.is_none() && play.drill.is_none() {
+            let a = &play.auto_sound_notes;
+            for n in &a[a.partition_point(|n| n.ms < now_ms)..] {
+                let y = looks.ahead_y(ahead(n.ms));
+                if looks.beyond_edge(y) {
+                    break;
+                }
+                if visible(n.ms)
+                    && let Some(alpha) = looks.chip_alpha(ahead(n.ms))
+                {
+                    shown.push((n.lane, y, 0.3 * alpha, Stroke::Head));
+                }
+            }
+        }
         for &(lane, y, alpha, _) in &shown {
             let (x, sx, w, pattern) = chip(&looks, lane);
             if !pattern {
@@ -1759,6 +1831,32 @@ impl PlayView {
                     ..Default::default()
                 },
             );
+        }
+    }
+
+    /// スプラッシュ・チャイナの音符の上に、SPLASH・CHINA の札を付ける（2026-12-02 ユーザーが見本から選んだ）
+    fn draw_tags(&self, c: &Canvas, g: &mut Gfx, play: &Play, now_ms: f64, px_per_ms: f32) {
+        let looks = self.looks;
+        if !looks.cymbal_tags || !play.has_cymbal_kinds() {
+            return;
+        }
+        let ahead = |ms: f64| ((ms - now_ms) as f32) * px_per_ms;
+        let notes = play.judge.notes();
+        let from = notes.partition_point(|n| n.ms < now_ms - 1000.0);
+        for (i, n) in notes.iter().enumerate().skip(from) {
+            let y = looks.ahead_y(ahead(n.ms));
+            if looks.beyond_edge(y) {
+                break;
+            }
+            if play.judge.is_done(i) || ahead(n.ms) > DRAW_AHEAD_PX || play.hides_note(i) {
+                continue;
+            }
+            let Some(kind) = play.judge.kind_of(i).filter(|k| k.is_cymbal()) else {
+                continue;
+            };
+            if let Some(alpha) = looks.chip_alpha(ahead(n.ms)) {
+                draw_tag(c, g, &looks, (n.lane, y), kind, alpha);
+            }
         }
     }
 

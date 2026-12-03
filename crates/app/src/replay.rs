@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use dtx::{DrumLane, DrumNote, NotePos};
+use dtx::{DrumLane, DrumNote, NotePos, SoundKind};
 use engine::input::Articulation;
 use engine::judge::{
     BdGroup, CyGroup, FtGroup, HhGroup, Hit, HitWindows, Judge, Judgement, LaneGroups, Tally,
@@ -23,6 +23,9 @@ pub struct Take {
     /// 判定の時刻（ミリ秒）
     pub ms: f64,
     pub lane: DrumLane,
+    /// ドラムのレーンに無い音（スプラッシュなど）のパッドで叩いた。その種類の音符だけを取る。
+    /// リプレイの打撃は None（記録の音符のレーンで叩く。レーンのパッドでも種類の音符は取れる）
+    pub kind: Option<SoundKind>,
     pub velocity: u8,
     pub articulation: Option<Articulation>,
     pub hh_pedal: Option<u8>,
@@ -39,6 +42,8 @@ pub struct RecordedRules {
     pub groups: Option<LaneGroups>,
     pub gauge: Option<GaugeRule>,
     pub auto: Vec<DrumLane>,
+    /// 自動で鳴らした特殊な音の種類（クラップなど。この仕組みより前の記録には無く、どれも叩く音符だった）
+    pub auto_kinds: Vec<SoundKind>,
     /// この曲の補正（ミリ秒）
     pub song_offset_ms: f64,
     /// 早すぎた GOOD と POOR を取り直す判定で遊んだ（0.15.2 から。前の版の記録には無い）
@@ -90,6 +95,16 @@ impl RecordedRules {
                 .collect(),
             _ => Vec::new(),
         };
+        let auto_kinds = match get("auto_kinds") {
+            Some(Json::Arr(a)) => a
+                .iter()
+                .filter_map(|v| match v {
+                    Json::Str(s) => SoundKind::from_key(s),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         Self {
             windows: windows("windows_ms"),
             pedal_windows: windows("pedal_windows_ms"),
@@ -100,6 +115,7 @@ impl RecordedRules {
             },
             gauge,
             auto,
+            auto_kinds,
             song_offset_ms: get("song_offset_ms").and_then(Json::num).unwrap_or(0.0),
             retake: matches!(get("retake"), Some(Json::Bool(true))),
         }
@@ -116,6 +132,7 @@ impl RecordedRules {
         rules.groups = self.groups.unwrap_or_default();
         rules.gauge = self.gauge.unwrap_or_default();
         rules.auto = self.auto.clone();
+        rules.auto_kinds = self.auto_kinds.clone();
         rules.retake = self.retake;
         rules.metronome = false;
     }
@@ -191,6 +208,7 @@ pub fn takes(notes: &[DrumNote], hits: &[NoteHit], strays: &[StrayHit]) -> (Vec<
         out.push(Take {
             ms: notes[i].ms + offset,
             lane: h.lane,
+            kind: None,
             velocity: h.velocity.unwrap_or(100),
             articulation: h.articulation,
             hh_pedal: h.hh_pedal,
@@ -200,6 +218,7 @@ pub fn takes(notes: &[DrumNote], hits: &[NoteHit], strays: &[StrayHit]) -> (Vec<
     out.extend(strays.iter().map(|s| Take {
         ms: s.at_ms,
         lane: s.lane,
+        kind: None,
         velocity: s.velocity,
         articulation: s.articulation,
         hh_pedal: s.hh_pedal,

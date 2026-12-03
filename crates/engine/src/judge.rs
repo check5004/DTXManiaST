@@ -1,6 +1,8 @@
 //! 判定。画面のフレームではなく、叩いた時刻（曲の頭からのミリ秒）で決める。
 
-use dtx::{DrumLane, DrumNote};
+use std::collections::HashMap;
+
+use dtx::{DrumLane, DrumNote, SoundKind};
 
 /// 判定の幅（音符の時刻からの前後のずれ、ミリ秒）。既定値は上流と同じ
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -322,6 +324,8 @@ pub struct Judge {
     held: Vec<Held>,
     /// 次の打撃の番号
     next_id: u64,
+    /// ドラムのレーンに無い音（スプラッシュなど）の音符。音の番号とレーンの組ごと（[`dtx::Chart::sound_kinds`]）
+    kinds: HashMap<(u16, DrumLane), SoundKind>,
 }
 
 impl Judge {
@@ -348,7 +352,34 @@ impl Judge {
             retake: false,
             held: Vec::new(),
             next_id: 0,
+            kinds: HashMap::new(),
         }
+    }
+
+    /// ドラムのレーンに無い音（スプラッシュなど）の音符を決める（音の番号とレーンの組ごと）。
+    /// その種類のパッド（[`Judge::strike_kind`]）で取れるようになる。レーンのパッドでもそのまま取れる
+    pub fn set_kinds(&mut self, kinds: HashMap<(u16, DrumLane), SoundKind>) {
+        self.kinds = kinds;
+    }
+
+    /// 音符 `note` の音の種類（ドラムのレーンに無い音でなければ `None`）
+    pub fn kind_of(&self, note: usize) -> Option<SoundKind> {
+        let n = &self.notes[note];
+        self.kinds.get(&(n.wav, n.lane)).copied()
+    }
+
+    /// 音の種類 `kind` の音符がいちばん多いレーン（その種類のパッドの空打ちを数えるレーン）。無ければ `None`
+    pub fn kind_lane(&self, kind: SoundKind) -> Option<DrumLane> {
+        let mut count = [0usize; 12];
+        for n in &self.notes {
+            if self.kinds.get(&(n.wav, n.lane)) == Some(&kind) {
+                count[n.lane as usize] += 1;
+            }
+        }
+        DrumLane::ALL
+            .into_iter()
+            .filter(|&l| count[l as usize] > 0)
+            .max_by_key(|&l| (count[l as usize], std::cmp::Reverse(l)))
     }
 
     /// 自動で叩くレーンを決める（上流の AutoPlay）。そのレーンの音符は、時刻が来たら [`Judge::advance`] が
@@ -477,13 +508,33 @@ impl Judge {
     ///
     /// [`Judge::set_retake`] なら、判定を待っている音符も、前の打撃より近ければ取り直す
     pub fn strike(&mut self, hit: Hit, also: Option<DrumLane>) -> Struck {
-        let id = self.next_id;
-        self.next_id += 1;
         let own = self.takeable(hit.ms, |g, l| g.accepts(hit.lane, l));
         let other = match also {
             Some(a) => self.takeable(hit.ms, |g, l| g.accepts(a, l) && !g.accepts(hit.lane, l)),
             None => Vec::new(),
         };
+        self.take(hit, own, other)
+    }
+
+    /// 音の種類 `kind` のパッド（スプラッシュに割り当てた追加のシンバルなど）で叩いた。その種類の音符だけを、
+    /// どのレーンにあっても取る。`hit.lane` は何も取れなかったとき（空打ち）のレーン（[`Judge::kind_lane`]）
+    pub fn strike_kind(&mut self, hit: Hit, kind: SoundKind) -> Struck {
+        let own = DrumLane::ALL
+            .into_iter()
+            .filter(|&lane| !self.is_auto(lane))
+            .filter_map(|lane| {
+                self.nearest_open_by(lane, hit.ms, |n| {
+                    self.kinds.get(&(n.wav, n.lane)) == Some(&kind)
+                })
+            })
+            .collect();
+        self.take(hit, own, Vec::new())
+    }
+
+    /// `own`（取れる音符）と `other`（[`Judge::strike`] の `also` でだけ取れる音符）から、叩いた時刻に近いほうを取る
+    fn take(&mut self, hit: Hit, own: Vec<usize>, other: Vec<usize>) -> Struck {
+        let id = self.next_id;
+        self.next_id += 1;
         let earliest = |c: &[usize]| c.iter().map(|&i| self.notes[i].ms).min_by(f64::total_cmp);
         let near = |ms: f64| (ms - hit.ms).abs();
         let (mut chosen, at) = match (earliest(&own), earliest(&other)) {
@@ -640,11 +691,24 @@ impl Judge {
     /// `lane` のまだ判定していない音符（判定を待っていて、前の打撃より近い音符も）のうち、
     /// 判定の幅の中で `ms` に一番近いもの
     fn nearest_open(&self, lane: DrumLane, ms: f64) -> Option<usize> {
+        self.nearest_open_by(lane, ms, |_| true)
+    }
+
+    /// [`Judge::nearest_open`] のうち、`pick` に合う音符だけから探す
+    fn nearest_open_by(
+        &self,
+        lane: DrumLane,
+        ms: f64,
+        pick: impl Fn(&DrumNote) -> bool,
+    ) -> Option<usize> {
         let poor = self.windows_for(lane).poor;
         let lo = self.notes.partition_point(|n| n.ms < ms - poor);
         let hi = self.notes.partition_point(|n| n.ms <= ms + poor);
         (lo..hi)
-            .filter(|&i| self.notes[i].lane == lane && (!self.done[i] || self.retakable(i, ms)))
+            .filter(|&i| {
+                let n = &self.notes[i];
+                n.lane == lane && pick(n) && (!self.done[i] || self.retakable(i, ms))
+            })
             .min_by(|&a, &b| {
                 (self.notes[a].ms - ms)
                     .abs()
@@ -691,6 +755,51 @@ mod tests {
         let mut j = judge(notes);
         j.set_retake(true);
         j
+    }
+
+    fn note_wav(ms: f64, lane: DrumLane, wav: u16) -> DrumNote {
+        DrumNote {
+            wav,
+            ..note(ms, lane)
+        }
+    }
+
+    #[test]
+    fn a_kind_pad_takes_only_notes_of_its_kind_in_any_lane() {
+        // CY のクラッシュ（1）、CY のスプラッシュ（2）、LC のスプラッシュ（2）
+        let mut j = judge(vec![
+            note_wav(0.0, CY, 1),
+            note_wav(500.0, CY, 2),
+            note_wav(1000.0, LC, 2),
+        ]);
+        j.set_kinds(HashMap::from([
+            ((2, CY), SoundKind::Splash),
+            ((2, LC), SoundKind::Splash),
+        ]));
+        assert_eq!(j.kind_of(1), Some(SoundKind::Splash));
+        assert_eq!(j.kind_of(0), None);
+        assert_eq!(j.kind_lane(SoundKind::Splash), Some(CY));
+        assert_eq!(j.kind_lane(SoundKind::China), None);
+        // スプラッシュのパッドでクラッシュは取れない
+        let s = j.strike_kind(hit(5.0, CY), SoundKind::Splash);
+        assert!(s.is_stray());
+        assert_eq!(j.tally().stray, 1);
+        // CY のスプラッシュも LC のスプラッシュも取れる
+        let s = j.strike_kind(hit(510.0, CY), SoundKind::Splash);
+        assert_eq!(s.took(), Some(1));
+        let s = j.strike_kind(hit(990.0, CY), SoundKind::Splash);
+        assert_eq!(s.took(), Some(2));
+        assert_eq!(s.events[0].offset_ms, Some(-10.0));
+        // チャイナのパッドでは取れない（もう残っていない）
+        assert!(j.strike_kind(hit(0.0, CY), SoundKind::China).is_stray());
+    }
+
+    #[test]
+    fn the_lane_pad_still_takes_notes_of_a_kind() {
+        let mut j = judge(vec![note_wav(0.0, CY, 1), note_wav(500.0, CY, 2)]);
+        j.set_kinds(HashMap::from([((2, CY), SoundKind::Splash)]));
+        assert_eq!(j.strike(hit(500.0, CY), None).took(), Some(1));
+        assert_eq!(j.strike(hit(0.0, CY), None).took(), Some(0));
     }
 
     #[test]

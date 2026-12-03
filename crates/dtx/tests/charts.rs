@@ -23,6 +23,15 @@ struct Expected {
     rim_wavs: Option<Vec<String>>,
     /// リムの音の名前から分かる種類（`CrossStick`・`Rimshot`・`Rim`）を `#WAVzz` の番号ごとに（省略できる）
     rim_names: Option<BTreeMap<String, String>>,
+    /// ドラムのレーンに無い音（スプラッシュ・クラップなど）の音符の、音の番号とレーンの組ごとの種類（省略できる）
+    sound_kinds: Option<Vec<ExpectedKind>>,
+}
+
+#[derive(Deserialize)]
+struct ExpectedKind {
+    wav: String,
+    lane: String,
+    kind: String,
 }
 
 #[derive(Deserialize)]
@@ -166,6 +175,20 @@ fn shared_test_charts() {
             got.sort_unstable();
             let want: Vec<u16> = want.iter().map(|w| wav(w)).collect();
             assert_eq!(got, want, "{name}: rim wavs");
+        }
+        if let Some(want) = &expected.sound_kinds {
+            let mut got: Vec<(u16, &str, &str)> = chart
+                .sound_kinds(&notes)
+                .into_iter()
+                .map(|((w, lane), k)| (w, lane.name(), k.key()))
+                .collect();
+            got.sort_unstable();
+            let mut want: Vec<(u16, &str, &str)> = want
+                .iter()
+                .map(|k| (wav(&k.wav), k.lane.as_str(), k.kind.as_str()))
+                .collect();
+            want.sort_unstable();
+            assert_eq!(got, want, "{name}: sound kinds");
         }
         if let Some(want) = &expected.rim_names {
             let got: BTreeMap<u16, String> = chart

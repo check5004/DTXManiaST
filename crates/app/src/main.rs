@@ -38,6 +38,7 @@ mod history;
 mod input_gate;
 mod inputs;
 mod jobs;
+mod kind_board;
 mod kit_phrase;
 mod kit_view;
 mod lag_view;
@@ -75,6 +76,7 @@ mod shutter;
 mod skin;
 mod song_adder;
 mod songs;
+mod sound_kinds;
 mod stretch;
 mod takeover;
 mod text;
@@ -115,6 +117,7 @@ use crate::game::{GaugeRule, HitSoundRule, Outcome, Play, Rules};
 use crate::gfx::{Canvas, Gfx};
 use crate::history::History;
 use crate::input_gate::{InputGate, Scene};
+use crate::kind_board::{BoardInput, BoardResult};
 use crate::lag_view::LagResult;
 use crate::loading::{Job, Loading};
 use crate::midi::MidiIn;
@@ -519,6 +522,8 @@ struct App {
     ports_checked: Instant,
     /// 選曲の画面で最後に HH を叩いた時刻（2 回で難易度を変える）
     last_hh_us: Option<i64>,
+    /// 簡易設定を開いたときに数えた、選んでいる曲の特殊な音
+    song_kinds: Vec<sound_kinds::KindCount>,
     /// 最後に LC を叩いた時刻（間違えて始めた曲から 2 回で戻る）
     last_lc_us: Option<i64>,
     /// 場面（画面と、重ねている練習メニュー・板）が変わった直後は、パッドと Esc を少しのあいだ受け付けない
@@ -822,6 +827,7 @@ impl App {
             monitor: MidiMonitor::default(),
             ports_checked: Instant::now(),
             last_hh_us: None,
+            song_kinds: Vec::new(),
             last_lc_us: None,
             gate: InputGate::new(Instant::now()),
             guard: PadGuard::default(),
@@ -1694,15 +1700,22 @@ impl App {
         }
     }
 
-    /// 曲を始める。読み込みの画面から
+    /// 曲を始める。読み込みの画面から（特殊な音がある曲なら、設定に従って扱いを聞く）
     fn start(&mut self, path: PathBuf) {
-        self.open_loading(path, None);
+        self.open_loading(path, None, true);
     }
 
-    /// 読み込みの画面を開く。`practice` があれば区間の練習
-    fn open_loading(&mut self, path: PathBuf, practice: Option<PracticeOptions>) {
+    /// 読み込みの画面を開く。`practice` があれば区間の練習。
+    /// 練習でなければ特殊な音を数え、`ask_kinds` で設定が聞くなら扱いを選ぶ板を出す（もう一度では聞かない）
+    fn open_loading(&mut self, path: PathBuf, practice: Option<PracticeOptions>, ask_kinds: bool) {
         // やり直しなどで途中の曲を捨てるときも、そこまでの記録は残す
         self.save_unfinished();
+        // 選曲で HH を叩いていた続きで、特殊な音の板を開き直さないように
+        self.last_hh_us = None;
+        let kinds = practice.is_none().then(|| loading::KindAsk {
+            ask: ask_kinds && self.config.settings.flag(settings::ASK_SOUND_KINDS),
+            auto_kinds: self.config.settings.auto_kinds(),
+        });
         let label = self.songs.chart_label(&path);
         // 音が無いときも、読み込みの画面が一瞬で消えないように少しは出す
         let wait = self.sfx.play_loading().max(MIN_LOADING);
@@ -1712,7 +1725,7 @@ impl App {
             let path = path.clone();
             Job::spawn("chart loader", move || settings.load(&path, practice))
         };
-        let mut loading = Loading::new(&path, &label, wait, job);
+        let mut loading = Loading::new(&path, &label, wait, job, kinds);
         loading.kit = self.switch_kit_for(&path);
         self.screen = Screen::Loading(Box::new(loading));
     }
@@ -1759,6 +1772,7 @@ impl App {
             } else {
                 v.auto_lanes()
             },
+            auto_kinds: v.auto_kinds(),
             windows: v.hit_windows(false),
             pedal_windows: v.hit_windows(true),
             tight: v.flag(settings::TIGHT),
@@ -1858,6 +1872,15 @@ impl App {
         let Screen::Loading(l) = &mut self.screen else {
             return;
         };
+        let was_open = l.board_open();
+        l.pump_kinds();
+        if !was_open && l.board_open() {
+            // 選ぶ板が出たら、少しのあいだパッドを受け付けない（読み込みの前に叩いた続きで決めないように）
+            self.track_scene();
+        }
+        let Screen::Loading(l) = &mut self.screen else {
+            return;
+        };
         match l.take_result() {
             Some(Ok(mut p)) => {
                 self.add_weak_band(&mut p);
@@ -1879,8 +1902,10 @@ impl App {
             && l.done()
             && kit_ready(l)
             && let Screen::Loading(l) = &mut self.screen
-            && let Some(p) = l.play.take()
+            && let Some(mut p) = l.play.take()
         {
+            // 読み込みの画面で選び直した特殊な音の扱いにする（変えていなければ何もしない）
+            p.set_auto_kinds(&self.config.settings.auto_kinds());
             self.enter_play(*p);
         }
     }
@@ -2177,7 +2202,7 @@ impl App {
 
     /// 区間の練習を始める
     fn start_practice(&mut self, path: PathBuf, options: PracticeOptions) {
-        self.open_loading(path, Some(options));
+        self.open_loading(path, Some(options), false);
     }
 
     /// 曲（練習）を終える。結果の画面へ。`at_ms`（曲の時刻）があればそこでやめたことにする
@@ -2734,9 +2759,9 @@ impl App {
         match action {
             ConfigAction::Set(id, v) => self.config_set(id, v),
             ConfigAction::Run(id) => self.config_run(id),
-            ConfigAction::TogglePad(lane, port, note) => {
+            ConfigAction::TogglePad(target, port, note) => {
                 let ports = self.ports().to_vec();
-                let added = inputs::toggle_note(&mut self.config, &ports, port, note, lane);
+                let added = inputs::toggle_note(&mut self.config, &ports, port, note, target);
                 let device = self
                     .midi
                     .as_ref()
@@ -2746,7 +2771,7 @@ impl App {
                     "{} note {note} of {device} {} {}",
                     if added { "assigned" } else { "removed" },
                     if added { "to" } else { "from" },
-                    lane.name()
+                    target.name()
                 );
                 self.config.save();
                 self.refresh_pads();
@@ -2754,13 +2779,13 @@ impl App {
                     tf!(
                         "Added note {note} to {} ({device})",
                         "ノート {note} を{}に追加しました（{device}）",
-                        inputs::lane_label(lane)
+                        inputs::target_label(target)
                     )
                 } else {
                     tf!(
                         "Removed note {note} from {} ({device})",
                         "ノート {note} を{}から外しました（{device}）",
-                        inputs::lane_label(lane)
+                        inputs::target_label(target)
                     )
                 });
             }
@@ -2799,15 +2824,15 @@ impl App {
                 self.config.save();
                 self.refresh_pads();
             }
-            ConfigAction::ClearLane(lane) => {
+            ConfigAction::ClearLane(target) => {
                 let ports = self.ports().to_vec();
-                inputs::clear_lane(&mut self.config, &ports, lane);
+                inputs::clear_lane(&mut self.config, &ports, target);
                 self.config.save();
                 self.refresh_pads();
                 self.config_toast(tf!(
                     "Cleared everything assigned to {}",
                     "{}の割り当てをすべて外しました",
-                    inputs::lane_label(lane)
+                    inputs::target_label(target)
                 ));
             }
             ConfigAction::Leave => {
@@ -2984,6 +3009,7 @@ impl App {
             &self.updater,
         );
         info.song = self.songs.selected_chart().is_some();
+        info.song_kinds = &self.song_kinds;
         info.timing = self.timing.as_ref().map(SongTiming::info);
         if let Screen::Play(p, _) = &self.screen {
             info.play = Some(play_pos(p));
@@ -3045,6 +3071,15 @@ impl App {
         self.sfx.play(Se::Decide);
         let chart = self.songs.selected_chart();
         self.load_timing(chart.as_deref());
+        // この曲の特殊な音（「この曲の特殊な音」の行）。譜面を読んで数えるだけなのですぐ終わる
+        self.song_kinds = chart
+            .as_deref()
+            .and_then(|p| {
+                sound_kinds::count(p)
+                    .inspect_err(|e| log::warn!("cannot count special sounds: {e:#}"))
+                    .ok()
+            })
+            .unwrap_or_default();
         // 起動したあとで音源をつないでいれば、ここで見つけてキットの名前を読む
         self.kits.check();
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Quick)));
@@ -3648,11 +3683,28 @@ impl App {
                 self.config_input(input);
             }
             Screen::End(_) => {}
-            Screen::Loading(_) => {
+            Screen::Loading(l) => {
                 // 上流と同じく Esc で読み込みをやめて選曲に戻る（v2：少し待ってシャッターを閉じる）
                 if code == KeyCode::Escape {
                     self.sfx.stop_loading();
                     self.close_then(AfterClose::Select, LOADING_CANCEL_CLOSE_DELAY);
+                    return;
+                }
+                // 特殊な音の板（矢印・Enter）と、出し直す Tab
+                if l.board_open() {
+                    let input = match code {
+                        KeyCode::ArrowUp => BoardInput::Up,
+                        KeyCode::ArrowDown => BoardInput::Down,
+                        KeyCode::ArrowLeft => BoardInput::Left,
+                        KeyCode::ArrowRight => BoardInput::Right,
+                        KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                            BoardInput::Decide
+                        }
+                        _ => return,
+                    };
+                    self.board_input(input);
+                } else if code == KeyCode::Tab {
+                    self.reopen_kind_board();
                 }
             }
             Screen::Play(..) if self.quick.is_some() => self.on_quick_key(code),
@@ -4030,7 +4082,9 @@ impl App {
         let scene = Scene {
             screen,
             menu: self.menu.is_some(),
-            quick: self.quick.is_some(),
+            // 読み込みの画面の特殊な音の板も、簡易設定の板と同じく開け閉めで少し止める
+            quick: self.quick.is_some()
+                || matches!(&self.screen, Screen::Loading(l) if l.board_open()),
             confirm: self.confirm.is_some(),
             result: matches!(self.screen, Screen::Result(..)),
             check: self.checking(),
@@ -4194,6 +4248,67 @@ impl App {
         self.close_then(next, delay);
     }
 
+    /// 読み込みの画面のパッド。特殊な音の板を出していれば HT 上・LT 下・SD/FT と CY/RD で切り替えか始める、
+    /// 出していなければ HH 2 回で出し直す
+    fn loading_pad(&mut self, lane: DrumLane, at_us: i64) {
+        let Screen::Loading(l) = &mut self.screen else {
+            return;
+        };
+        if l.board_open() {
+            let input = match lane {
+                DrumLane::HT => BoardInput::Up,
+                DrumLane::LT => BoardInput::Down,
+                DrumLane::SD => BoardInput::Left,
+                DrumLane::FT => BoardInput::Right,
+                DrumLane::CY | DrumLane::RD => BoardInput::Decide,
+                _ => return,
+            };
+            self.board_input(input);
+            return;
+        }
+        if !matches!(lane, DrumLane::HH | DrumLane::HHO) || !l.has_kind_line() {
+            return;
+        }
+        if self.last_hh_us.is_some_and(|t| at_us - t <= DOUBLE_HIT_US) {
+            self.last_hh_us = None;
+            self.reopen_kind_board();
+        } else {
+            self.last_hh_us = Some(at_us);
+        }
+    }
+
+    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いを設定に残す（ほかの曲でも使う）
+    fn board_input(&mut self, input: BoardInput) {
+        let Screen::Loading(l) = &mut self.screen else {
+            return;
+        };
+        match l.board_input(input) {
+            Some(BoardResult::Moved) => self.sfx.play(Se::Move),
+            Some(BoardResult::Changed) => self.sfx.play(Se::Change),
+            Some(BoardResult::Start(choice)) => {
+                self.sfx.play(Se::Decide);
+                let v = &mut self.config.settings;
+                for (kind, auto) in choice.kinds {
+                    v.set_auto_kind(kind, auto);
+                }
+                v.set_raw(settings::ASK_SOUND_KINDS, i64::from(choice.ask));
+                self.config.save();
+                self.track_scene();
+            }
+            None => {}
+        }
+    }
+
+    /// 聞かずに始める曲で、特殊な音の板を出し直す（HH 2 回・Tab）
+    fn reopen_kind_board(&mut self) {
+        if let Screen::Loading(l) = &mut self.screen
+            && l.reopen_board()
+        {
+            self.sfx.play(Se::Decide);
+            self.track_scene();
+        }
+    }
+
     /// メニューの画面での電子ドラムの操作（上流の割り当てがもと）。
     /// HT で上、LT で下、CY か RD で決定、LC で戻る。選曲は HH を 2 回で難易度、RD で簡易設定（決定は CY だけ）。
     /// 結果は SD でもう一度、RD で区間練習、CY か LC で選曲へ（練習の結果なら CY・RD・LC で練習メニューへ）。
@@ -4203,11 +4318,17 @@ impl App {
             return;
         }
         self.track_scene();
-        // 読み込み中は、間違えて始めた曲から LC 2 回で戻るだけ（叩き続けていても効く）
+        // 読み込み中は、間違えて始めた曲から LC 2 回で戻る（叩き続けていても効く）。
+        // ほかのパッドは特殊な音の板の操作と、HH 2 回で板を出し直すことだけ
         if matches!(self.screen, Screen::Loading(_)) {
             if lane == DrumLane::LC {
                 self.back_out(at_us);
+                return;
             }
+            if !self.gate.pad(Instant::now()) {
+                return;
+            }
+            self.loading_pad(lane, at_us);
             return;
         }
         // 場面が変わった直後と、そのあと叩き続けているあいだは何もしない（前の画面で叩いた続きが効かないように）
@@ -4551,9 +4672,10 @@ impl App {
             }
             // 次へは今日のメニューの結果だけ（上で受けている）
             ui::ResultAction::Next => {}
+            // もう一度は特殊な音の扱いを聞かない（読み込みの画面の 1 行から HH 2 回で選び直せる）
             ui::ResultAction::Retry => match options {
                 Some(o) => self.start_practice(path, o),
-                None => self.start(path),
+                None => self.open_loading(path, None, false),
             },
             ui::ResultAction::Practice(section) => {
                 let previous = match section {
@@ -4976,6 +5098,7 @@ impl App {
                         &self.updater,
                     );
                     info.song = self.songs.selected_chart().is_some();
+                    info.song_kinds = &self.song_kinds;
                     info.timing = self.timing.as_ref().map(SongTiming::info);
                     info.kit = kit_info;
                     let rows = config_view::rows(q.page(), &info);
@@ -5109,6 +5232,7 @@ fn config_info<'a>(
     ConfigInfo {
         config,
         lanes: inputs::lane_sources(config, ports),
+        kinds: inputs::kind_sources(config, ports),
         devices,
         scanning: songs.scanning(),
         song_count: songs.library.songs,
@@ -5120,6 +5244,7 @@ fn config_info<'a>(
         kit: None,
         update: updater.view(),
         check: None,
+        song_kinds: &[],
     }
 }
 

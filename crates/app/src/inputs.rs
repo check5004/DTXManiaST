@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
-use dtx::DrumLane;
-use engine::input::{MidiMessage, MidiProfile, Normalizer, Preset};
+use dtx::{DrumLane, SoundKind};
+use engine::input::{MidiMessage, MidiProfile, Normalizer, Preset, Target};
 use i18n::{t, tf};
 use winit::keyboard::KeyCode;
 
@@ -37,6 +37,14 @@ pub fn lane_label(lane: DrumLane) -> &'static str {
         DrumLane::RD => t("Ride", "ライド"),
         DrumLane::LP => t("Left Pedal", "左ペダル"),
         DrumLane::LBD => t("Left Bass Drum", "左バスドラム"),
+    }
+}
+
+/// 割り当て先の画面に出す名前（レーンか、スプラッシュなどの特殊な音）
+pub fn target_label(target: Target) -> &'static str {
+    match target {
+        Target::Lane(lane) => lane_label(lane),
+        Target::Kind(kind) => crate::sound_kinds::label(kind),
     }
 }
 
@@ -189,22 +197,30 @@ fn set_note(d: &mut MidiDevice, note: u8, lane: &str) {
     });
 }
 
-/// 機器のノートを、レーンに足す。もうそのレーンに割り当ててあれば外す。足したら `true`
+/// 機器のノートを、レーンか特殊な音（スプラッシュなど）に足す。もうそこに割り当ててあれば外す。足したら `true`
 pub fn toggle_note(
     config: &mut Config,
     ports: &[PortInfo],
     port: usize,
     note: u8,
-    lane: DrumLane,
+    target: Target,
 ) -> bool {
     let assigned = profiles(config, ports)
         .get(port)
-        .and_then(|p| p.lane_notes().remove(&lane))
+        .and_then(|p| target_notes(p, target))
         .is_some_and(|notes| notes.contains(&note));
     if let Some(d) = device_mut(config, ports, port) {
-        set_note(d, note, if assigned { UNASSIGNED } else { lane.name() });
+        set_note(d, note, if assigned { UNASSIGNED } else { target.name() });
     }
     !assigned
+}
+
+/// 機器の設定で、割り当て先 `target` を叩くノート
+fn target_notes(p: &MidiProfile, target: Target) -> Option<Vec<u8>> {
+    match target {
+        Target::Lane(lane) => p.lane_notes().remove(&lane),
+        Target::Kind(kind) => p.kind_notes().remove(&kind),
+    }
 }
 
 /// キーを、レーンに足す。もうそのレーンに割り当ててあれば外す。足したら `true`
@@ -214,11 +230,11 @@ pub fn toggle_key(config: &mut Config, code: KeyCode, lane: DrumLane) -> bool {
     !assigned
 }
 
-/// レーンの割り当てを、今つながっている機器とキーボードからすべて外す
-pub fn clear_lane(config: &mut Config, ports: &[PortInfo], lane: DrumLane) {
+/// レーンか特殊な音の割り当てを、今つながっている機器とキーボードからすべて外す
+pub fn clear_lane(config: &mut Config, ports: &[PortInfo], target: Target) {
     let profiles = profiles(config, ports);
     for (port, p) in profiles.iter().enumerate() {
-        let notes = p.lane_notes().remove(&lane).unwrap_or_default();
+        let notes = target_notes(p, target).unwrap_or_default();
         if notes.is_empty() {
             continue;
         }
@@ -229,7 +245,7 @@ pub fn clear_lane(config: &mut Config, ports: &[PortInfo], lane: DrumLane) {
         }
     }
     for (code, l) in keyboard_map(config) {
-        if l == lane {
+        if target == Target::Lane(l) {
             set_key(config, code, None);
         }
     }
@@ -433,6 +449,23 @@ pub fn lane_sources(config: &Config, ports: &[PortInfo]) -> BTreeMap<DrumLane, V
     out
 }
 
+/// 特殊な音（スプラッシュなど）ごとの、叩けるパッド（開いている MIDI の機器。キーボードでは割り当てない）
+pub fn kind_sources(config: &Config, ports: &[PortInfo]) -> BTreeMap<SoundKind, Vec<LaneSource>> {
+    let mut out: BTreeMap<SoundKind, Vec<LaneSource>> = BTreeMap::new();
+    for (port, p) in ports.iter().zip(profiles(config, ports)) {
+        if !port.open {
+            continue;
+        }
+        for (kind, notes) in p.kind_notes() {
+            out.entry(kind).or_default().push(LaneSource {
+                source: port.name.clone(),
+                inputs: notes.iter().map(u8::to_string).collect(),
+            });
+        }
+    }
+    out
+}
+
 /// どこまで前の入力を設定の画面に出すか
 const MONITOR_FOR: Duration = Duration::from_secs(10);
 
@@ -472,7 +505,7 @@ impl MidiMonitor {
                 note,
                 velocity,
             } => {
-                let lane = profile.and_then(|p| p.note_lane(note));
+                let lane = profile.and_then(|p| p.note_target(note));
                 let soft = profile.is_some_and(|p| velocity < p.min_velocity);
                 let result = match (accepted, lane) {
                     (false, _) => "ignored (other channel)",
@@ -484,7 +517,7 @@ impl MidiMonitor {
                 let shown = match (accepted, lane) {
                     (false, _) => t("Ignored (other channel)", "無視（ほかのチャンネル）"),
                     (true, Some(_)) if soft => t("Ignored (too soft)", "無視（弱すぎる）"),
-                    (true, Some(l)) => lane_label(l),
+                    (true, Some(l)) => target_label(l),
                     (true, None) => t("Not assigned", "割り当てなし"),
                 };
                 self.last.insert(
@@ -635,7 +668,7 @@ mod tests {
         let ports = [port("Finger Drum Pad", "fgdp"), port("V51", "v51")];
         assign_note(&mut c, &ports, 0, 3, DrumLane::LP);
         set_key(&mut c, KeyCode::KeyX, Some(DrumLane::LP));
-        clear_lane(&mut c, &ports, DrumLane::LP);
+        clear_lane(&mut c, &ports, Target::Lane(DrumLane::LP));
         let p = profiles(&c, &ports);
         assert!(
             p.iter()
@@ -651,12 +684,30 @@ mod tests {
         let mut c = Config::default();
         let ports = [port("Finger Drum Pad", "fgdp"), port("V51", "v51")];
         // V51（Roland）の 38 は初めからスネア。叩くと外れる
-        assert!(!toggle_note(&mut c, &ports, 1, 38, DrumLane::SD));
+        assert!(!toggle_note(
+            &mut c,
+            &ports,
+            1,
+            38,
+            Target::Lane(DrumLane::SD)
+        ));
         assert_eq!(profiles(&c, &ports)[1].note_lane(38), None);
-        assert!(toggle_note(&mut c, &ports, 1, 38, DrumLane::SD));
+        assert!(toggle_note(
+            &mut c,
+            &ports,
+            1,
+            38,
+            Target::Lane(DrumLane::SD)
+        ));
         assert_eq!(profiles(&c, &ports)[1].note_lane(38), Some(DrumLane::SD));
         // ほかのレーンのノートなら、このレーンへ移す
-        assert!(toggle_note(&mut c, &ports, 1, 48, DrumLane::SD));
+        assert!(toggle_note(
+            &mut c,
+            &ports,
+            1,
+            48,
+            Target::Lane(DrumLane::SD)
+        ));
         assert_eq!(profiles(&c, &ports)[1].note_lane(48), Some(DrumLane::SD));
         // キーも同じ
         assert!(!toggle_key(&mut c, KeyCode::KeyD, DrumLane::SD));

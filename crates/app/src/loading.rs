@@ -18,14 +18,41 @@ use library::ChartHead;
 
 use crate::game::Play;
 use crate::gfx::{Canvas, Gfx, Glyphs, Opt, fit_scale, src};
+use crate::kind_board::{self, BoardInput, BoardResult, KindBoard};
 use crate::play_view::difficulty_cell;
+use crate::settings_ui::Pad;
+use crate::sound_kinds::{self, KindCount};
 use crate::text::Style;
+use dtx::SoundKind;
 
 /// ジャケットの中心（v2：画面の中心から左へ 348、上へ 84）
 const JACKET_CX: f32 = 640.0 - 348.0;
 const JACKET_CY: f32 = 360.0 - 84.0;
 /// 曲名とアーティストの左（v2。1.4 は 190）
 const TEXT_X: f32 = 500.0;
+/// 特殊な音の今の扱いを 1 行で出すときに、読み込みの画面を出しておく一番短い時間（読んで HH 2 回で選び直せるように）
+const KIND_LINE_WAIT: Duration = Duration::from_millis(3000);
+
+/// 特殊な音（スプラッシュ・クラップなど）の扱い。曲を読むのとは別に譜面を数え、あれば選ぶ板か 1 行を出す
+enum Kinds {
+    /// 数えない（練習）
+    Off,
+    /// 譜面を数えている。`ask` は数え終えて特殊な音があれば板を出すか
+    Counting { job: Job<Vec<KindCount>>, ask: bool },
+    /// 選ぶ板を出している
+    Asking(KindBoard),
+    /// 板を出さずに、今の扱いを曲名の下に 1 行で出す（種類が無ければ何も出さない）
+    Shown(Vec<KindCount>),
+}
+
+/// 特殊な音について読み込みの画面ですること
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindAsk {
+    /// 特殊な音があれば、曲を始める前に聞く
+    pub ask: bool,
+    /// 今の設定で自動にしている種類
+    pub auto_kinds: Vec<SoundKind>,
+}
 
 /// 読み込みの画面
 pub struct Loading {
@@ -42,11 +69,22 @@ pub struct Loading {
     pub play: Option<Box<Play>>,
     /// この曲のために切り替えている音源のキット（機種の名前と、キットの番号と名前）
     pub kit: Option<(String, String)>,
+    /// 特殊な音の板と 1 行
+    kinds: Kinds,
+    /// 今の設定で自動にしている種類（1 行に出す。板で選んだら変わる）
+    auto_kinds: Vec<SoundKind>,
 }
 
 impl Loading {
-    /// `path` は譜面、`label` は難易度の名前（選曲画面で選んだもの）。`job` は曲を読んでいるスレッド
-    pub fn new(path: &Path, label: &str, wait: Duration, job: Job<Play>) -> Self {
+    /// `path` は譜面、`label` は難易度の名前（選曲画面で選んだもの）。`job` は曲を読んでいるスレッド。
+    /// `kinds` があれば、特殊な音を数えて板か 1 行を出す（練習では渡さない）
+    pub fn new(
+        path: &Path,
+        label: &str,
+        wait: Duration,
+        job: Job<Play>,
+        kinds: Option<KindAsk>,
+    ) -> Self {
         let head = library::scan::read_head(path).unwrap_or_default();
         let preimage = path
             .parent()
@@ -54,6 +92,14 @@ impl Loading {
             .filter(|(_, name)| !name.is_empty())
             .and_then(|(dir, name)| library::scan::resolve(dir, name));
         let diff_panel = difficulty_cell("6", label).unwrap_or((0.0, 0.0));
+        let (kinds, auto_kinds) = match kinds {
+            Some(k) => {
+                let path = path.to_owned();
+                let job = Job::spawn("sound kind counter", move || sound_kinds::count(&path));
+                (Kinds::Counting { job, ask: k.ask }, k.auto_kinds)
+            }
+            None => (Kinds::Off, Vec::new()),
+        };
         Self {
             head,
             preimage,
@@ -63,7 +109,75 @@ impl Loading {
             job: Some(job),
             play: None,
             kit: None,
+            kinds,
+            auto_kinds,
         }
+    }
+
+    /// 特殊な音を数え終えていれば、板か 1 行にする
+    pub fn pump_kinds(&mut self) {
+        let Kinds::Counting { job, ask } = &self.kinds else {
+            return;
+        };
+        let ask = *ask;
+        let Some(r) = job.poll() else {
+            return;
+        };
+        let counts = match r {
+            Ok(c) => c,
+            Err(e) => {
+                // 読めなければ曲の読み込みのほうが知らせる
+                log::warn!("cannot count special sounds: {e:#}");
+                Vec::new()
+            }
+        };
+        self.kinds = if ask && !counts.is_empty() {
+            Kinds::Asking(KindBoard::new(counts, &self.auto_kinds, true))
+        } else {
+            Kinds::Shown(counts)
+        };
+    }
+
+    /// 特殊な音を選ぶ板を出している
+    pub fn board_open(&self) -> bool {
+        matches!(self.kinds, Kinds::Asking(_))
+    }
+
+    /// 板の操作。「この設定で始める」を決めたら板を閉じ、選んだものを返す（設定に残すのは呼ぶ側）
+    pub fn board_input(&mut self, input: BoardInput) -> Option<BoardResult> {
+        let Kinds::Asking(board) = &mut self.kinds else {
+            return None;
+        };
+        let r = board.input(input);
+        if let Some(BoardResult::Start(choice)) = &r {
+            self.auto_kinds = choice
+                .kinds
+                .iter()
+                .filter(|(_, auto)| *auto)
+                .map(|(k, _)| *k)
+                .collect();
+            let counts = board.counts().to_vec();
+            self.kinds = Kinds::Shown(counts);
+        }
+        r
+    }
+
+    /// 聞かずに始めるときに、選ぶ板を出し直す（HH 2 回・Tab）。この曲に特殊な音が無ければ false
+    pub fn reopen_board(&mut self) -> bool {
+        let Kinds::Shown(counts) = &self.kinds else {
+            return false;
+        };
+        if counts.is_empty() {
+            return false;
+        }
+        let board = KindBoard::new(counts.clone(), &self.auto_kinds, false);
+        self.kinds = Kinds::Asking(board);
+        true
+    }
+
+    /// 曲名の下に今の扱いを出している（HH 2 回で選び直せる）
+    pub fn has_kind_line(&self) -> bool {
+        matches!(&self.kinds, Kinds::Shown(c) if !c.is_empty())
     }
 
     /// 読み込みの画面を出してからの時間
@@ -78,9 +192,16 @@ impl Loading {
         Some(r)
     }
 
-    /// 読み込みが終わり、音も鳴り終えた
+    /// 読み込みが終わり、音も鳴り終えた（特殊な音を数えているあいだと、選ぶ板を出しているあいだは始めない）
     pub fn done(&self) -> bool {
-        self.play.is_some() && self.started.elapsed() >= self.wait
+        let wait = if self.has_kind_line() {
+            self.wait.max(KIND_LINE_WAIT)
+        } else {
+            self.wait
+        };
+        self.play.is_some()
+            && self.started.elapsed() >= wait
+            && !matches!(self.kinds, Kinds::Counting { .. } | Kinds::Asking(_))
     }
 
     pub fn draw(&self, c: &Canvas, g: &mut Gfx) {
@@ -89,16 +210,33 @@ impl Loading {
             None => c.cover(Color32::BLACK),
         }
         self.draw_jacket(c, g);
-        // 曲名とアーティスト（上流：黒い文字を白で縁取る。縁の太さは文字の 1/6 のペンなので、外へ 1/12）
+        // 曲名とアーティスト（上流：黒い文字を白で縁取る。縁の太さは文字の 1/6 のペンなので、外へ 1/12）。
+        // 特殊な音の板を出しているあいだは、板の左に収める
+        let board = match &self.kinds {
+            Kinds::Asking(b) => Some(b),
+            _ => None,
+        };
+        let text_w = if board.is_some() {
+            kind_board::X - 16.0 - TEXT_X
+        } else {
+            625.0
+        };
         let edge = |px: f32| Style::edged(px, Color32::BLACK, Color32::WHITE, px / 12.0);
         if let Some(t) = g.texts.get(&self.head.title, &edge(40.0)) {
-            t.draw_fit(c, TEXT_X, 285.0, 625.0);
+            t.draw_fit(c, TEXT_X, 285.0, text_w);
         }
         if let Some(t) = g.texts.get(&self.head.artist, &edge(30.0)) {
-            t.draw_fit(c, TEXT_X, 360.0, 625.0);
+            t.draw_fit(c, TEXT_X, 360.0, text_w);
         }
+        let mut below = 420.0;
         if let Some((model, kit)) = &self.kit {
-            self.draw_kit(c, g, model, kit);
+            self.draw_kit(c, g, model, kit, text_w);
+            below = 490.0;
+        }
+        if let Kinds::Shown(counts) = &self.kinds
+            && !counts.is_empty()
+        {
+            self.draw_kind_line(c, g, counts, below);
         }
         // ドラムのパートのパネル（6_Part.png の 1 段目）と難易度のパネル
         if let Some(t) = g.skin.tex("Graphics/6_Part.png") {
@@ -118,19 +256,118 @@ impl Loading {
             BIG.draw(c, t.as_ref(), 187.0, 152.0, &whole.to_string());
             BIG.draw(c, t.as_ref(), 307.0, 152.0, &format!("{frac:02}"));
         }
+        if let Some(b) = board {
+            b.draw(c, g);
+        }
         // 間違えて選んだ曲から戻る方法（LC を続けて 2 回。最初の音符の少し前まで効く）
-        crate::settings_ui::legend(
+        let back = (
+            &[Pad::LC][..],
+            t("Hit Twice to Go Back (Esc)", "2 回叩くと戻る（Esc）"),
+        );
+        let hints: Vec<crate::settings_ui::Hint<'_>> = match &self.kinds {
+            Kinds::Asking(_) => vec![
+                (&[Pad::HT], t("Up", "上")),
+                (&[Pad::LT], t("Down", "下")),
+                (
+                    &[Pad::CY, Pad::RD],
+                    t("Change / Start (Enter)", "切り替え・始める（Enter）"),
+                ),
+                back,
+            ],
+            Kinds::Shown(c) if !c.is_empty() => vec![
+                (
+                    &[Pad::HH],
+                    t(
+                        "Hit Twice to Choose Special Sounds (Tab)",
+                        "2 回叩くと特殊な音を選び直す（Tab）",
+                    ),
+                ),
+                back,
+            ],
+            _ => vec![back],
+        };
+        crate::settings_ui::legend(c, g, &hints);
+    }
+
+    /// 特殊な音の今の扱い（曲名とアーティストの下、`y` から。HH 2 回で選び直せることも）
+    fn draw_kind_line(&self, c: &Canvas, g: &mut Gfx, counts: &[KindCount], y: f32) {
+        use crate::settings_ui::{self as ui, DIM, MUTED, PANEL_LINE, STRONG, TEXT, plain};
+        let (x, w, h) = (TEXT_X, 560.0, 62.0);
+        ui::round_fill(
+            c,
+            x,
+            y,
+            w,
+            h,
+            6.0,
+            Color32::from_rgba_unmultiplied(8, 6, 15, 210),
+        );
+        ui::round_frame(c, x, y, w, h, 6.0, 1.0, PANEL_LINE);
+        let mut cx = x + 16.0;
+        cx += ui::text(
             c,
             g,
-            &[(
-                &[crate::settings_ui::Pad::LC],
-                t("Hit Twice to Go Back (Esc)", "2 回叩くと戻る（Esc）"),
-            )],
+            t("Special Sounds", "特殊な音"),
+            cx,
+            y + 11.0,
+            &plain(13.0, MUTED),
+            120.0,
+        ) + 14.0;
+        for k in counts {
+            if cx > x + w - 60.0 {
+                break;
+            }
+            let auto = self.auto_kinds.contains(&k.kind);
+            ui::round_fill(
+                c,
+                cx,
+                y + 13.0,
+                4.0,
+                14.0,
+                2.0,
+                kind_board::kind_color(k.kind),
+            );
+            cx += 10.0;
+            cx += ui::text(
+                c,
+                g,
+                sound_kinds::label(k.kind),
+                cx,
+                y + 10.0,
+                &plain(14.0, TEXT),
+                x + w - cx,
+            ) + 6.0;
+            let style = plain(14.0, if auto { TEXT } else { STRONG });
+            cx += ui::text(
+                c,
+                g,
+                sound_kinds::how(auto),
+                cx,
+                y + 10.0,
+                &style,
+                x + w - cx,
+            ) + 16.0;
+        }
+        let chip = ui::bold(12.0, Color32::BLACK);
+        let cw = ui::text_width(g, "HH", &chip) + 12.0;
+        ui::round_fill(c, x + 16.0, y + 37.0, cw, 16.0, 8.0, Pad::HH.color());
+        ui::text(c, g, "HH", x + 22.0, y + 38.0, &chip, cw);
+        ui::text(
+            c,
+            g,
+            t(
+                "Hit twice to choose again (Tab)",
+                "を 2 回叩くと選び直せます（Tab）",
+            ),
+            x + 22.0 + cw,
+            y + 36.0,
+            &plain(13.0, DIM),
+            w - cw - 40.0,
         );
     }
 
     /// 音源のキットを切り替えていること（曲名とアーティストの下。橙の点を点滅させる）
-    fn draw_kit(&self, c: &Canvas, g: &mut Gfx, model: &str, kit: &str) {
+    fn draw_kit(&self, c: &Canvas, g: &mut Gfx, model: &str, kit: &str, max_w: f32) {
         const Y: f32 = 430.0;
         let on = (self.started.elapsed().as_millis() / 250).is_multiple_of(2);
         let dot = if on {
@@ -145,11 +382,11 @@ impl Loading {
             "{model} のキットを切り替えています"
         );
         if let Some(t) = g.texts.get(&title, &line) {
-            t.draw_fit(c, TEXT_X + 22.0, Y, 600.0);
+            t.draw_fit(c, TEXT_X + 22.0, Y, max_w - 22.0);
         }
         let name = Style::edged(18.0, Color32::from_rgb(189, 182, 210), Color32::BLACK, 2.0);
         if let Some(t) = g.texts.get(kit, &name) {
-            t.draw_fit(c, TEXT_X + 22.0, Y + 32.0, 600.0);
+            t.draw_fit(c, TEXT_X + 22.0, Y + 32.0, max_w - 22.0);
         }
     }
 
@@ -288,6 +525,83 @@ mod tests {
         // 仕事のほうは続き、終われば結果を捨てる
         go.send(()).unwrap();
         done.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+
+    /// 特殊な音を数え終えるまで待つ（テスト用）
+    fn counted(l: &mut Loading) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while matches!(l.kinds, Kinds::Counting { .. }) {
+            assert!(Instant::now() < until, "counting did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+            l.pump_kinds();
+        }
+    }
+
+    #[test]
+    fn special_sounds_are_asked_on_the_loading_screen() {
+        // CY にチャイナ、HT にクラップ
+        let text =
+            "#TITLE kinds\n#BPM 120\n#WAV01 China.ogg\n#WAV02 Clap.ogg\n#00116: 01\n#00114: 02\n";
+        let path =
+            std::env::temp_dir().join(format!("nxt-loading-kinds-{}.dtx", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let open = |ask: bool| {
+            let job = Job::<Play>::spawn("no play", || Err(anyhow!("not loaded in tests")));
+            let kinds = KindAsk {
+                ask,
+                auto_kinds: vec![SoundKind::Clap],
+            };
+            let mut l = Loading::new(&path, "", Duration::ZERO, job, Some(kinds));
+            counted(&mut l);
+            l
+        };
+        let mut asking = open(true);
+        let mut quiet = open(false);
+        std::fs::remove_file(&path).unwrap();
+        // 聞くなら板を出し、選ぶまでは始めない
+        assert!(asking.board_open());
+        asking.play = None;
+        assert!(!asking.done());
+        // 「この設定で始める」で板を閉じ、選んだものを返す
+        let r = asking.board_input(BoardInput::Decide);
+        assert_eq!(
+            r,
+            Some(BoardResult::Start(kind_board::Choice {
+                kinds: vec![(SoundKind::China, false), (SoundKind::Clap, true)],
+                ask: true,
+            }))
+        );
+        assert!(!asking.board_open());
+        assert!(asking.has_kind_line());
+        // 聞かないなら板を出さず、1 行だけ。HH 2 回（Tab）で出し直す
+        assert!(!quiet.board_open());
+        assert!(quiet.has_kind_line());
+        assert!(quiet.reopen_board());
+        assert!(quiet.board_open());
+        // 出し直した板は「次からは聞かずに」が ON のまま
+        assert!(matches!(
+            quiet.board_input(BoardInput::Decide),
+            Some(BoardResult::Start(kind_board::Choice { ask: false, .. }))
+        ));
+    }
+
+    #[test]
+    fn songs_without_special_sounds_start_as_before() {
+        let text = "#BPM 120\n#WAV01 crash.ogg\n#00116: 01\n";
+        let path =
+            std::env::temp_dir().join(format!("nxt-loading-plain-{}.dtx", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let job = Job::<Play>::spawn("no play", || Err(anyhow!("not loaded in tests")));
+        let kinds = KindAsk {
+            ask: true,
+            auto_kinds: Vec::new(),
+        };
+        let mut l = Loading::new(&path, "", Duration::ZERO, job, Some(kinds));
+        counted(&mut l);
+        std::fs::remove_file(&path).unwrap();
+        assert!(!l.board_open());
+        assert!(!l.has_kind_line());
+        assert!(!l.reopen_board());
     }
 
     #[test]

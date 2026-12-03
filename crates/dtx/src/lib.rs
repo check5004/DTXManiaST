@@ -9,6 +9,7 @@ mod number;
 mod parse;
 mod rim;
 mod sound;
+mod sound_kind;
 mod timing;
 
 pub use encoding::{DtxEncoding, decode};
@@ -17,6 +18,7 @@ pub use number::{parse_base36x2, parse_hex2, parse_measure, parse_nx_number};
 pub use parse::{Chart, Chip, Warning, parse};
 pub use rim::{RimName, is_rim_sound_name, rim_name};
 pub use sound::{AutoChannel, AutoSound, LaneSound};
+pub use sound_kind::{SoundKind, sound_kind_of_name};
 pub use timing::{DrumNote, NotePos, TempoMap};
 
 /// チャンネル番号（よく使うもの）
