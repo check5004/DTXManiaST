@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" role="img" aria-labelledby="title desc">
 <title id="title">DTXManiaST</title>
-<desc id="desc">A drum game and practice app for DTX charts. Notes fall into the NX-style lanes and are judged as you hit.</desc>
+<desc id="desc">An unofficial, fan-made drum game and practice app for DTX charts, made for electronic drums. Notes fall down ten lanes and are judged as you hit.</desc>
 <style>
 text{font-family:'Segoe UI','Inter','Helvetica Neue',Arial,'Hiragino Sans','Yu Gothic UI','Meiryo','Noto Sans JP',system-ui,sans-serif}
 .mono{font-family:'JetBrains Mono','SF Mono','Cascadia Mono',Consolas,Menlo,monospace}
@@ -53,22 +53,22 @@ text{font-family:'Segoe UI','Inter','Helvetica Neue',Arial,'Hiragino Sans','Yu G
 <rect x="1" y="1" width="958" height="418" rx="18" fill="url(#bg1)" stroke="#263247"/>
 <rect x="1" y="1" width="958" height="418" rx="18" fill="url(#rg2)"/>
 <text x="52" y="122" font-size="58" font-weight="800" fill="#E8EEF7" letter-spacing="-1">DTXMania<tspan fill="url(#tg3)">ST</tspan></text>
-<text x="54" y="160" font-size="25" fill="#E8EEF7" font-weight="700" text-anchor="start">Play DTX drum charts.</text>
+<text x="54" y="160" font-size="25" fill="#E8EEF7" font-weight="700" text-anchor="start">Play DTX charts on your e-drums.</text>
 <text x="54" y="192" font-size="25" fill="#E8EEF7" font-weight="700" text-anchor="start">Practice the parts you miss.</text>
-<text x="54" y="226" font-size="15" fill="#9AA8BC" font-weight="400" text-anchor="start">Written from scratch in Rust, laid out like DTXManiaNX v2.0.</text>
-<text x="54" y="248" font-size="15" fill="#9AA8BC" font-weight="400" text-anchor="start">Made for electronic drums. Windows first, macOS and Linux too.</text>
+<text x="54" y="226" font-size="15" fill="#9AA8BC" font-weight="400" text-anchor="start">An unofficial, fan-made app. Drums only.</text>
+<text x="54" y="248" font-size="15" fill="#9AA8BC" font-weight="400" text-anchor="start">Windows first, macOS and Linux too.</text>
 <rect x="52" y="274" width="147" height="28" rx="14" fill="#5CE1E6" fill-opacity="0.12" stroke="#5CE1E6" stroke-opacity="0.55"/>
 <circle cx="66" cy="288" r="4" fill="#5CE1E6"/>
 <text x="77" y="293" font-size="13" fill="#E8EEF7" font-weight="500" text-anchor="start">E-drums (MIDI)</text>
 <rect x="208.84" y="274" width="139" height="28" rx="14" fill="#7CF29A" fill-opacity="0.12" stroke="#7CF29A" stroke-opacity="0.55"/>
 <circle cx="222.84" cy="288" r="4" fill="#7CF29A"/>
 <text x="233.84" y="293" font-size="13" fill="#E8EEF7" font-weight="500" text-anchor="start">Practice mode</text>
-<rect x="357.62" y="274" width="131" height="28" rx="14" fill="#FFD54F" fill-opacity="0.12" stroke="#FFD54F" stroke-opacity="0.55"/>
+<rect x="357.62" y="274" width="82" height="28" rx="14" fill="#FFD54F" fill-opacity="0.12" stroke="#FFD54F" stroke-opacity="0.55"/>
 <circle cx="371.62" cy="288" r="4" fill="#FFD54F"/>
-<text x="382.62" y="293" font-size="13" fill="#E8EEF7" font-weight="500" text-anchor="start">Timing tools</text>
-<rect x="498.34000000000003" y="274" width="66" height="28" rx="14" fill="#C77DFF" fill-opacity="0.12" stroke="#C77DFF" stroke-opacity="0.55"/>
-<circle cx="512.34" cy="288" r="4" fill="#C77DFF"/>
-<text x="523.34" y="293" font-size="13" fill="#E8EEF7" font-weight="500" text-anchor="start">Free</text>
+<text x="382.62" y="293" font-size="13" fill="#E8EEF7" font-weight="500" text-anchor="start">Drills</text>
+<rect x="449.98" y="274" width="66" height="28" rx="14" fill="#C77DFF" fill-opacity="0.12" stroke="#C77DFF" stroke-opacity="0.55"/>
+<circle cx="463.98" cy="288" r="4" fill="#C77DFF"/>
+<text x="474.98" y="293" font-size="13" fill="#E8EEF7" font-weight="500" text-anchor="start">Free</text>
 <rect x="54" y="338" width="20" height="6" rx="3" fill="#FF5C8A"/>
 <rect x="80" y="338" width="20" height="6" rx="3" fill="#4FC3F7"/>
 <rect x="106" y="338" width="20" height="6" rx="3" fill="#F48FB1"/>

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" role="img" aria-labelledby="title desc">
-<title id="title">Where DTXManiaST comes from</title>
-<desc id="desc">DTXMania, DTXManiaXG verK, DTXManiaNX by limyz, DTXManiaNX v2.0 by BocuD, and DTXManiaST. DTXManiaST is new code. It follows the v2.0 screen layout; its skin started from v2.0's and is now all its own artwork.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="320" viewBox="0 0 960 320" role="img" aria-labelledby="title desc">
+<title id="title">The DTXMania family</title>
+<desc id="desc">DTXMania, then DTXManiaXG verK, DTXManiaNX by limyz and fisyher, and DTXManiaNX v2.0 by BocuD, each forked from the one before. DTXManiaST is an unofficial side project outside this line: its code is new, it follows the v2.0 screen layout, and its skin started from v2.0's and is now all its own artwork.</desc>
 <style>
 text{font-family:'Segoe UI','Inter','Helvetica Neue',Arial,'Hiragino Sans','Yu Gothic UI','Meiryo','Noto Sans JP',system-ui,sans-serif}
 .mono{font-family:'JetBrains Mono','SF Mono','Cascadia Mono',Consolas,Menlo,monospace}
@@ -8,36 +8,35 @@ text{font-family:'Segoe UI','Inter','Helvetica Neue',Arial,'Hiragino Sans','Yu G
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 <defs><linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B1018"/><stop offset="1" stop-color="#151B2E"/></linearGradient></defs>
-<rect x="1" y="1" width="958" height="298" rx="18" fill="url(#bg1)" stroke="#263247"/>
-<rect x="30" y="92" width="166" height="78" rx="12" fill="#111827" stroke="#8FA3BF" stroke-width="1.5"/>
-<text x="113.0" y="122" font-size="15" fill="#E8EEF7" font-weight="800" text-anchor="middle">DTXMania</text>
-<text x="113.0" y="144" font-size="12" fill="#8FA3BF" font-weight="600" text-anchor="middle">FROM · DTXMania Group</text>
-<text x="113.0" y="161" font-size="11" fill="#5B6B82" font-weight="600" text-anchor="middle">2000 –</text>
-<path d="M198 131 h16 m-6 -5 l6 5 l-6 5" stroke="#8FA3BF" stroke-width="2" fill="none"/>
-<rect x="218" y="92" width="166" height="78" rx="12" fill="#111827" stroke="#8FA3BF" stroke-width="1.5"/>
-<text x="301.0" y="122" font-size="15" fill="#E8EEF7" font-weight="800" text-anchor="middle">DTXManiaXG verK</text>
-<text x="301.0" y="144" font-size="12" fill="#8FA3BF" font-weight="600" text-anchor="middle">kairera0467</text>
-<path d="M386 131 h16 m-6 -5 l6 5 l-6 5" stroke="#8FA3BF" stroke-width="2" fill="none"/>
-<rect x="406" y="92" width="166" height="78" rx="12" fill="#111827" stroke="#8FA3BF" stroke-width="1.5"/>
-<text x="489.0" y="122" font-size="15" fill="#E8EEF7" font-weight="800" text-anchor="middle">DTXManiaNX</text>
-<text x="489.0" y="144" font-size="12" fill="#8FA3BF" font-weight="600" text-anchor="middle">limyz · fisyher</text>
-<path d="M574 131 h16 m-6 -5 l6 5 l-6 5" stroke="#8FA3BF" stroke-width="2" fill="none"/>
-<rect x="594" y="92" width="166" height="78" rx="12" fill="#111827" stroke="#C77DFF" stroke-width="2.5"/>
-<text x="677.0" y="122" font-size="15" fill="#E8EEF7" font-weight="800" text-anchor="middle">DTXManiaNX v2.0</text>
-<text x="677.0" y="144" font-size="12" fill="#C77DFF" font-weight="600" text-anchor="middle">BocuD</text>
-<rect x="782" y="92" width="166" height="78" rx="12" fill="#111827" stroke="#5CE1E6" stroke-width="2.5"/>
-<text x="865.0" y="122" font-size="15" fill="#E8EEF7" font-weight="800" text-anchor="middle">DTXManiaST</text>
-<text x="865.0" y="144" font-size="12" fill="#5CE1E6" font-weight="600" text-anchor="middle">this project · Rust</text>
-<text x="865.0" y="161" font-size="11" fill="#5B6B82" font-weight="600" text-anchor="middle">2026 –</text>
-<path d="M762 131 h16 m-6 -5 l6 5 l-6 5" stroke="#C77DFF" stroke-width="2" fill="none" stroke-dasharray="4 3"/>
-<text x="40" y="44" font-size="20" fill="#E8EEF7" font-weight="800" text-anchor="start">Where it comes from</text>
-<text x="40" y="68" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">Code lineage of the DTXMania family, as described in the DTXManiaNX READMEs.</text>
-<line x1="40" y1="206" x2="70" y2="206" stroke="#8FA3BF" stroke-width="2" />
-<text x="78" y="210" font-size="12" fill="#8FA3BF" font-weight="700" text-anchor="start">code</text>
-<text x="200" y="210" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">Each project was forked from the one before it.</text>
-<line x1="40" y1="232" x2="70" y2="232" stroke="#C77DFF" stroke-width="2" stroke-dasharray="4 3"/>
-<text x="78" y="236" font-size="12" fill="#C77DFF" font-weight="700" text-anchor="start">screens</text>
-<text x="200" y="236" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">DTXManiaST follows the v2.0 screen layout. Its skin started from v2.0's and is now all its own artwork.</text>
-<circle cx="55" cy="258" r="5" fill="#5CE1E6"/>
-<text x="200" y="262" font-size="13" fill="#E8EEF7" font-weight="400" text-anchor="start">DTXManiaST's code is written from scratch in Rust. No upstream code is copied.</text>
+<rect x="1" y="1" width="958" height="318" rx="18" fill="url(#bg1)" stroke="#263247"/>
+<text x="40" y="44" font-size="20" fill="#E8EEF7" font-weight="800" text-anchor="start">The DTXMania family</text>
+<text x="40" y="68" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">As described in the DTXManiaNX READMEs and the projects' own pages.</text>
+<rect x="41" y="90" width="200" height="78" rx="12" fill="#111827" stroke="#8FA3BF" stroke-width="1.5"/>
+<text x="141.0" y="120" font-size="15" fill="#E8EEF7" font-weight="800" text-anchor="middle">DTXMania</text>
+<text x="141.0" y="142" font-size="12" fill="#B9C6D8" font-weight="600" text-anchor="middle">FROM · DTXMania Group</text>
+<text x="141.0" y="159" font-size="11" fill="#5B6B82" font-weight="600" text-anchor="middle">2000 –</text>
+<path d="M243 129 h20 m-6 -5 l6 5 l-6 5" stroke="#8FA3BF" stroke-width="2" fill="none"/>
+<rect x="267" y="90" width="200" height="78" rx="12" fill="#111827" stroke="#8FA3BF" stroke-width="1.5"/>
+<text x="367.0" y="120" font-size="15" fill="#E8EEF7" font-weight="800" text-anchor="middle">DTXManiaXG verK</text>
+<text x="367.0" y="142" font-size="12" fill="#B9C6D8" font-weight="600" text-anchor="middle">kairera0467</text>
+<path d="M469 129 h20 m-6 -5 l6 5 l-6 5" stroke="#8FA3BF" stroke-width="2" fill="none"/>
+<rect x="493" y="90" width="200" height="78" rx="12" fill="#111827" stroke="#8FA3BF" stroke-width="1.5"/>
+<text x="593.0" y="120" font-size="15" fill="#E8EEF7" font-weight="800" text-anchor="middle">DTXManiaNX</text>
+<text x="593.0" y="142" font-size="12" fill="#B9C6D8" font-weight="600" text-anchor="middle">limyz · fisyher</text>
+<path d="M695 129 h20 m-6 -5 l6 5 l-6 5" stroke="#8FA3BF" stroke-width="2" fill="none"/>
+<rect x="719" y="90" width="200" height="78" rx="12" fill="#111827" stroke="#8FA3BF" stroke-width="1.5"/>
+<text x="819.0" y="120" font-size="15" fill="#E8EEF7" font-weight="800" text-anchor="middle">DTXManiaNX v2.0</text>
+<text x="819.0" y="142" font-size="12" fill="#B9C6D8" font-weight="600" text-anchor="middle">BocuD</text>
+<path d="M819.0 170 V216 m-5 -6 l5 6 l5 -6" stroke="#6E7F99" stroke-width="1.5" fill="none" stroke-dasharray="4 3"/>
+<text x="809.0" y="202" font-size="11" fill="#9AA8BC" font-weight="600" text-anchor="end">screen layout</text>
+<rect x="727.0" y="222" width="184" height="60" rx="10" fill="#0E1420" stroke="#3A4A66" stroke-dasharray="4 3"/>
+<text x="819.0" y="247" font-size="14" fill="#9AA8BC" font-weight="700" text-anchor="middle">DTXManiaST</text>
+<text x="819.0" y="267" font-size="11" fill="#5B6B82" font-weight="600" text-anchor="middle">unofficial side project</text>
+<line x1="40" y1="218" x2="70" y2="218" stroke="#8FA3BF" stroke-width="2" />
+<text x="78" y="222" font-size="12" fill="#8FA3BF" font-weight="700" text-anchor="start">code</text>
+<text x="150" y="222" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">Each project was forked from the one before it. Thank you to everyone who built them.</text>
+<line x1="40" y1="242" x2="70" y2="242" stroke="#6E7F99" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="78" y="246" font-size="12" fill="#6E7F99" font-weight="700" text-anchor="start">layout</text>
+<text x="150" y="246" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">DTXManiaST follows the v2.0 screen layout. Its code is new (Rust),</text>
+<text x="150" y="270" font-size="13" fill="#9AA8BC" font-weight="400" text-anchor="start">and its skin started from v2.0's and is now all its own artwork.</text>
 </svg>
