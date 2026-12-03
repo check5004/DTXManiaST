@@ -1,5 +1,6 @@
 ## はじめに
 
+- DTXManiaST は、DTXMania のファンが個人で作っている非公式のソフトです。DTXMania・DTXManiaNX の開発者の方々とは関係ありません（[クレジットと権利](https://github.com/check5004/DTXManiaST/blob/main/README.ja.md#クレジットと権利)）。
 - 画面の画像と効果音はアプリに入っているので、ほかに何も用意しなくても遊べます。画像も効果音も声もすべて DTXManiaST のために作ったもので、画面の配置は DTXManiaNX v2.0 にならっています（出どころと扱いは [assets/README.md](https://github.com/check5004/DTXManiaST/blob/main/assets/README.md)）。声は VOICEVOX:春日部つむぎ です。
 - 初めて起動したら、タイトル画面の CONFIG（設定）→ システムの「曲」にある「フォルダを追加」で曲のフォルダを選んでください（ウィンドウにドロップしても追加できます）。
 - 新しいバージョンがあると、タイトル画面のメニューの下に「新しいバージョン」の行が出ます。選ぶとダウンロードしてアップデートします（設定の「全般」の「アップデート」で、お知らせ・自動・確認しない を選べます）。

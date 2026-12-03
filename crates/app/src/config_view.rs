@@ -1998,8 +1998,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 t("Credits", "クレジット"),
                 crate::credits::VOICE.to_owned(),
                 tf!(
-                    "Voice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds: DTXManiaST (CC BY 4.0)\nSelect to open the credits and rights in your browser.",
-                    "声: {}\n曲: Google の Lyria 3 で作成\nスキンの絵と音: DTXManiaST（CC BY 4.0）\n決定で、詳しい一覧をブラウザで開きます。",
+                    "An unofficial fan project. Thanks to the makers of DTXMania (FROM), DTXManiaNX (limyz, fisyher) and DTXManiaNX v2.0 (BocuD).\nVoice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds: DTXManiaST (CC BY 4.0)\nSelect to open the credits and rights in your browser.",
+                    "非公式のファンメイド作品です。DTXMania（FROM）、DTXManiaNX（limyz・fisyher）、DTXManiaNX v2.0（BocuD）を作ってきた皆さんに感謝します。\n声: {}\n曲: Google の Lyria 3 で作成\nスキンの絵と音: DTXManiaST（CC BY 4.0）\n決定で、詳しい一覧をブラウザで開きます。",
                     crate::credits::VOICE
                 ),
                 None,

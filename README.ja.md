@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/readme/hero.ja.svg" width="960" alt="DTXManiaST。DTX 譜面で遊んで、苦手なフレーズを集中練習。画面の配置は DTXManiaNX v2.0、中身は Rust でゼロから作り直したドラムゲーム。電子ドラム向けで、Windows 版のほか macOS・Linux 版もあります。">
+  <img src="docs/readme/hero.ja.svg" width="960" alt="DTXManiaST。DTX 譜面で遊んで、苦手なフレーズを集中練習。ファンが作っている非公式の練習ソフトで、ドラム専用。電子ドラム向けで、Windows 版のほか macOS・Linux 版もあります。">
 </p>
 
 <p align="center">
@@ -11,10 +11,10 @@
 </p>
 
 <p align="center">
-  DTX 譜面で遊べる、無料のドラムゲーム兼練習ソフトです。<br>
+  DTX 譜面で遊べる、ドラム専用の無料のゲーム兼練習ソフトです。<br>
   対応 OS は Windows（64bit）。macOS 版・Linux 版も<a href="https://github.com/check5004/DTXManiaST/releases/latest">リリースページ</a>にあります。<br>
   <b>ベータ版</b>です。1.0 になるまでは開発中で、内容はこれからも変わることがあります。不具合やご意見は <a href="https://github.com/check5004/DTXManiaST/issues">Issue</a> でお寄せください。<br>
-  <sub>英語と日本語に対応。非公式のファンメイド作品です。詳しくは<a href="#クレジットと権利">クレジットと権利</a>をご覧ください。以前の名前は DTXmaniaNXT です。</sub>
+  <sub>英語と日本語に対応。以前の名前は DTXmaniaNXT です。</sub>
 </p>
 
 <p align="center">
@@ -22,6 +22,12 @@
   <br>
   <sub>「Neon Skyline」の MASTER をプレイ中。画像に出てくる曲は、この README 用に用意したデモ曲です（<a href="#画像について">画像について</a>）。</sub>
 </p>
+
+## このソフトについて
+
+DTXManiaST は、DTXMania のファンが個人で作っている非公式のソフトです。ドラムだけに絞り、何度もミスする小節を見つけて練習することに力を入れています。
+
+DTX 形式を生んだ FROM さんの DTXMania、limyz さんと fisyher さんの DTXManiaNX、画面の配置のお手本にさせてもらった BocuD さんの DTXManiaNX v2.0 と、20 年以上にわたる DTXMania のコミュニティの積み重ねがあって、このソフトがあります。これらの開発者とは関係のない非公式のもので、取って代わるつもりもありません。ギターやベース、スキンの差し替え、ASIO での音の出力など、DTXManiaNX にあってこのソフトに無いものはたくさんあります。そうした遊び方をしたいときは、DTXManiaNX を使ってください。詳しくは[クレジットと権利](#クレジットと権利)をご覧ください。
 
 ## 特長
 
@@ -36,8 +42,8 @@
 USB-MIDI でつなげばすぐに叩けます。ハイハットの開き具合やチョーク、リムショットとクロススティック、ベロシティまで読み取ります。譜面に入っているスプラッシュ・チャイナ・クラップなどの音にも対応しています。キーボードでも遊べます。
 </td>
 <td width="33%" valign="top">
-<b>🎯 フレームに左右されない判定</b><br>
-叩いた瞬間の時刻と、曲の再生位置を比べて判定します。画面の更新を待ってから判定することはありません。
+<b>🎯 叩いた時刻で判定</b><br>
+叩いた瞬間の時刻を記録し、曲の再生位置と比べて判定します。
 </td>
 </tr>
 <tr>
@@ -50,8 +56,8 @@ USB-MIDI でつなげばすぐに叩けます。ハイハットの開き具合�
 叩いたチップは 1 つずつ記録しています。リザルト画面で、苦手な小節やフレーズ、叩き方のクセを確認できます。
 </td>
 <td valign="top">
-<b>🖼️ DTXManiaNX v2.0 と同じ使い心地</b><br>
-画面の配置は DTXManiaNX v2.0 のまま、絵と音は新しく作っています。必要なものはすべて内蔵しているので、DTXManiaNX をインストールしておく必要はありません。
+<b>🖼️ なじみのある画面</b><br>
+画面の配置は BocuD さんの DTXManiaNX v2.0 にならい、絵と音はこのソフトのために作りました。どちらもアプリに入っているので、ほかに用意するものはありません。
 </td>
 </tr>
 <tr>
@@ -77,7 +83,7 @@ USB-MIDI でつなげばすぐに叩けます。ハイハットの開き具合�
 1. **インストール**　[DTXManiaST-Setup.exe](https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe) をダウンロードして実行すると、インストールが終わってそのまま起動します。ユーザーごとのインストールなので、管理者権限は要りません。
    まだコード署名をしていないため、「Windows によって PC が保護されました」と表示されることがあります。その場合は「詳細情報」→「実行」と進んでください。
    初めて起動したときは英語の画面です。**Config** →「General」→「Language」で「日本語」を選ぶと、日本語の表示に切り替わります。
-2. **曲を追加**　タイトル画面の **Config** から曲フォルダを追加するか、フォルダをウィンドウにドラッグ＆ドロップします。DTX 譜面が入ったフォルダならどこでもよく、DTXManiaNX の `Songs` フォルダもそのまま使えます。あとから増やす曲は、ダウンロードした zip や曲のフォルダをウィンドウにドロップすれば曲フォルダにコピーされます。
+2. **曲を追加**　タイトル画面の **Config** から曲フォルダを追加するか、フォルダをウィンドウにドラッグ＆ドロップします。DTX 譜面が入ったフォルダならどこでも使えます。DTXManiaNX でも遊んでいるなら、その `Songs` フォルダを追加すれば、両方で同じ曲を遊べます。あとから増やす曲は、ダウンロードした zip や曲のフォルダをウィンドウにドロップすれば曲フォルダにコピーされます。
 3. **電子ドラムをつないで遊ぶ**　起動前に電子ドラムを USB-MIDI でつないでおけば、自動で認識します。電子ドラムがなくても、キーボードで遊べます。
 
 <details>
@@ -111,8 +117,8 @@ USB-MIDI でつなげばすぐに叩けます。ハイハットの開き具合�
   <img src="docs/readme/shots/select.ja.gif" width="720" alt="選曲画面。曲の一覧がなめらかにスクロールし、曲ごとにクリアした難易度の色のランプが付く。ジャケットの下のパネルに、難易度ごとのランクと達成率">
 </p>
 
-選曲画面の操作感は DTXManiaNX v2.0 と同じです。フォルダや BOX をたどり、曲名・アーティスト・レベル・スキルなどで並べ替えられます。難易度ごとのクリアランプ、ランク、最高達成率も表示します。
-DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベストを最初に一度だけ取り込むので、ランプやランクは最初から引き継がれます。
+選曲画面は DTXManiaNX v2.0 の配置にならっています。フォルダや BOX をたどり、曲名・アーティスト・レベル・スキルなどで並べ替えられます。難易度ごとのクリアランプ、ランク、最高達成率も表示します。
+DTXManiaNX で遊んだことのある曲なら、`score.ini` に残っている自己ベストを最初に一度だけ読み込むので、ランプやランクは最初から表示されます。
 選曲画面の左上には、その譜面のスコア上位 5 件が出ます。▶ が付いたプレイはリプレイで見直せます（クリックするか、<kbd>V</kbd> を押して矢印キーで選びます）。リザルト画面では HH を 2 回叩いて CY（キーボードは <kbd>V</kbd>）で、終わったばかりのプレイを見られます。叩いた所は線で流れてきて、判定ラインに着いた瞬間が叩いた時刻です。線の色は演奏中のずれの数字と同じで、早いと青、遅いと赤です。リプレイを一時停止すると、その小節の譜面とずれが表示され、そこから区間練習も始められます。
 簡易設定（<kbd>F2</kbd> か RD）には、メトロノームと **「この曲の記録」** もあります。直近 4 週間の練習時間と、曲ごとのベストや最初からの伸びを確認できます。
 
@@ -170,9 +176,9 @@ DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベ
 
 ## 判定のしくみ
 
-<p align="center"><img src="docs/readme/timing.ja.svg" width="960" alt="フレーム単位ではなく、叩いた瞬間で判定。フレーム単位の判定では 60fps で最大 16.7ms の誤差が出る。DTXManiaST は MIDI 入力を受け取った時刻と曲の再生位置を比べて判定する"></p>
+<p align="center"><img src="docs/readme/timing.ja.svg" width="960" alt="叩いた瞬間の時刻で判定。MIDI 入力を受け取った時刻と、曲の再生位置を比べて判定する"></p>
 
-電子ドラムからの入力は、受け取った瞬間に時刻を記録し、曲が実際にどこまで再生されているかと比べて判定します。ウィンドウサイズやフレームレートによって判定が変わることはありません。
+電子ドラムからの入力は、受け取った瞬間に時刻を記録し、曲が実際にどこまで再生されているかと比べて判定します。そのため、ウィンドウサイズやフレームレートによって判定が変わることはありません。
 
 <p align="center"><img src="docs/readme/hit-error.ja.svg" width="960" alt="ずれのバー。左が早く、右が遅い。判定幅を色の帯で示し、叩くたびに線が出て、直近 20 打の平均に印が付く"></p>
 
@@ -208,15 +214,15 @@ DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベ
 <details>
 <summary><b>DTXManiaNX や DTXMania は必要ですか？</b></summary>
 
-必要ありません。画面の画像や効果音も含めて、必要なものはすべてインストーラーに入っています。曲だけ用意してください。
+必要ありません。画面の画像や効果音も含めて、必要なものはすべてインストーラーに入っています。曲だけ用意してください。DTXManiaNX と同じ PC に入れて併用することもできます。DTXManiaST が DTXManiaNX の設定や記録を書き換えることはありません。
 </details>
 
 <details>
-<summary><b>DTXManiaNX の曲や記録は使えますか？</b></summary>
+<summary><b>DTXManiaNX で遊んでいる曲や記録は使えますか？</b></summary>
 
-使えます。NX の曲フォルダ（または NX のフォルダごと）を追加してください。曲の読み込み時に、DTXManiaNX の `score.ini` から自己ベスト（達成率・スコア・進み具合のバー）を一度だけ取り込むので、ランプ・ランク・スキルも引き継がれます。チップごとの結果は `score.ini` に入っていないため、苦手の分析は DTXManiaST で遊んだ分から始まります。
+使えます。DTXManiaNX と同じ曲フォルダ（または DTXManiaNX のフォルダごと）を追加してください。曲の読み込み時に、DTXManiaNX の `score.ini` から自己ベスト（達成率・スコア・進み具合のバー）を一度だけ読み込むので、ランプ・ランク・スキルもこちらに表示されます。チップごとの結果は `score.ini` に入っていないため、苦手の分析は DTXManiaST で遊んだ分から始まります。
 
-設定も引き継げます。Config の「全般」にある **「他の DTXMania から引き継ぐ」** で DTXManiaNX・DTXManiaXG・DTXMania（フォルダ、`.exe`、ショートカットのどれか）を選ぶと、パッドと MIDI の割り当て、曲フォルダ、譜面の速さなど、引き継ぐものを選べます。引き継ぐ前の状態にも戻せます。
+設定を一からやり直さずに済むよう、Config の「全般」にある **「他の DTXMania から引き継ぐ」** で、DTXManiaNX・DTXManiaXG・DTXMania（フォルダ、`.exe`、ショートカットのどれか）の設定を読み込めます。パッドと MIDI の割り当て、曲フォルダ、譜面の速さなど、読み込むものは選べて、読み込む前の状態にも戻せます。
 </details>
 
 <details>
@@ -228,7 +234,13 @@ DTXManiaNX で遊んでいた曲なら、`score.ini` に残っている自己ベ
 <details>
 <summary><b>ギターやベースは遊べますか？</b></summary>
 
-遊べません。DTXManiaST はドラム専用です。
+遊べません。DTXManiaST はドラム専用です。ギターやベースは DTXManiaNX で遊んでください。
+</details>
+
+<details>
+<summary><b>ASIO や排他モードには対応していますか？</b></summary>
+
+まだ対応していません。Windows では WASAPI の共有モードで音を出しているため、ASIO と比べて音が少し遅れて聞こえることがあります。曲と叩くタイミングのずれは、Config の「タイミング」の補正で合わせられます。
 </details>
 
 <details>
@@ -267,7 +279,9 @@ Windows では `%APPDATA%\DTXManiaST` に保存されます（設定の `config.
 
 DTXManiaST は**非公式のファンメイド作品**です。2000 年から続く DTXMania と、その派生版を作り育ててきた方々の積み重ねがあってこそ生まれました。DTXMania に関わってきたすべての皆さまに感謝します。
 
-<p align="center"><img src="docs/readme/lineage.ja.svg" width="960" alt="DTXManiaST の系譜。DTXMania（FROM・DTXMania Group、2000 年〜）、DTXManiaXG verK（kairera0467）、DTXManiaNX（limyz・fisyher）、DTXManiaNX v2.0（BocuD）、DTXManiaST の順。DTXManiaST のソースコードは新規に書いたもの。画面の配置は v2.0 にならい、スキンは v2.0 の画像と効果音から始めて、すべて自前の素材に置き換えた"></p>
+DTXManiaST は DTXMania・DTXManiaNX の開発者の方々とは関係がなく、公認を受けたものでもありません。DTXManiaST についてのご質問や不具合は、それぞれの開発者の方ではなく、このリポジトリの [Issue](https://github.com/check5004/DTXManiaST/issues) にお寄せください。
+
+<p align="center"><img src="docs/readme/lineage.ja.svg" width="960" alt="DTXMania と派生版。DTXMania（FROM・DTXMania Group、2000 年〜）から DTXManiaXG verK（kairera0467）、DTXManiaNX（limyz・fisyher）、DTXManiaNX v2.0（BocuD）へと、それぞれ前のプロジェクトからフォークして続いている。DTXManiaST はこの流れの外にある非公式のサイドプロジェクトで、ソースコードは新規。画面の配置は v2.0 にならい、スキンは v2.0 の画像と効果音から始めて、今はすべて自前の素材"></p>
 
 ### DTXMania と派生版
 
@@ -277,15 +291,15 @@ DTXManiaST は**非公式のファンメイド作品**です。2000 年から続
 | [DTXMania（OSDN）](https://osdn.net/projects/dtxmania) | yyagi | OSDN で開発されていた DTXMania です。DTX 形式を解説した [Wiki](https://osdn.net/projects/dtxmania/wiki/DTX%20data%20format) もここにあります。 |
 | [DTXManiaXG verK](https://osdn.net/projects/dtxmaniaxg-verk) | kairera0467 | DTXManiaNX のフォーク元です。 |
 | [DTXManiaNX](https://github.com/limyz/DTXmaniaNX) | limyz / fisyher | このリポジトリは、GitHub 上でこれをフォークしています。 |
-| [DTXManiaNX v2.0](https://github.com/BocuD/DTXmaniaNX) | BocuD | 画面レイアウトはこのバージョンにならっています。DTXManiaST のスキンは、このバージョンのスキンから始めました（今はすべて置き換え済み）。 |
+| [DTXManiaNX v2.0](https://github.com/BocuD/DTXmaniaNX) | BocuD | DTXManiaST の画面の配置は、このバージョンにならっています。スキンも、このバージョンのスキンから始めました（今はすべて自前の素材に置き換え済み）。 |
 | [DTXMania AL](http://senamih.com/dtxal) | Sena | DTXManiaNX の README で、ほかの派生版と並んで紹介されている派生版です。 |
 
 プロジェクト名と並び順は、DTXManiaNX の README と各プロジェクトのページに合わせています。誤りがあれば [Issue](https://github.com/check5004/DTXManiaST/issues) でお知らせください。
 
 ### このリポジトリの中身
 
-- **ソースコード**（`main` ブランチ）は、このプロジェクトのために Rust で新しく書いたものです。DTXMania・DTXManiaNX のコードは含んでおらず、機能は同じ動きになるよう一から書き起こしています。ライセンスは [MIT](LICENSE) です。
-- **スキン**（`assets/skin`。画面の画像と効果音）は、DTXManiaNX v2.0 のスキンから始めて、3 つの段階で**すべて自前の素材に置き換えました**。ファイル名と配置は v2.0 のままで、DTXManiaNX がなくても動くよう、アプリに埋め込んでいます。ファイルごとの内訳は [assets/README.md](assets/README.md) にあります。
+- **ソースコード**（`main` ブランチ）は、このプロジェクトのために Rust で新しく書いたもので、DTXMania・DTXManiaNX のコードは含んでいません。ただ、DTX の読み方から判定、画面の配置まで、多くのふるまいはこれらのプロジェクトを参考にして合わせていて、これらがなければ作れませんでした。ライセンスは [MIT](LICENSE) です。
+- **スキン**（`assets/skin`。画面の画像と効果音）は、DTXManiaNX v2.0 のスキンから始めました。アプリに入れるものをすべて自分たちのライセンスで配れるよう、3 つの段階で**すべて DTXManiaST のために作った素材に置き換えています**。ファイル名と配置は v2.0 のままで、アプリに埋め込んでいます。ファイルごとの内訳は [assets/README.md](assets/README.md) にあります。
 
   | 段階 | 範囲 | 状態 |
   | --- | --- | --- |
@@ -299,13 +313,13 @@ DTXManiaST は**非公式のファンメイド作品**です。2000 年から続
     - 操作音: `tools/skin/ui_sounds.py` で合成しました。
     - タイトル曲と、クリア・フルコンボ・開始・読み込み中などの短い曲: Google の音楽生成モデル Lyria 3（OpenRouter 経由）で作りました。指示文に既存の曲や演奏者の名前は入れていません。Lyria の出力には、耳では聞こえない透かし（SynthID）が入っています。
     - ボイス（難易度や並べ替えの読み上げと、短い曲に重ねた声）: **VOICEVOX:春日部つむぎ**。CC BY 4.0 も MIT ライセンスも適用されず、[VOICEVOX の利用規約](https://voicevox.hiroshiba.jp/term/)と[春日部つむぎの利用規約](https://tsumugi-official.studio.site/rule)に従います。DTXManiaST の中で鳴らすためのものなので、取り出してほかの作品に使ったり、配布したりしないでください。アプリでも、Config の「全般」にある「クレジット」に表示しています。
-  - **過去のリリース**には、DTXManiaNX v2.0 のスキン（[BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) のタグ `V2.0.0-20260121-5` にある `Runtime/System` フォルダ）のファイルが残っています。段階 1 の画像は 0.8.0 まで、音は 0.9.1 まで、段階 3 の画像は 0.10.0 までのリリースで、過去のコミットも同じです。これらのファイルには MIT ライセンスも CC BY 4.0 も適用されません。権利は元の制作者にありますが、絵ごとの制作者の記録は残っていません。DTXManiaNX のリポジトリにはライセンスファイルがなく、上流に含まれている DTXMania の使用許諾書（`Runtime/Licenses/dtxmania.txt`、MIT ライセンスと同等の内容）は DTXMania 本体のソフトウェアを対象としたもので、これらのファイルには及びません。
+  - **過去のリリース**には、DTXManiaNX v2.0 のスキン（[BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) のタグ `V2.0.0-20260121-5` にある `Runtime/System` フォルダ）のファイルが残っています。段階 1 の画像は 0.8.0 まで、音は 0.9.1 まで、段階 3 の画像は 0.10.0 までのリリースで、過去のコミットも同じです。これらを DTXManiaST に入れて配ったのはこちらの判断で、その責任はこちらにあります。これらのファイルには MIT ライセンスも CC BY 4.0 も適用されません。権利は元の制作者にありますが、絵ごとの制作者の記録は残っていません。DTXManiaNX のリポジトリにはライセンスファイルがなく、上流に含まれている DTXMania の使用許諾書（`Runtime/Licenses/dtxmania.txt`、MIT ライセンスと同等の内容）は DTXMania 本体のソフトウェアを対象としたもので、これらのファイルには及びません。
 - **アプリのアイコン**は、DTXManiaNX の `dtx.ico`（DTXMania から受け継がれてきたアイコン）を下敷きに、並びはそのままで画像生成で電子ドラムの絵として描き直し、「DTX」の文字を「ST」にしたものです。元の絵にもとづくので、こちらも MIT ライセンスの対象外です。
 - **`master` ブランチ**には、参考として上流の C# 版 DTXManiaNX のコードを残しています。このリポジトリのライセンスは適用されません。
 
 ### 商標について
 
-「GITADORA」は株式会社コナミデジタルエンタテインメントの商標です。画面の配置は KONAMI の「GITADORA」シリーズにならっています。0.8.0 までの同梱スキンには、「GITADORA FUZZ-UP」の絵やロゴがそのまま入った画像がありましたが、段階 1 ですべて置き換えました。0.10.0 までは、DTXManiaNX v2.0 から残っていた部品の中に GITADORA の画面に似せたものがありましたが、段階 3 で置き換えました。DTXManiaST は KONAMI とは一切関係がなく、KONAMI や DTXMania・DTXManiaNX の開発者による公認を受けたものでもありません。
+「GITADORA」は株式会社コナミデジタルエンタテインメントの商標です。画面の配置は KONAMI の「GITADORA」シリーズにならっています。0.8.0 までの同梱スキンには、「GITADORA FUZZ-UP」の絵やロゴがそのまま入った画像がありましたが、段階 1 ですべて置き換えました。0.10.0 までは、v2.0 のスキンから引き継いでいたほかの画像にも GITADORA の画風のものがありましたが、段階 3 で自前の素材に置き換えました。DTXManiaST は KONAMI とは一切関係がなく、KONAMI や DTXMania・DTXManiaNX の開発者による公認を受けたものでもありません。
 
 **権利者の方で、修正や削除をご希望のものがありましたら、[Issue](https://github.com/check5004/DTXManiaST/issues) でお知らせください。速やかに対応します。**
 
@@ -344,7 +358,7 @@ cargo test --all
 | `crates/video` | 譜面の動画（#AVI）。Windows では Media Foundation を使用 |
 | `crates/i18n` | 画面に出す英語と日本語の文 |
 | `crates/drum_module` | 電子ドラムの音源と MIDI でやり取りする部分（Roland V71・V51・V31 の SysEx、番地表、書き換えた値の書き戻し） |
-| `crates/app` | アプリ本体（winit + wgpu + egui、cpal、midir）。NX のスキンを上流と同じ座標で描画 |
+| `crates/app` | アプリ本体（winit + wgpu + egui、cpal、midir）。スキンを DTXManiaNX v2.0 と同じ座標で描画 |
 | `assets/skin` | 同梱しているスキン。絵も音もすべて自前の素材（[クレジットと権利](#クレジットと権利)を参照） |
 | `tools/skin` | 新しいスキンの素材（絵と音）の生成の指示文と組み立て |
 | `testdata/charts` | テスト用の譜面と、手計算で確かめた正解データ |
