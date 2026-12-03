@@ -12,7 +12,7 @@
 
 <p align="center">
   DTX 譜面で遊べる、ドラム専用の無料のゲーム兼練習ソフトです。<br>
-  対応 OS は Windows（64bit）。macOS 版・Linux 版も<a href="https://github.com/check5004/DTXManiaST/releases/latest">リリースページ</a>にあります。<br>
+  対応 OS は Windows（64bit）。macOS 版・Linux 版も<a href="https://github.com/check5004/DTXManiaST/releases/latest">リリースページ</a>にありますが、自動テストで確かめているだけで、実機ではまだ動かしていません。<br>
   <b>ベータ版</b>です。1.0 になるまでは開発中で、内容はこれからも変わることがあります。不具合やご意見は <a href="https://github.com/check5004/DTXManiaST/issues">Issue</a> でお寄せください。<br>
   <sub>英語と日本語に対応。以前の名前は DTXmaniaNXT です。</sub>
 </p>
@@ -245,6 +245,8 @@ DTXManiaNX で遊んだことのある曲なら、`score.ini` に残っている
 
 <details>
 <summary><b>macOS や Linux で使うには？</b></summary>
+
+macOS 版と Linux 版は自動テストで確かめているだけで、実機で遊んでの確認はまだです。試した方は、結果を [Issue](https://github.com/check5004/DTXManiaST/issues) で教えていただけると助かります。
 
 [リリースページ](https://github.com/check5004/DTXManiaST/releases/latest)から OS に合った `.tar.gz` をダウンロードして展開します。macOS ではアプリに署名していないため、初回起動の前に、展開したフォルダで `xattr -d com.apple.quarantine dtxmaniast` を実行してください。Linux では ALSA（`libasound2`）が必要です。自動アップデートは Windows 版だけの機能です。
 </details>

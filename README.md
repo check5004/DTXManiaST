@@ -12,7 +12,7 @@
 
 <p align="center">
   A free, drums-only game and practice app for <b>DTX charts</b>, the song format of DTXMania.<br>
-  Windows (64-bit). macOS (Apple silicon) and Linux (x86_64) builds are on the <a href="https://github.com/check5004/DTXManiaST/releases/latest">releases page</a>.<br>
+  Windows (64-bit). macOS (Apple silicon) and Linux (x86_64) builds are on the <a href="https://github.com/check5004/DTXManiaST/releases/latest">releases page</a>, but so far they have only been checked by automated tests, not on a real Mac or Linux PC.<br>
   <b>Beta:</b> it's a beta until version 1.0, so things may still change. Bug reports and feedback are welcome in <a href="https://github.com/check5004/DTXManiaST/issues">issues</a>.<br>
   <sub>In English and Japanese. Formerly called DTXmaniaNXT.</sub>
 </p>
@@ -244,6 +244,8 @@ Yes. The game starts in English. Change it under Config → General → Language
 
 <details>
 <summary><b>macOS and Linux?</b></summary>
+
+These builds have only been checked by automated tests so far; nobody has played them on a real Mac or Linux PC yet. If you try one, please tell us how it went in an [issue](https://github.com/check5004/DTXManiaST/issues).
 
 Download the `.tar.gz` for your system from the [releases page](https://github.com/check5004/DTXManiaST/releases/latest) and extract it. On macOS, run `xattr -d com.apple.quarantine dtxmaniast` in the extracted folder before the first start, because the app isn't signed. Linux needs ALSA (`libasound2`). Automatic updates are Windows only.
 </details>
