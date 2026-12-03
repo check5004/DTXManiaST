@@ -2,11 +2,10 @@
 //! 決めたフレームに鳴らす。出力のコールバックごとに「このバッファが鳴るホスト時刻」を時計に渡す。
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use engine::clock::AudioClock;
 use engine::practice::Placement;
 use symphonia::core::audio::sample::Sample as _;
@@ -17,7 +16,7 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
-use crate::time::{duration_us, host_us};
+use crate::output::Device;
 use crate::xa;
 
 /// 出力の形式にそろえた音（ステレオで交互に並んだ f32）
@@ -300,7 +299,7 @@ pub fn set_master_volume(percent: u8) {
 }
 
 /// 全体の音量の倍率（0〜1。上流と同じく % をそのまま倍率にする）
-fn master_gain() -> f32 {
+pub(crate) fn master_gain() -> f32 {
     f32::from(MASTER_VOLUME.load(Ordering::Relaxed)) / 100.0
 }
 
@@ -354,7 +353,7 @@ fn ramp((from, to): (f32, f32), j: u64, n: u64) -> f32 {
 
 /// 混ぜた音（`channels` 個ずつ交互）に全体の音量をかけ、-1〜1 に収める。
 /// 音量が変わったときは、このバッファの中で `from` から `to` へ直線で移す（プツッという音を出さない）
-fn apply_master(data: &mut [f32], channels: usize, from: f32, to: f32) {
+pub(crate) fn apply_master(data: &mut [f32], channels: usize, from: f32, to: f32) {
     let channels = channels.max(1);
     let frames = (data.len() / channels) as u64;
     for (i, frame) in data.chunks_mut(channels).enumerate() {
@@ -379,15 +378,6 @@ pub struct HitTiming {
     pub handled_us: i64,
     /// 叩いた音が鳴り始めた時刻（出力の知らせから。音を鳴らさなかったら `None`）
     pub sound_us: Option<i64>,
-}
-
-/// 出力の遅れ（出力のコールバックが書き、画面が読む）
-#[derive(Debug, Default)]
-struct OutStats {
-    /// 直近のコールバックで、書いた音が鳴るまで（マイクロ秒。まだ鳴らしていなければ 0）
-    latency_us: AtomicI64,
-    /// 直近のバッファのフレーム数
-    buffer_frames: AtomicU32,
 }
 
 /// 出力の遅れ（ミリ秒）
@@ -682,146 +672,172 @@ pub fn envelope(i: u64, len: u64, fade: u64, fade_in: bool, fade_out: bool) -> f
     g
 }
 
+/// 出力 1 本（[`AudioOut`] 1 つ）の、出口のコールバックの中で持つもの。
+/// 出口（[`crate::output`]）は開いている出力を全部ここで混ぜる
+pub(crate) struct Lane {
+    id: u64,
+    rx: rtrb::Consumer<Command>,
+    timing_tx: rtrb::Producer<HitTiming>,
+    clock: Arc<Mutex<AudioClock>>,
+    flags: Arc<LaneFlags>,
+    /// 前のバッファを止めていたか（止める・動かす切れ目にフェードをかける）
+    was_paused: bool,
+    mixer: Mixer,
+    frames_done: u64,
+    /// 直前のバッファの終わりの系統ごとの音量
+    buses: [f32; 4],
+    fade: u64,
+}
+
+/// 出力 1 本の、画面の側とコールバックの側で分け合う印
+#[derive(Debug, Default)]
+struct LaneFlags {
+    /// 鳴らし始めた（[`AudioOut::start`]）
+    started: AtomicBool,
+    /// 一時停止（出力を無音にし、フレームを進めない）
+    paused: AtomicBool,
+    /// 閉じた（[`AudioOut`] を捨てた）
+    closed: AtomicBool,
+}
+
+/// 出力に付ける番号（閉じた出力を見分ける）
+static NEXT_LANE: AtomicU64 = AtomicU64::new(1);
+
+impl Lane {
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.flags.closed.load(Ordering::Relaxed)
+    }
+
+    /// このバッファ（`channels` 個ずつ交互。頭が `play_us` に鳴る）に、この出力の音を足す。
+    /// `scratch` は作業用
+    pub(crate) fn render(
+        &mut self,
+        data: &mut [f32],
+        scratch: &mut Vec<f32>,
+        channels: usize,
+        play_us: i64,
+    ) {
+        if !self.flags.started.load(Ordering::Relaxed) {
+            return;
+        }
+        while let Ok(cmd) = self.rx.pop() {
+            // 叩いた音はこのバッファの頭から鳴る
+            if let Command::Now {
+                timing: Some(t), ..
+            } = &cmd
+            {
+                let _ = self.timing_tx.push(HitTiming {
+                    sound_us: Some(play_us),
+                    ..*t
+                });
+            }
+            self.mixer.command(cmd, self.frames_done);
+        }
+        let n = (data.len() / channels) as u64;
+        let pause = self.flags.paused.load(Ordering::Relaxed);
+        if pause && self.was_paused {
+            // 止めているあいだは無音で、フレームも曲の時刻も進めない
+            if let Ok(mut c) = self.clock.try_lock() {
+                c.on_hold(play_us, self.frames_done);
+            }
+            return;
+        }
+        scratch.clear();
+        scratch.resize(data.len(), 0.0);
+        self.mixer.prepare(self.frames_done, n);
+        let to_buses = bus_gains();
+        for v in &self.mixer.voices {
+            let b = v.bus.index();
+            v.mix(
+                scratch,
+                channels,
+                (self.frames_done, n),
+                self.fade,
+                (self.buses[b], to_buses[b]),
+            );
+        }
+        self.buses = to_buses;
+        let end = self.frames_done + n;
+        self.mixer.voices.retain(|v| v.end() > end);
+        if pause != self.was_paused {
+            // 止める切れ目は下げきり、動かし直す切れ目は上げる
+            fade_buffer(scratch, channels, !pause);
+            self.was_paused = pause;
+        }
+        for (d, s) in data.iter_mut().zip(scratch.iter()) {
+            *d += *s;
+        }
+        if let Ok(mut c) = self.clock.try_lock() {
+            c.on_buffer(play_us, self.frames_done);
+        }
+        self.frames_done = end;
+    }
+}
+
 /// 鳴らしている出力
 pub struct AudioOut {
-    stream: cpal::Stream,
+    device: Arc<Device>,
+    id: u64,
     tx: rtrb::Producer<Command>,
     clock: Arc<Mutex<AudioClock>>,
     rate: u32,
     start_ms: f64,
-    /// 一時停止（出力を無音にし、フレームを進めない）
-    paused: Arc<AtomicBool>,
-    pub device_name: String,
-    stats: Arc<OutStats>,
+    flags: Arc<LaneFlags>,
     /// 鳴らし始めた叩いた音の時刻（出力のコールバックから）
     timings: rtrb::Consumer<HitTiming>,
 }
 
+impl Drop for AudioOut {
+    fn drop(&mut self) {
+        // 鳴らしていた音は、コールバックから返ってきてからこちらで捨てる（大きな音を鳴らすスレッドで解放しない）
+        self.flags.closed.store(true, Ordering::Relaxed);
+        self.device.release(self.id);
+    }
+}
+
 impl AudioOut {
-    /// 既定の出力デバイスを開く。`start_ms` は 0 フレーム目が曲の何ミリ秒にあたるか。
+    /// 出口（[`crate::output`]。設定の出し方で開く）に出力を 1 本足す。`start_ms` は 0 フレーム目が曲の何ミリ秒にあたるか。
     /// 音を読み終えてから `start` で鳴らし始める（読んでいるあいだに曲の頭が過ぎないように）
     pub fn open(start_ms: f64) -> Result<Self> {
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or_else(|| anyhow!("no audio output device"))?;
-        let device_name = device
-            .description()
-            .map(|d| d.to_string())
-            .unwrap_or_else(|_| "unknown".into());
-        let supported = device.default_output_config()?;
-        if supported.sample_format() != cpal::SampleFormat::F32 {
-            log::warn!(
-                "output format is {:?}; asking for f32",
-                supported.sample_format()
-            );
-        }
-        let config: cpal::StreamConfig = supported.into();
-        let rate = config.sample_rate;
-        let channels = usize::from(config.channels);
+        let device = Device::get()?;
+        let rate = device.rate();
         let clock = Arc::new(Mutex::new(AudioClock::new(rate, start_ms)));
-        let (tx, mut rx) = rtrb::RingBuffer::<Command>::new(4096);
-        let (mut timing_tx, timings) = rtrb::RingBuffer::<HitTiming>::new(256);
-        let stats = Arc::new(OutStats::default());
-        let cb_stats = stats.clone();
-
-        let cb_clock = clock.clone();
-        let paused = Arc::new(AtomicBool::new(false));
-        let cb_paused = paused.clone();
-        // 前のバッファを止めていたか（止める・動かす切れ目にフェードをかける）
-        let mut was_paused = false;
+        let (tx, rx) = rtrb::RingBuffer::<Command>::new(4096);
+        let (timing_tx, timings) = rtrb::RingBuffer::<HitTiming>::new(256);
+        let flags = Arc::new(LaneFlags::default());
+        let id = NEXT_LANE.fetch_add(1, Ordering::Relaxed);
         let fade = (f64::from(rate) * FADE_SECONDS) as u64;
-        let mut mixer = Mixer::new(fade);
-        let mut frames_done: u64 = 0;
-        let mut master = master_gain();
-        let mut buses = bus_gains();
-        let stream = device.build_output_stream(
-            config,
-            move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
-                let now = host_us();
-                let ts = info.timestamp();
-                let latency_us = duration_us(ts.playback.duration_since(ts.callback));
-                let play_us = now + latency_us;
-                cb_stats.latency_us.store(latency_us, Ordering::Relaxed);
-                cb_stats
-                    .buffer_frames
-                    .store((data.len() / channels.max(1)) as u32, Ordering::Relaxed);
-                while let Ok(cmd) = rx.pop() {
-                    // 叩いた音はこのバッファの頭から鳴る
-                    if let Command::Now {
-                        timing: Some(t), ..
-                    } = &cmd
-                    {
-                        let _ = timing_tx.push(HitTiming {
-                            sound_us: Some(play_us),
-                            ..*t
-                        });
-                    }
-                    mixer.command(cmd, frames_done);
-                }
-                let n = (data.len() / channels) as u64;
-                data.fill(0.0);
-                let pause = cb_paused.load(Ordering::Relaxed);
-                if pause && was_paused {
-                    // 止めているあいだは無音で、フレームも曲の時刻も進めない
-                    if let Ok(mut c) = cb_clock.try_lock() {
-                        c.on_hold(play_us, frames_done);
-                    }
-                    return;
-                }
-                mixer.prepare(frames_done, n);
-                let to_buses = bus_gains();
-                for v in &mixer.voices {
-                    let b = v.bus.index();
-                    v.mix(
-                        data,
-                        channels,
-                        (frames_done, n),
-                        fade,
-                        (buses[b], to_buses[b]),
-                    );
-                }
-                buses = to_buses;
-                mixer.voices.retain(|v| v.end() > frames_done + n);
-                let to = master_gain();
-                apply_master(data, channels, master, to);
-                master = to;
-                if pause != was_paused {
-                    // 止める切れ目は下げきり、動かし直す切れ目は上げる
-                    fade_buffer(data, channels, !pause);
-                    was_paused = pause;
-                }
-                if let Ok(mut c) = cb_clock.try_lock() {
-                    c.on_buffer(play_us, frames_done);
-                }
-                frames_done += n;
-            },
-            |err| log::warn!("audio stream: {err}"),
-            None,
-        )?;
-        log::info!("audio: {device_name}, {rate} Hz, {channels} ch");
+        device.add(Lane {
+            id,
+            rx,
+            timing_tx,
+            clock: clock.clone(),
+            flags: flags.clone(),
+            was_paused: false,
+            mixer: Mixer::new(fade),
+            frames_done: 0,
+            buses: bus_gains(),
+            fade,
+        })?;
         Ok(Self {
-            stream,
+            device,
+            id,
             tx,
             clock,
             rate,
             start_ms,
-            paused,
-            device_name,
-            stats,
+            flags,
             timings,
         })
     }
 
     /// 出力の遅れ。まだ鳴らしていなければ `None`
     pub fn latency(&self) -> Option<OutputLatency> {
-        let us = self.stats.latency_us.load(Ordering::Relaxed);
-        let frames = self.stats.buffer_frames.load(Ordering::Relaxed);
-        (frames > 0).then(|| OutputLatency {
-            latency_ms: us as f32 / 1000.0,
-            buffer_ms: frames as f32 * 1000.0 / self.rate as f32,
-            rate: self.rate,
-        })
+        self.device.latency()
     }
 
     /// 鳴らし始めた叩いた音の時刻を取り出す（[`AudioOut::play_hit`] で鳴らしたもの）
@@ -831,12 +847,22 @@ impl AudioOut {
 
     /// 鳴らし始める（0 フレーム目が `start_ms`）
     pub fn start(&self) -> Result<()> {
-        self.stream.play()?;
+        self.flags.started.store(true, Ordering::Relaxed);
         Ok(())
     }
 
     pub fn rate(&self) -> u32 {
         self.rate
+    }
+
+    /// 出口を開き直してサンプリング周波数が変わった（読み込んだ音が違う速さで鳴るので、開き直して読み直す）
+    pub fn stale(&self) -> bool {
+        self.device.rate() != self.rate
+    }
+
+    /// 鳴らしている機器の名前
+    pub fn device_name(&self) -> String {
+        self.device.name()
     }
 
     /// ホスト時刻 `host_us` の曲の時刻
@@ -846,7 +872,7 @@ impl AudioOut {
 
     /// 一時停止する（`true`）か、動かし直す（`false`）。止めているあいだは無音で、曲の時刻も進まない
     pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Relaxed);
+        self.flags.paused.store(paused, Ordering::Relaxed);
     }
 
     /// 曲の時刻を `delta_ms` だけずらす（早送り・巻き戻し）。鳴っている音と鳴らす予定の音はすべて止めるので、
