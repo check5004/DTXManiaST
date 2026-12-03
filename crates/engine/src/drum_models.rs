@@ -94,10 +94,24 @@ impl DrumModel {
     /// 画面に出す名前（`Roland TD-17`）
     pub fn label(&self) -> String {
         if self.name.is_empty() {
-            self.maker.to_owned()
+            self.maker_label().to_owned()
         } else {
             format!("{} {}", self.maker, self.name)
         }
+    }
+
+    /// 一覧の見出しに出すメーカーの名前（ゲームパッドはメーカーでなく言葉なので、言語に合わせる）
+    pub fn maker_label(&self) -> &'static str {
+        if self.is_gamepad() {
+            i18n::t("Gamepad", "ゲームパッド")
+        } else {
+            self.maker
+        }
+    }
+
+    /// 電子ドラムでなく、ゲームパッド（[`GAMEPAD`]）
+    pub fn is_gamepad(&self) -> bool {
+        self.key == GAMEPAD.key
     }
 
     /// 実機で確かめていない（BETA）
@@ -962,6 +976,49 @@ pub const GEWA_G9: DrumModel = model(
     &[GEWA_MANUAL],
 );
 
+// ---------------------------------------------------------------- ゲームパッド
+
+/// ゲームパッド（Xbox・PlayStation のコントローラーや、USB でつなぐゲーム機用のドラムコントローラー）。
+/// アプリがボタンを MIDI のノートに置き換えて送る（番号はアプリの `gamepad::note` と同じ）。
+/// メニューの上下左右（HT・LT・SD・FT）を十字キーに、決定（CY）を Y・△、戻る（LC）を LB・L1 に置く
+const GAMEPAD_ZONES: &[Zone] = &[
+    // A・×
+    z(1, Snare, Head),
+    // B・○
+    z(2, Tom3, Head),
+    // X・□
+    z(3, HiHat, Bow),
+    // Y・△
+    z(4, Crash2, Edge),
+    // LB・L1
+    z(5, Crash1, Edge),
+    // RB・R1
+    z(6, Ride, Bow),
+    // LT・L2
+    z(7, HiHatPedal, Head),
+    // RT・R2
+    z(8, Kick, Head),
+    // 十字キー（上・下・左・右）
+    z(14, Tom1, Head),
+    z(15, Tom2, Head),
+    z(16, Snare, Head),
+    z(17, Tom3, Head),
+];
+
+pub const GAMEPAD: DrumModel = model(
+    "gamepad",
+    "Gamepad",
+    "",
+    &[],
+    &["gamepad"],
+    GAMEPAD_ZONES,
+    false,
+    &[Source {
+        title: "W3C Gamepad (Standard Gamepad layout)",
+        url: "https://www.w3.org/TR/gamepad/#remapping",
+    }],
+);
+
 /// 対応している機種（一覧に出す順。メーカーごとにまとめる）。ポートの名前で探すときもこの順に見る
 pub const MODELS: &[&DrumModel] = &[
     &ROLAND_TD1,
@@ -992,6 +1049,7 @@ pub const MODELS: &[&DrumModel] = &[
     &GEWA_G3,
     &GEWA_G5,
     &GEWA_G9,
+    &GAMEPAD,
 ];
 
 /// 設定に書いた名前から機種
@@ -1092,6 +1150,7 @@ mod tests {
             ("GEWA G5", "gewa-g5"),
             ("GEWA G9 MIDI", "gewa-g9"),
             ("GEWA", "gewa-g3"),
+            ("Gamepad: Xbox Wireless Controller", "gamepad"),
         ];
         for (port, key) in cases {
             assert_eq!(detect(port).map(|m| m.key), Some(key), "{port}");

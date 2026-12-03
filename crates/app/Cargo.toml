@@ -52,6 +52,9 @@ velopack = "1.2"
 webbrowser = "1"
 # 開発者メニューで、issue の下書きをクリップボードに入れる（egui-winit も使っている）
 arboard = { version = "3", default-features = false }
+# ゲームパッド（Xbox・PlayStation のコントローラーや、USB のゲーム機用ドラム）を MIDI の機器と同じように使う。
+# Windows は Windows.Gaming.Input、Linux は evdev（ビルドに libudev-dev が要る）、macOS は IOKit
+gilrs = "0.11"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # 遊んでいる間は画面を消さないよう OS に頼む（awake.rs）。Linux は D-Bus の部品が大きいので使わない

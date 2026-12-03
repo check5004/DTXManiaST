@@ -35,6 +35,7 @@ mod editor;
 mod fonts;
 mod frames;
 mod game;
+mod gamepad;
 mod gfx;
 mod history;
 mod input_gate;
@@ -787,6 +788,8 @@ impl App {
         if config.take_over_nx() {
             config.save();
         }
+        // ゲームパッドを見始める（MIDI の機器と並べて開く）
+        gamepad::start();
         let midi = open_midi(&config);
         // 最初の音（タイトルの音）から設定の音量で鳴らす
         apply_volumes(&config);

@@ -1427,14 +1427,20 @@ fn device_beta(d: &DeviceRow) -> bool {
 /// 機器の一覧での説明（機種が BETA なら、そのわけも）
 fn device_desc(d: &DeviceRow) -> String {
     if device_beta(d) {
-        format!("{}\n{}", device_summary(d), beta_note())
+        format!("{}\n{}", device_summary(d), beta_note(d.preset))
     } else {
         device_summary(d)
     }
 }
 
 /// BETA の印のわけ
-fn beta_note() -> &'static str {
+fn beta_note(p: Preset) -> &'static str {
+    if p.model().is_some_and(|m| m.is_gamepad()) {
+        return t(
+            "BETA: Gamepad support hasn't been tested on real controllers yet.",
+            "BETA: ゲームパッドへの対応は、実機ではまだ確かめていません。",
+        );
+    }
     t(
         "BETA: This model's mapping was made from the maker's official documents and hasn't been tested on a real kit yet.",
         "BETA: この機種の割り当ては公式の資料から作ったもので、実機ではまだ確かめていません。",
@@ -1453,6 +1459,8 @@ fn model_rows(s: &mut Sections, port: usize, d: &DeviceRow) {
             ""
         };
         let (section, name) = match p.model() {
+            // ゲームパッドはメーカーでないので「そのほか」に（General MIDI・なしの前）
+            Some(m) if m.is_gamepad() => (t("Other", "そのほか"), m.label()),
             Some(m) if !m.name.is_empty() => (m.maker, m.name.to_owned()),
             Some(m) => (m.maker, m.maker.to_owned()),
             None => (t("Other", "そのほか"), p.label()),
@@ -1486,6 +1494,16 @@ fn model_desc(p: Preset) -> String {
         }
         .to_owned();
     };
+    if m.is_gamepad() {
+        return format!(
+            "{}\n\n{}",
+            t(
+                "For Xbox and PlayStation controllers, and USB drum controllers for game consoles. D-pad: HT, LT, SD, FT (menu up, down, left, right). A/×: SD, B/○: FT, X/□: HH, Y/△: CY (Select), LB/L1: LC (Back), RB/R1: RD, LT/L2: Hi-Hat Pedal, RT/R2: BD.",
+                "Xbox・PlayStation のコントローラーや、ゲーム機用の USB のドラムコントローラーに。十字キー: HT・LT・SD・FT（メニューの上・下・左・右）、A・×: SD、B・○: FT、X・□: HH、Y・△: CY（決定）、LB・L1: LC（戻る）、RB・R1: RD、LT・L2: ハイハットのペダル、RT・R2: BD。",
+            ),
+            beta_note(p)
+        );
+    }
     let mut lines = Vec::new();
     if m.kits.is_empty() {
         lines.push(tf!(
@@ -1501,7 +1519,7 @@ fn model_desc(p: Preset) -> String {
     lines.push(String::new());
     lines.push(
         if m.beta() {
-            beta_note()
+            beta_note(p)
         } else {
             t("Tested on a real kit.", "実機で確かめた割り当てです。")
         }
@@ -6510,8 +6528,8 @@ mod tests {
         );
         let v51 = list.iter().find(|r| r.name == "V51").unwrap();
         assert_eq!(v51.beta, Beta::None);
-        let last: Vec<&str> = list.iter().rev().take(2).map(|r| r.name.as_str()).collect();
-        assert_eq!(last, ["なし", "General MIDI"]);
+        let last: Vec<&str> = list.iter().rev().take(3).map(|r| r.name.as_str()).collect();
+        assert_eq!(last, ["なし", "General MIDI", "ゲームパッド"]);
         // 決めると機器の設定に戻る
         let gm = find(&list, ItemId::ModelChoice(0, Preset::all().len() - 2));
         *v.cursor_mut() = gm;
