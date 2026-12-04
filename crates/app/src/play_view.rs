@@ -786,6 +786,8 @@ pub struct Looks {
     pub progress: bool,
     /// スコアの下にずれのバーを出す
     pub hit_error: bool,
+    /// 曲中のテンポの変化を知らせる
+    pub tempo_cues: bool,
     /// レーンの並び
     pub layout: Layout,
     pub hho: HhoLook,
@@ -845,6 +847,7 @@ impl Looks {
             min_combo: v.number(s::MIN_COMBO) as u32,
             progress: !v.dark_full(),
             hit_error: v.flag(s::HIT_ERROR_BAR),
+            tempo_cues: v.flag(s::TEMPO_CUES),
             layout: Layout::from_settings(v),
             hho: match v.choice(s::HHO_GRAPHICS) {
                 1 => HhoLook::NoCircle,
@@ -1307,6 +1310,9 @@ impl PlayView {
         self.draw_lanes(c, g, now);
         self.draw_blindfold(c, g, play, now_ms, px_per_ms);
         self.draw_lines(c, g, play, now_ms, px_per_ms);
+        if let Some(ln) = self.tempo_lanes(play, px_per_ms) {
+            crate::tempo_hud::draw_marks(c, g, play, now_ms, ln);
+        }
         self.draw_waiting(c, play, now);
         self.draw_chips(c, g, play, now_ms, px_per_ms, now);
         self.draw_tags(c, g, play, now_ms, px_per_ms);
@@ -1343,6 +1349,9 @@ impl PlayView {
         self.draw_combo(c, g, play, now);
         self.draw_judges(c, g, now);
         self.draw_fire(c, g, now);
+        if let Some(ln) = self.tempo_lanes(play, px_per_ms) {
+            crate::tempo_hud::draw_banner(c, g, play, now_ms, ln);
+        }
         if let Some(p) = &play.practice {
             crate::practice_hud::draw(
                 c,
@@ -1373,6 +1382,20 @@ impl PlayView {
         if t < 1.0 {
             c.cover(Color32::from_black_alpha(((1.0 - t) * 255.0) as u8));
         }
+    }
+
+    /// テンポの変化の知らせを描く場所（知らせない設定や基礎練習なら None）
+    fn tempo_lanes(&self, play: &Play, px_per_ms: f32) -> Option<crate::tempo_hud::Lanes> {
+        (self.looks.tempo_cues && play.drill.is_none() && !play.tempo_guide.cues.is_empty()).then(
+            || crate::tempo_hud::Lanes {
+                x: LANES_LEFT,
+                w: self.looks.layout.width(),
+                judge_y: self.looks.judge_y(),
+                reverse: self.looks.reverse,
+                px_per_ms,
+                ahead_px: DRAW_AHEAD_PX,
+            },
+        )
     }
 
     /// ジャケットと曲名（上流 `CActPerfPanelString`）
