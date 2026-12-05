@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use dtx::{DrumLane, SoundKind};
+use dtx::{DrumLane, KindSet, SoundKind};
 use egui::Color32;
 use engine::input::{Preset, Target};
 use engine::practice::{
@@ -272,6 +272,8 @@ pub enum ItemId {
     Lane(DrumLane),
     /// 特殊な音（スプラッシュなど）を叩くパッド
     Kind(SoundKind),
+    /// 特殊な音をすべて叩くパッド（追加のパッド 1 枚にまとめる）
+    AllKinds,
     ResetPads,
     /// MIDI の機器（ポートの何番目か）の一覧へ
     Device(usize),
@@ -1114,6 +1116,8 @@ pub struct ConfigInfo<'a> {
     pub lanes: BTreeMap<DrumLane, Vec<LaneSource>>,
     /// 特殊な音（スプラッシュなど）を叩けるパッド（機器ごと）
     pub kinds: BTreeMap<SoundKind, Vec<LaneSource>>,
+    /// 特殊な音をすべて叩けるパッド（機器ごと。追加のパッド 1 枚にまとめたとき）
+    pub all_kinds: Vec<LaneSource>,
     /// MIDI の機器（OS が見せるポートの並び）
     pub devices: Vec<DeviceRow>,
     pub scanning: Option<Progress>,
@@ -2120,6 +2124,22 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             }
             // スプラッシュなど、ドラムのレーンに無い音を叩く追加のパッド
             let kinds = s.at(t("Special Sounds", "特殊な音"));
+            let mut desc: String = info
+                .all_kinds
+                .iter()
+                .map(|s| format!("{}: {}\n", s.source, s.inputs.join(", ")))
+                .collect();
+            desc.push_str(t(
+                "For one extra pad that plays every special sound below. Select, then hit the pad to add it to all of them. If it's already on all of them, it's removed from all.\nThat pad hits only these sounds' notes, in any lane. To use a sound on a different pad, remove it from this pad in its own row.",
+                "追加のパッド 1 枚で、下の特殊な音をすべて叩くときに。決定してからパッドを叩くと、すべての音に追加します。すべてに割り当て済みのパッドなら、すべてから外します。\nこのパッドは、特殊な音の音符だけを、どのレーンにあっても取ります。一部の音だけ別のパッドにするときは、その音の行で外します。",
+            ));
+            kinds.push(row(
+                ItemId::AllKinds,
+                t("All Special Sounds", "特殊な音すべて"),
+                lane_value(&info.all_kinds),
+                desc,
+                Ctl::Lane(Target::Kinds(KindSet::ALL)),
+            ));
             for kind in SoundKind::ALL {
                 let sources = info.kinds.get(&kind).map_or(&[][..], Vec::as_slice);
                 let mut desc: String = sources
@@ -2132,14 +2152,14 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     t("This pad hits only notes of this sound, in any lane. The pad of the note's lane works too.\n", "このパッドは、この音の音符だけを、どのレーンにあっても取ります。置かれたレーンのパッドでも取れます。\n")
                 });
                 desc.push_str(
-                    t("For an extra pad, like a splash cymbal. Select, then hit the pad to add it. If it's already assigned to this sound, it's removed.", "スプラッシュ用のシンバルなど、追加のパッドに。決定してからパッドを叩くと追加します。この音に割り当て済みなら外します。"),
+                    t("For an extra pad, like a splash cymbal. Select, then hit the pad to add it. If it's already assigned to this sound, it's removed.\nOne pad can be added to several sounds.", "スプラッシュ用のシンバルなど、追加のパッドに。決定してからパッドを叩くと追加します。この音に割り当て済みなら外します。\n1 つのパッドを、いくつもの音に追加できます。"),
                 );
                 kinds.push(row(
                     ItemId::Kind(kind),
                     crate::sound_kinds::label(kind),
                     lane_value(sources),
                     desc,
-                    Ctl::Lane(Target::Kind(kind)),
+                    Ctl::Lane(Target::kind(kind)),
                 ));
             }
             let changed = c.has_custom_assignments();
@@ -3230,7 +3250,7 @@ impl ConfigView {
                 ));
             }
             // 特殊な音はパッドだけで叩く（キーは割り当てない）
-            Some((Target::Kind(_), _)) => return Some(Response::default()),
+            Some((Target::Kinds(_), _)) => return Some(Response::default()),
             None => {}
         }
         let lane = PADS[self.flow.as_ref()?.at];
@@ -4251,7 +4271,7 @@ fn draw_preview(
             preview_kit(c, g, info, None, (x, y, w, h));
         }
         Some(ItemId::Lane(lane)) => preview_kit(c, g, info, Some(lane), (x, y, w, h)),
-        Some(ItemId::Kind(_)) => preview_kit(c, g, info, None, (x, y, w, h)),
+        Some(ItemId::Kind(_) | ItemId::AllKinds) => preview_kit(c, g, info, None, (x, y, w, h)),
         Some(ItemId::ImportMidi(i) | ItemId::ImportMidiTarget(i)) => {
             preview_import_midi(c, g, info, i, (x, y, w, h));
         }
@@ -4817,10 +4837,15 @@ fn draw_wait(c: &Canvas, g: &mut Gfx, target: Target, since: Instant, info: &Con
         460.0,
     );
     let sources = match target {
-        Target::Lane(lane) => info.lanes.get(&lane),
-        Target::Kind(kind) => info.kinds.get(&kind),
+        Target::Lane(lane) => info.lanes.get(&lane).map(Vec::as_slice),
+        Target::Kinds(KindSet::ALL) => Some(info.all_kinds.as_slice()),
+        Target::Kinds(kinds) => kinds
+            .iter()
+            .next()
+            .and_then(|k| info.kinds.get(&k))
+            .map(Vec::as_slice),
     };
-    let now = lane_value(sources.map_or(&[][..], Vec::as_slice));
+    let now = lane_value(sources.unwrap_or_default());
     ui::text_center(
         c,
         g,
@@ -4838,7 +4863,11 @@ fn draw_wait(c: &Canvas, g: &mut Gfx, target: Target, since: Instant, info: &Con
                 "A pad or key already assigned to this lane gets removed",
                 "このレーンに割り当て済みのパッドやキーなら外します",
             ),
-            Target::Kind(_) => t(
+            Target::Kinds(KindSet::ALL) => t(
+                "A pad already on all of them gets removed from all",
+                "すべてに割り当て済みのパッドなら、すべてから外します",
+            ),
+            Target::Kinds(_) => t(
                 "A pad already assigned to this sound gets removed",
                 "この音に割り当て済みのパッドなら外します",
             ),
@@ -5080,6 +5109,7 @@ mod tests {
             config,
             song_kinds: &[],
             kinds: BTreeMap::new(),
+            all_kinds: Vec::new(),
             lanes: BTreeMap::from([(
                 DrumLane::SD,
                 vec![

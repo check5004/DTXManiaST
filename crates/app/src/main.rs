@@ -5297,6 +5297,7 @@ fn config_info<'a>(
         config,
         lanes: inputs::lane_sources(config, ports),
         kinds: inputs::kind_sources(config, ports),
+        all_kinds: inputs::kind_set_sources(config, ports, dtx::KindSet::ALL),
         devices,
         scanning: songs.scanning(),
         song_count: songs.library.songs,

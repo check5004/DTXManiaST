@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use dtx::{DrumLane, SoundKind, TempoMap};
+use dtx::{DrumLane, KindSet, SoundKind, TempoMap};
 use i18n::{t, tf};
 
 /// 曲にある特殊な音の 1 種類
@@ -114,6 +114,18 @@ pub fn label(kind: SoundKind) -> &'static str {
         SoundKind::Shaker => t("Shaker", "シェイカー"),
         SoundKind::Percussion => t("Percussion", "パーカッション"),
     }
+}
+
+/// 音の種類の組の名前（1 つならその名前、すべてなら「特殊な音すべて」、ほかは並べる）
+pub fn set_label(kinds: KindSet) -> String {
+    if kinds == KindSet::ALL {
+        return t("All Special Sounds", "特殊な音すべて").to_owned();
+    }
+    kinds
+        .iter()
+        .map(label)
+        .collect::<Vec<_>>()
+        .join(t(", ", "・"))
 }
 
 /// 譜面にその種類の音符が無いときに、種類のパッドの空打ちを数えるレーン（作者がよく置くレーン）

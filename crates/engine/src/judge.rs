@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use dtx::{DrumLane, DrumNote, SoundKind};
+use dtx::{DrumLane, DrumNote, KindSet, SoundKind};
 
 /// 判定の幅（音符の時刻からの前後のずれ、ミリ秒）。既定値は上流と同じ
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -357,7 +357,7 @@ impl Judge {
     }
 
     /// ドラムのレーンに無い音（スプラッシュなど）の音符を決める（音の番号とレーンの組ごと）。
-    /// その種類のパッド（[`Judge::strike_kind`]）で取れるようになる。レーンのパッドでもそのまま取れる
+    /// その種類のパッド（[`Judge::strike_kinds`]）で取れるようになる。レーンのパッドでもそのまま取れる
     pub fn set_kinds(&mut self, kinds: HashMap<(u16, DrumLane), SoundKind>) {
         self.kinds = kinds;
     }
@@ -368,11 +368,15 @@ impl Judge {
         self.kinds.get(&(n.wav, n.lane)).copied()
     }
 
-    /// 音の種類 `kind` の音符がいちばん多いレーン（その種類のパッドの空打ちを数えるレーン）。無ければ `None`
-    pub fn kind_lane(&self, kind: SoundKind) -> Option<DrumLane> {
+    /// 音の種類 `kinds` の音符がいちばん多いレーン（その種類のパッドの空打ちを数えるレーン）。無ければ `None`
+    pub fn kind_lane(&self, kinds: KindSet) -> Option<DrumLane> {
         let mut count = [0usize; 12];
         for n in &self.notes {
-            if self.kinds.get(&(n.wav, n.lane)) == Some(&kind) {
+            if self
+                .kinds
+                .get(&(n.wav, n.lane))
+                .is_some_and(|&k| kinds.contains(k))
+            {
                 count[n.lane as usize] += 1;
             }
         }
@@ -516,15 +520,18 @@ impl Judge {
         self.take(hit, own, other)
     }
 
-    /// 音の種類 `kind` のパッド（スプラッシュに割り当てた追加のシンバルなど）で叩いた。その種類の音符だけを、
-    /// どのレーンにあっても取る。`hit.lane` は何も取れなかったとき（空打ち）のレーン（[`Judge::kind_lane`]）
-    pub fn strike_kind(&mut self, hit: Hit, kind: SoundKind) -> Struck {
+    /// 音の種類 `kinds` のパッド（スプラッシュに割り当てた追加のシンバルなど）で叩いた。その種類の音符だけを、
+    /// どのレーンにあっても取る。`hit.lane` は何も取れなかったとき（空打ち）のレーン（[`Judge::kind_lane`]）。
+    /// 1 枚のパッドにいくつもの種類を割り当てたら、そのどれの音符でも取る（同じ時刻にあればまとめて取る）
+    pub fn strike_kinds(&mut self, hit: Hit, kinds: KindSet) -> Struck {
         let own = DrumLane::ALL
             .into_iter()
             .filter(|&lane| !self.is_auto(lane))
             .filter_map(|lane| {
                 self.nearest_open_by(lane, hit.ms, |n| {
-                    self.kinds.get(&(n.wav, n.lane)) == Some(&kind)
+                    self.kinds
+                        .get(&(n.wav, n.lane))
+                        .is_some_and(|&k| kinds.contains(k))
                 })
             })
             .collect();
@@ -778,20 +785,56 @@ mod tests {
         ]));
         assert_eq!(j.kind_of(1), Some(SoundKind::Splash));
         assert_eq!(j.kind_of(0), None);
-        assert_eq!(j.kind_lane(SoundKind::Splash), Some(CY));
-        assert_eq!(j.kind_lane(SoundKind::China), None);
+        let splash = KindSet::one(SoundKind::Splash);
+        let china = KindSet::one(SoundKind::China);
+        assert_eq!(j.kind_lane(splash), Some(CY));
+        assert_eq!(j.kind_lane(china), None);
         // スプラッシュのパッドでクラッシュは取れない
-        let s = j.strike_kind(hit(5.0, CY), SoundKind::Splash);
+        let s = j.strike_kinds(hit(5.0, CY), splash);
         assert!(s.is_stray());
         assert_eq!(j.tally().stray, 1);
         // CY のスプラッシュも LC のスプラッシュも取れる
-        let s = j.strike_kind(hit(510.0, CY), SoundKind::Splash);
+        let s = j.strike_kinds(hit(510.0, CY), splash);
         assert_eq!(s.took(), Some(1));
-        let s = j.strike_kind(hit(990.0, CY), SoundKind::Splash);
+        let s = j.strike_kinds(hit(990.0, CY), splash);
         assert_eq!(s.took(), Some(2));
         assert_eq!(s.events[0].offset_ms, Some(-10.0));
         // チャイナのパッドでは取れない（もう残っていない）
-        assert!(j.strike_kind(hit(0.0, CY), SoundKind::China).is_stray());
+        assert!(j.strike_kinds(hit(0.0, CY), china).is_stray());
+    }
+
+    #[test]
+    fn one_pad_with_several_kinds_takes_any_of_them() {
+        use SoundKind::*;
+        // CY のクラッシュ（1）、CY のスプラッシュ（2）、LC のチャイナ（3）、HT のカウベル（4）
+        let mut j = judge(vec![
+            note_wav(0.0, CY, 1),
+            note_wav(500.0, CY, 2),
+            note_wav(1000.0, LC, 3),
+            note_wav(1500.0, HT, 4),
+            note_wav(1500.0, CY, 2),
+        ]);
+        j.set_kinds(HashMap::from([
+            ((2, CY), Splash),
+            ((3, LC), China),
+            ((4, HT), Cowbell),
+        ]));
+        let pad: KindSet = [Splash, China, Cowbell].into_iter().collect();
+        // スプラッシュが 2 つ、チャイナとカウベルが 1 つずつ。空打ちは CY に数える
+        assert_eq!(j.kind_lane(pad), Some(CY));
+        assert!(j.strike_kinds(hit(0.0, CY), pad).is_stray());
+        assert_eq!(j.strike_kinds(hit(505.0, CY), pad).took(), Some(1));
+        assert_eq!(j.strike_kinds(hit(995.0, CY), pad).took(), Some(2));
+        // 同じ時刻のカウベルとスプラッシュは 1 回でまとめて取る
+        let s = j.strike_kinds(hit(1500.0, CY), pad);
+        assert_eq!(s.events.len(), 2);
+        // 組に無い種類は取らない
+        let mut j = judge(vec![note_wav(0.0, HT, 4)]);
+        j.set_kinds(HashMap::from([((4, HT), Cowbell)]));
+        assert!(
+            j.strike_kinds(hit(0.0, CY), KindSet::one(Splash))
+                .is_stray()
+        );
     }
 
     #[test]

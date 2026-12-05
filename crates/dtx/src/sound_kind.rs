@@ -64,6 +64,86 @@ impl SoundKind {
     pub fn is_cymbal(self) -> bool {
         matches!(self, Self::Splash | Self::China)
     }
+
+    /// [`SoundKind::ALL`] の何番目か（[`KindSet`] の印の位置）
+    fn bit(self) -> u8 {
+        1 << Self::ALL.iter().position(|&k| k == self).unwrap_or(0)
+    }
+}
+
+/// ドラムのレーンに無い音の種類の組。追加のパッド 1 枚に、スプラッシュもカウベルもまとめて割り当てるときに使う
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct KindSet(u8);
+
+impl KindSet {
+    /// 空の組
+    pub const EMPTY: KindSet = KindSet(0);
+    /// すべての種類
+    pub const ALL: KindSet = KindSet((1 << SoundKind::ALL.len()) - 1);
+
+    /// 種類 1 つだけの組
+    pub fn one(kind: SoundKind) -> Self {
+        Self(kind.bit())
+    }
+
+    pub fn contains(self, kind: SoundKind) -> bool {
+        self.0 & kind.bit() != 0
+    }
+
+    /// `other` の種類をすべて含む
+    pub fn includes(self, other: KindSet) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// `other` の種類を 1 つでも含む
+    pub fn meets(self, other: KindSet) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    /// `other` の種類を足した組
+    pub fn union(self, other: KindSet) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// `other` の種類を除いた組
+    pub fn minus(self, other: KindSet) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// 含む種類（[`SoundKind::ALL`] の順）
+    pub fn iter(self) -> impl Iterator<Item = SoundKind> {
+        SoundKind::ALL
+            .into_iter()
+            .filter(move |&k| self.contains(k))
+    }
+
+    /// 設定のファイルに書く名前（種類の名前を `+` でつなぐ。`splash+cowbell`）
+    pub fn key(self) -> String {
+        self.iter()
+            .map(SoundKind::key)
+            .collect::<Vec<_>>()
+            .join("+")
+    }
+
+    /// [`KindSet::key`] の逆。知らない名前が 1 つでもあるか、空なら `None`
+    pub fn from_key(key: &str) -> Option<Self> {
+        let mut set = Self::EMPTY;
+        for k in key.split('+') {
+            set = set.union(Self::one(SoundKind::from_key(k.trim())?));
+        }
+        (!set.is_empty()).then_some(set)
+    }
+}
+
+impl FromIterator<SoundKind> for KindSet {
+    fn from_iter<I: IntoIterator<Item = SoundKind>>(iter: I) -> Self {
+        iter.into_iter()
+            .fold(Self::EMPTY, |s, k| s.union(Self::one(k)))
+    }
 }
 
 /// 名前の手がかり。英字は小文字にし、空白・`_`・`-`・`.` を除いた名前から探す（`Cow_Bell` → `cowbell`）。
@@ -249,6 +329,23 @@ impl Chart {
 mod tests {
     use super::*;
     use SoundKind::*;
+
+    #[test]
+    fn kind_sets() {
+        let set: KindSet = [Splash, Cowbell].into_iter().collect();
+        assert!(set.contains(Splash) && set.contains(Cowbell) && !set.contains(China));
+        assert_eq!(set.iter().collect::<Vec<_>>(), [Splash, Cowbell]);
+        assert_eq!(set.key(), "splash+cowbell");
+        assert_eq!(KindSet::from_key("splash+cowbell"), Some(set));
+        assert_eq!(KindSet::from_key("china"), Some(KindSet::one(China)));
+        assert_eq!(KindSet::from_key("splash+bell"), None);
+        assert_eq!(KindSet::from_key(""), None);
+        assert_eq!(KindSet::ALL.iter().count(), SoundKind::ALL.len());
+        assert!(KindSet::ALL.includes(set) && !set.includes(KindSet::ALL));
+        assert!(set.meets(KindSet::one(Splash)) && !set.meets(KindSet::one(Clap)));
+        assert_eq!(set.minus(KindSet::one(Splash)), KindSet::one(Cowbell));
+        assert!(set.minus(set).is_empty());
+    }
 
     #[test]
     fn names() {
