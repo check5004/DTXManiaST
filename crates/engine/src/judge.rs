@@ -365,7 +365,17 @@ impl Judge {
     /// 音符 `note` の音の種類（ドラムのレーンに無い音でなければ `None`）
     pub fn kind_of(&self, note: usize) -> Option<SoundKind> {
         let n = &self.notes[note];
-        self.kinds.get(&(n.wav, n.lane)).copied()
+        self.kind_at(n.wav, n.lane)
+    }
+
+    /// レーン `lane` に置いた音 `wav` の音の種類（練習のお手本や助走の音符など、判定しない音符にも使う）
+    pub fn kind_at(&self, wav: u16, lane: DrumLane) -> Option<SoundKind> {
+        self.kinds.get(&(wav, lane)).copied()
+    }
+
+    /// 叩く特殊な音の音符がある
+    pub fn has_kinds(&self) -> bool {
+        !self.kinds.is_empty()
     }
 
     /// 音の種類 `kind` の音符がいちばん多いレーン（その種類のパッドの空打ちを数えるレーン）。無ければ `None`

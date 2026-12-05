@@ -70,7 +70,7 @@ impl RimLook {
 const SOLID: u8 = 60;
 
 /// スネアのチップの見えている所の枠（左・上・右・下、右と下は含まない）
-fn chip_bounds(chip: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
+pub(crate) fn chip_bounds(chip: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
     let mut b: Option<(u32, u32, u32, u32)> = None;
     for (x, y, p) in chip.enumerate_pixels() {
         if p[3] > SOLID {
@@ -113,7 +113,7 @@ fn stick(chip: &RgbaImage) -> RgbaImage {
 }
 
 /// `p0` から `p1` への、太さ `2 × r` の両はしが丸い棒を色 `rgb` で重ねる（ふちはなめらかに）
-fn capsule(img: &mut RgbaImage, p0: (f32, f32), p1: (f32, f32), r: f32, rgb: [u8; 3]) {
+pub(crate) fn capsule(img: &mut RgbaImage, p0: (f32, f32), p1: (f32, f32), r: f32, rgb: [u8; 3]) {
     let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
     let len2 = dx * dx + dy * dy;
     let mut layer = RgbaImage::new(img.width(), img.height());
@@ -167,7 +167,7 @@ fn hollow(chip: &RgbaImage) -> RgbaImage {
 }
 
 /// 白: 元のチップの色を抜き（彩度を 0.08 倍）、少し明るくする
-fn white(chip: &RgbaImage) -> RgbaImage {
+pub(crate) fn white(chip: &RgbaImage) -> RgbaImage {
     let mut out = chip.clone();
     for p in out.pixels_mut() {
         if p[3] == 0 {
@@ -203,7 +203,7 @@ pub fn rim_ring(src: RgbaImage) -> RgbaImage {
     out
 }
 
-fn crop(src: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> RgbaImage {
+pub(crate) fn crop(src: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> RgbaImage {
     RgbaImage::from_fn(w, h, |i, j| {
         src.get_pixel_checked(x + i, y + j)
             .copied()
@@ -211,7 +211,7 @@ fn crop(src: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> RgbaImage {
     })
 }
 
-fn paste(dst: &mut RgbaImage, src: &RgbaImage, x: u32) {
+pub(crate) fn paste(dst: &mut RgbaImage, src: &RgbaImage, x: u32) {
     for (i, j, p) in src.enumerate_pixels() {
         if let Some(d) = dst.get_pixel_mut_checked(x + i, j) {
             *d = *p;
@@ -231,7 +231,7 @@ fn fill(img: &mut RgbaImage, x: i32, y: i32, w: i32, h: i32, c: Rgba<u8>) {
 }
 
 /// `src` を `dst` の上に重ねる（ふつうの半透明の重ね方）
-fn over(dst: &mut RgbaImage, src: &RgbaImage) {
+pub(crate) fn over(dst: &mut RgbaImage, src: &RgbaImage) {
     for (d, s) in dst.pixels_mut().zip(src.pixels()) {
         let sa = f32::from(s[3]) / 255.0;
         if sa <= 0.0 {
@@ -270,7 +270,7 @@ fn dilate(img: &RgbaImage, r: i32) -> RgbaImage {
 }
 
 /// 見えている所の形をぼかした、色 `color` の光（半径 `r` の箱ぼかしを縦と横に 2 回ずつ）
-fn glow(img: &RgbaImage, r: i32, color: [u8; 3]) -> RgbaImage {
+pub(crate) fn glow(img: &RgbaImage, r: i32, color: [u8; 3]) -> RgbaImage {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let mut a: Vec<f32> = img.pixels().map(|p| f32::from(p[3])).collect();
     for _ in 0..2 {
