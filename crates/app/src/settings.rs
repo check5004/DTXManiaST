@@ -181,7 +181,8 @@ pub const LBD_GRAPHICS: &str = "lbd_graphics";
 /// スネアのリムの音符の出し方（リムショットとクロススティックに分けるかも）
 pub const RIM_GRAPHICS: &str = "rim_graphics";
 /// スプラッシュ・チャイナの音符の札（[`crate::sound_kinds`]）
-pub const CYMBAL_TAGS: &str = "cymbal_tags";
+/// 特殊な音の音符の見た目。キーは札を付けていた頃の名前のまま（そのとき「区別しない」にした人はそのまま）
+pub const SPECIAL_NOTES: &str = "cymbal_tags";
 /// 自動で鳴らす特殊な音（クラップなど）の音符を出すか
 pub const AUTO_SOUND_NOTES: &str = "auto_sound_notes";
 /// スネアの音符を違う所で叩いたら、判定の下に札を出す
@@ -378,9 +379,11 @@ const RIM_GRAPHICS_CHOICES: &[Choice] = choices![
     "off" => tr("OFF", "区別しない"),
 ];
 
-/// スプラッシュ・チャイナの音符の札
-const CYMBAL_TAGS_CHOICES: &[Choice] = choices![
-    "tags" => tr("Labels", "札を付ける"),
+/// 特殊な音の音符の見た目（並びは [`crate::kind_look::KindLook`] と同じ。札の頃の "tags" は既定になる）
+const SPECIAL_NOTES_CHOICES: &[Choice] = choices![
+    "both" => tr("Shape & Color", "形と色"),
+    "shape" => tr("Shape", "形"),
+    "color" => tr("Color", "色"),
     "off" => tr("OFF", "区別しない"),
 ];
 
@@ -1064,13 +1067,13 @@ pub const ALL: &[Def] = &[
         in_play: false,
     },
     view_choice(
-        CYMBAL_TAGS,
+        SPECIAL_NOTES,
         VIEW_ORDER,
-        tr("Splash & China Notes", "スプラッシュ・チャイナの音符"),
-        CYMBAL_TAGS_CHOICES,
+        tr("Special Sound Notes", "特殊な音の音符"),
+        SPECIAL_NOTES_CHOICES,
         tr(
-            "Notes whose sound is named Splash or China get a small SPLASH or CHINA label above them.\nWith OFF, they look like normal notes in their lane.",
-            "音の名前でスプラッシュ・チャイナと分かった音符の上に、SPLASH・CHINA の小さな札を付けます。\n「区別しない」にすると、置かれたレーンの普通の音符と同じ見た目になります。",
+            "How splash and china notes look. Shape: splash is short, china has upturned ends. Color: splash is white, china is orange.\nClaps, cowbells and such that you play are split in three. With OFF, they look like normal notes.",
+            "スプラッシュ・チャイナの音符の見た目です。形: スプラッシュは短く、チャイナは両はしが反った形に。色: スプラッシュは白、チャイナは橙に。\n「叩く」にしたクラップなどは 3 つに切った音符です。「区別しない」は普通の音符と同じ見た目です。",
         ),
     ),
     view_choice(

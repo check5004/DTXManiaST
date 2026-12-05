@@ -19,6 +19,7 @@ use library::ChartHead;
 use crate::game::Play;
 use crate::gfx::{Canvas, Gfx, Glyphs, Opt, fit_scale, src};
 use crate::kind_board::{self, BoardInput, BoardResult, KindBoard};
+use crate::kind_look::KindLook;
 use crate::play_view::difficulty_cell;
 use crate::settings_ui::Pad;
 use crate::sound_kinds::{self, KindCount};
@@ -52,6 +53,8 @@ pub struct KindAsk {
     pub ask: bool,
     /// 今の設定で自動にしている種類
     pub auto_kinds: Vec<SoundKind>,
+    /// 特殊な音の音符の見た目（選ぶ欄に音符の絵を出す）
+    pub look: KindLook,
 }
 
 /// 読み込みの画面
@@ -73,6 +76,8 @@ pub struct Loading {
     kinds: Kinds,
     /// 今の設定で自動にしている種類（1 行に出す。板で選んだら変わる）
     auto_kinds: Vec<SoundKind>,
+    /// 特殊な音の音符の見た目（板に音符の絵を出す）
+    look: KindLook,
 }
 
 impl Loading {
@@ -92,13 +97,13 @@ impl Loading {
             .filter(|(_, name)| !name.is_empty())
             .and_then(|(dir, name)| library::scan::resolve(dir, name));
         let diff_panel = difficulty_cell("6", label).unwrap_or((0.0, 0.0));
-        let (kinds, auto_kinds) = match kinds {
+        let (kinds, auto_kinds, look) = match kinds {
             Some(k) => {
                 let path = path.to_owned();
                 let job = Job::spawn("sound kind counter", move || sound_kinds::count(&path));
-                (Kinds::Counting { job, ask: k.ask }, k.auto_kinds)
+                (Kinds::Counting { job, ask: k.ask }, k.auto_kinds, k.look)
             }
-            None => (Kinds::Off, Vec::new()),
+            None => (Kinds::Off, Vec::new(), KindLook::Off),
         };
         Self {
             head,
@@ -111,6 +116,7 @@ impl Loading {
             kit: None,
             kinds,
             auto_kinds,
+            look,
         }
     }
 
@@ -132,7 +138,7 @@ impl Loading {
             }
         };
         self.kinds = if ask && !counts.is_empty() {
-            Kinds::Asking(KindBoard::new(counts, &self.auto_kinds, true))
+            Kinds::Asking(KindBoard::new(counts, &self.auto_kinds, true, self.look))
         } else {
             Kinds::Shown(counts)
         };
@@ -170,7 +176,7 @@ impl Loading {
         if counts.is_empty() {
             return false;
         }
-        let board = KindBoard::new(counts.clone(), &self.auto_kinds, false);
+        let board = KindBoard::new(counts.clone(), &self.auto_kinds, false, self.look);
         self.kinds = Kinds::Asking(board);
         true
     }
@@ -550,6 +556,7 @@ mod tests {
             let kinds = KindAsk {
                 ask,
                 auto_kinds: vec![SoundKind::Clap],
+                look: KindLook::Both,
             };
             let mut l = Loading::new(&path, "", Duration::ZERO, job, Some(kinds));
             counted(&mut l);
@@ -595,6 +602,7 @@ mod tests {
         let kinds = KindAsk {
             ask: true,
             auto_kinds: Vec::new(),
+            look: KindLook::Both,
         };
         let mut l = Loading::new(&path, "", Duration::ZERO, job, Some(kinds));
         counted(&mut l);
