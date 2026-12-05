@@ -1,12 +1,16 @@
-//! 曲中のテンポの変化の知らせ（演奏画面と練習に重ねる）。
+//! 曲中のテンポの変化の知らせ（演奏画面と練習）。
 //!
 //! 2026-12-04 ユーザー「いきなり無言で変わってもわからん。最初はただなぞにミス増えるってなる」。
 //! 知らせる変化は [`dtx::TempoGuide`] が選ぶ（小さな揺れ・一瞬の変化・書き方だけの倍半分は知らせない）。
 //!
-//! - 変わり目の小節線を、速くなるならオレンジ、遅くなるなら青にし、札（「▲ テンポアップ 172 → 196」）を付けて
-//!   音符と一緒に流す。だんだん変わる所は、変わり始めから変わり終わりまでを薄い帯にする
-//! - 変わる 2 小節（8 拍）前から、レーンの上の端に 1 行の予告と残りの拍の点を出す。点は 1 拍ごとに消える
-//! - 変わったら新しいテンポを 1 小節（4 拍）出して消す
+//! レーンの上には札も帯も重ねない（2026-12-05 ユーザー「譜面領域の邪魔すぎる」。音符が隠れる）。
+//! レーンのすぐ下や横にも足さない（ずれのバーを左に移したときと同じ）。
+//!
+//! - 変わり目の小節線だけ、速くなるならオレンジ、遅くなるなら青にする。太さは小節線と同じ 2 ドットで、
+//!   チップより先に描く（音符が上に重なる）。だんだん変わる所は、変わり始めと変わり終わりの線
+//! - 左の列（ずれのバーと成績の板の間）に今の BPM。変わる 2 小節（8 拍）前から、次の BPM と残りの拍の点。
+//!   変わったら 4 拍のあいだ新しい数字を色付きで出す
+//! - 練習は左の列が練習の欄でふさがっているので、右の練習の欄の上の方に同じものを 1 行で出す
 //!
 //! 練習では、数字は実際に鳴るテンポ（周の速度を掛ける）。周の切れ目で区間の頭に戻るときにテンポが違えば、そこも知らせる。
 
@@ -16,19 +20,20 @@ use i18n::t;
 use crate::game::Play;
 use crate::gfx::Canvas;
 use crate::gfx::Gfx;
-use crate::practice_hud::{Align, bold, dot, put, round_fill};
+use crate::practice_hud::{Align, bold, dot, put_mid};
 
 /// 速くなる・遅くなるの色
 pub const UP_COLOR: Color32 = Color32::from_rgb(0xFF, 0x80, 0x40);
 pub const DOWN_COLOR: Color32 = Color32::from_rgb(0x5A, 0xB4, 0xFF);
+/// 「BPM」の見出しの色（スコアの見出しの緑に寄せる）
+const LABEL_COLOR: Color32 = Color32::from_rgb(150, 235, 90);
 
 /// 予告を出し始める、変わり目までの拍（4/4 の 2 小節）
 pub const NOTICE_BEATS: f64 = 8.0;
-/// 変わったあと新しいテンポを出す拍
+/// 変わったあと新しいテンポを色付きで出す拍
 const AFTER_BEATS: f64 = 4.0;
-/// 予告の帯の高さと、チップが出てくる側の端からの間
-const BANNER_H: f32 = 44.0;
-const BANNER_GAP: f32 = 8.0;
+/// ふつうの演奏で BPM を出す場所（左の列。ずれのバー y=108〜144 と成績の板 y=250〜 の間）
+pub const COLUMN: (f32, f32, f32, f32) = (10.0, 152.0, 276.0, 90.0);
 
 /// 画面の時刻で並べた知らせ 1 つ（練習なら周の実時間と、速度を掛けたテンポ）
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,20 +57,6 @@ impl Shown {
 
     fn color(&self) -> Color32 {
         if self.faster() { UP_COLOR } else { DOWN_COLOR }
-    }
-
-    /// 「テンポアップ」「だんだん遅く」など
-    fn word(&self) -> &'static str {
-        match (self.gradual(), self.faster()) {
-            (false, true) => t("Tempo Up", "テンポアップ"),
-            (false, false) => t("Tempo Down", "テンポダウン"),
-            (true, true) => t("Speeding Up", "だんだん速く"),
-            (true, false) => t("Slowing Down", "だんだん遅く"),
-        }
-    }
-
-    fn numbers(&self) -> String {
-        format!("{} → {}", self.from.round(), self.to.round())
     }
 }
 
@@ -150,11 +141,6 @@ impl Lanes {
             self.judge_y - d
         }
     }
-
-    /// 1 から見て、まだ来ていない側の向き（ふつうは上 = -1）
-    fn ahead_dir(&self) -> f32 {
-        if self.reverse { 1.0 } else { -1.0 }
-    }
 }
 
 /// ▲ か ▼（`cx, cy` が真ん中、`r` が半分の大きさ）
@@ -170,196 +156,456 @@ fn arrow(c: &Canvas, cx: f32, cy: f32, r: f32, up: bool, color: Color32) {
     );
 }
 
-/// 変わり目の線と札（レーンの上。チップより先に描き、音符は上に重なる）
-pub fn draw_marks(c: &Canvas, g: &mut Gfx, play: &Play, now_ms: f64, ln: Lanes) {
-    let ahead_ms = f64::from(ln.ahead_px / ln.px_per_ms.max(0.001));
-    for s in shown(play, now_ms, now_ms + ahead_ms) {
+/// 変わり目の線（小節線と同じ 2 ドット。チップより先に描くので、音符が上に重なる）
+pub fn draw_lines(c: &Canvas, play: &Play, now_ms: f64, ln: Lanes) {
+    let px = f64::from(ln.px_per_ms.max(0.001));
+    let ahead_ms = f64::from(ln.ahead_px) / px;
+    // 判定の線を過ぎてレーンの端まで（小節線と同じく画面の外まで）
+    let behind_ms = 720.0 / px;
+    for s in shown(play, now_ms - behind_ms, now_ms + ahead_ms) {
         let color = s.color();
-        let dir = ln.ahead_dir();
-        let clamp = |ms: f64| ms.clamp(now_ms, now_ms + ahead_ms);
-        // だんだん変わる所は、変わり始めから変わり終わりまでを薄い帯に
-        if s.gradual() {
-            let (y0, y1) = (ln.y(clamp(s.ms) - now_ms), ln.y(clamp(s.end_ms) - now_ms));
-            let (top, h) = (y0.min(y1), (y0 - y1).abs());
-            c.fill(ln.x, top, ln.w, h, color.gamma_multiply(0.14));
-            if s.end_ms <= now_ms + ahead_ms {
-                c.fill(ln.x, y1 - 1.0, ln.w, 2.0, color.gamma_multiply(0.8));
+        let ends = [Some(s.ms), s.gradual().then_some(s.end_ms)];
+        for ms in ends.into_iter().flatten() {
+            let y = ln.y(ms - now_ms);
+            if (-4.0..724.0).contains(&y) {
+                c.fill(ln.x, y - 1.0, ln.w, 2.0, color);
             }
         }
-        if s.ms < now_ms || s.ms > now_ms + ahead_ms {
-            continue;
-        }
-        let y = ln.y(s.ms - now_ms);
-        // まだ来ていない側に少し光をにじませる
-        for i in 0..12 {
-            let a = 0.35 * (1.0 - i as f32 / 12.0).powi(2);
-            c.fill(
-                ln.x,
-                y + dir * (2.0 + i as f32),
-                ln.w,
-                1.0,
-                color.gamma_multiply(a),
-            );
-        }
-        c.fill(ln.x, y - 1.5, ln.w, 3.0, color);
-        // 札は線の、まだ来ていない側に。周の切れ目は「2 周目」の文字の右に
-        let x = ln.x + if s.seam { 76.0 } else { 4.0 };
-        tag(c, g, x, y, dir, &s);
     }
 }
 
-/// 線に付ける札（「▲ テンポアップ 172 → 196」）
-fn tag(c: &Canvas, g: &mut Gfx, x: f32, line_y: f32, dir: f32, s: &Shown) {
-    let style = bold(14.0, Color32::WHITE);
-    let text = format!("{}  {}", s.word(), s.numbers());
-    let Some(tx) = g.texts.get(&text, &style) else {
-        return;
-    };
-    let (w, h) = (tx.w + 30.0, tx.h + 4.0);
-    let y = if dir < 0.0 {
-        line_y - 3.0 - h
-    } else {
-        line_y + 3.0
-    };
-    round_fill(c, (x, y, w, h), 4.0, s.color().gamma_multiply(0.92));
-    arrow(c, x + 11.0, y + h / 2.0, 5.5, s.faster(), Color32::WHITE);
-    tx.draw(c, x + 22.0, y + 2.0, 1.0, 1.0);
+/// 今のテンポと、次の変化までの様子
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Phase {
+    /// 知らせることはない（今の BPM だけ）
+    Steady,
+    /// 変わる 8 拍前から。`left` は残りの拍（1〜8）
+    Coming {
+        to: f64,
+        faster: bool,
+        gradual: bool,
+        left: usize,
+    },
+    /// だんだん変わっている途中
+    Moving { to: f64, faster: bool },
+    /// 変わったばかり。`alpha` は色の濃さ（最後の 1 拍で薄くなる）
+    Changed { faster: bool, alpha: f32 },
 }
 
-/// 予告の帯（変わる 2 小節前から）と、変わった直後の新しいテンポ
-pub fn draw_banner(c: &Canvas, g: &mut Gfx, play: &Play, now_ms: f64, ln: Lanes) {
+/// 左の列（練習は右の欄）に出すテンポ
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Readout {
+    /// 今の BPM（練習なら実際に鳴るテンポ）
+    pub bpm: f64,
+    pub phase: Phase,
+}
+
+/// `now_ms` に出すテンポ
+pub fn readout(play: &Play, now_ms: f64) -> Readout {
     const LOOK_MS: f64 = 20_000.0;
     let list = shown(play, now_ms - LOOK_MS, now_ms + LOOK_MS);
-    let top = if ln.reverse {
-        720.0 - BANNER_GAP - BANNER_H
-    } else {
-        BANNER_GAP
-    };
-    // 次の変わり目まで 8 拍を切ったら、予告と残りの拍
+    let bpm = heard_bpm(play, now_ms);
     if let Some(s) = list.iter().find(|s| s.ms > now_ms) {
         let left = (s.ms - now_ms) * s.from / 60_000.0;
         if left <= NOTICE_BEATS {
-            let lit = (left - 1e-6).ceil().clamp(1.0, NOTICE_BEATS) as usize;
-            countdown(c, g, ln, top, s, lit);
-            return;
+            return Readout {
+                bpm,
+                phase: Phase::Coming {
+                    to: s.to,
+                    faster: s.faster(),
+                    gradual: s.gradual(),
+                    left: (left - 1e-6).ceil().clamp(1.0, NOTICE_BEATS) as usize,
+                },
+            };
         }
     }
-    // だんだん変わっている間
     if let Some(s) = list.iter().find(|s| s.ms <= now_ms && now_ms < s.end_ms) {
-        frame(c, ln, top, s.color(), 1.0);
-        let style = bold(20.0, s.color());
-        let text = format!("{}  {}", s.word(), s.numbers());
-        let w = g.texts.get(&text, &style).map_or(0.0, |t| t.w) + 26.0;
-        let x = ln.x + (ln.w - w) / 2.0;
-        arrow(c, x + 9.0, top + BANNER_H / 2.0, 9.0, s.faster(), s.color());
-        put_mid(c, g, &text, &style, x + 26.0, top, ln.w);
-        return;
+        return Readout {
+            bpm,
+            phase: Phase::Moving {
+                to: s.to,
+                faster: s.faster(),
+            },
+        };
     }
-    // 変わったら 4 拍のあいだ新しいテンポ（最後の 1 拍で消える）
     if let Some(s) = list.iter().rev().find(|s| s.end_ms <= now_ms) {
         let beats = (now_ms - s.end_ms) * s.to / 60_000.0;
         if beats < AFTER_BEATS {
-            let alpha = (AFTER_BEATS - beats).clamp(0.0, 1.0) as f32;
-            frame(c, ln, top, s.color(), alpha);
-            let num = format!("{}", s.to.round());
-            let big = bold(30.0, s.color());
-            let small = bold(16.0, Color32::WHITE);
-            let nw = g.texts.get(&num, &big).map_or(0.0, |t| t.w);
-            let bw = g.texts.get("BPM", &small).map_or(0.0, |t| t.w);
-            let w = 30.0 + nw + 8.0 + bw;
-            let x = ln.x + (ln.w - w) / 2.0;
-            let cy = top + BANNER_H / 2.0;
-            arrow(
-                c,
-                x + 10.0,
-                cy,
-                10.0,
-                s.faster(),
-                s.color().gamma_multiply(alpha),
-            );
-            if let Some(tx) = g.texts.get(&num, &big) {
-                tx.draw(c, x + 28.0, cy - tx.h / 2.0, 1.0, alpha);
-            }
-            if let Some(tx) = g.texts.get("BPM", &small) {
-                tx.draw(c, x + 28.0 + nw + 8.0, cy - tx.h / 2.0 + 4.0, 1.0, alpha);
-            }
+            return Readout {
+                bpm,
+                phase: Phase::Changed {
+                    faster: s.faster(),
+                    alpha: (AFTER_BEATS - beats).clamp(0.0, 1.0) as f32,
+                },
+            };
         }
+    }
+    Readout {
+        bpm,
+        phase: Phase::Steady,
     }
 }
 
-/// 帯の地（練習の知らせと同じく、黒い地に上下の色の線。下の音符が透けるよう薄め）
-fn frame(c: &Canvas, ln: Lanes, top: f32, color: Color32, alpha: f32) {
-    c.fill(
-        ln.x,
-        top,
-        ln.w,
-        BANNER_H,
-        Color32::from_black_alpha(185).gamma_multiply(alpha),
-    );
-    c.fill(ln.x, top, ln.w, 2.0, color.gamma_multiply(alpha));
-    c.fill(
-        ln.x,
-        top + BANNER_H - 2.0,
-        ln.w,
-        2.0,
-        color.gamma_multiply(alpha),
-    );
+/// 今の BPM。練習は今の周の、譜面の時刻のテンポに周の速度を掛ける
+fn heard_bpm(play: &Play, now_ms: f64) -> f64 {
+    let guide = &play.tempo_guide;
+    let Some(p) = &play.practice else {
+        return guide.bpm_at(now_ms);
+    };
+    let Some(lap) = p.laps.get(p.current_lap(now_ms).unwrap_or(0)) else {
+        return guide.bpm_at(0.0);
+    };
+    let a = lap.plan.audio;
+    let song = lap.plan.song_ms(now_ms).min(a.to_ms - 1.0).max(a.from_ms);
+    guide.bpm_at(song) * lap.plan.speed
 }
 
-/// 帯の縦の真ん中に文字を置く
-fn put_mid(
-    c: &Canvas,
-    g: &mut Gfx,
-    text: &str,
-    style: &crate::text::Style,
-    x: f32,
-    top: f32,
-    max_w: f32,
-) -> f32 {
-    let h = g.texts.get(text, style).map_or(0.0, |t| t.h);
-    put(
+fn color(faster: bool) -> Color32 {
+    if faster { UP_COLOR } else { DOWN_COLOR }
+}
+
+fn word(faster: bool, gradual: bool) -> &'static str {
+    match (gradual, faster) {
+        (false, true) => t("Tempo Up", "テンポアップ"),
+        (false, false) => t("Tempo Down", "テンポダウン"),
+        (true, true) => t("Speeding Up", "だんだん速く"),
+        (true, false) => t("Slowing Down", "だんだん遅く"),
+    }
+}
+
+fn number(bpm: f64) -> String {
+    format!("{}", bpm.round())
+}
+
+/// 残りの拍の点（8 個。残りの `left` 個を右に寄せて光らせる）。右の端を返す
+fn beat_dots(c: &Canvas, x: f32, cy: f32, r: f32, step: f32, left: usize, color: Color32) -> f32 {
+    let n = NOTICE_BEATS as usize;
+    for i in 0..n {
+        let px = x + r + i as f32 * step;
+        if i >= n - left.min(n) {
+            dot(c, px, cy, r, color, color);
+        } else {
+            dot(c, px, cy, r, Color32::TRANSPARENT, Color32::from_gray(120));
+        }
+    }
+    x + 2.0 * r + (n - 1) as f32 * step
+}
+
+/// 左の列の BPM（ふつうの演奏）。地はずれのバーと同じ黒
+pub fn draw_column(c: &Canvas, g: &mut Gfx, r: &Readout) {
+    let (x, y, w, h) = COLUMN;
+    c.fill(x, y, w, h, Color32::from_black_alpha(165));
+    put_mid(
         c,
         g,
-        text,
-        style,
-        x,
-        top + (BANNER_H - h) / 2.0,
+        "BPM",
+        &bold(15.0, LABEL_COLOR),
+        x + 10.0,
+        y + 14.0,
         Align::Left,
-        max_w,
-        1.0,
-    )
-}
-
-/// 「▲ テンポアップ 172 → 196 ○○●●●●●●」。点は残りの拍（`lit` 個）を右に寄せて光らせる
-fn countdown(c: &Canvas, g: &mut Gfx, ln: Lanes, top: f32, s: &Shown, lit: usize) {
-    let color = s.color();
-    frame(c, ln, top, color, 1.0);
-    let word_style = bold(18.0, color);
-    let num_style = bold(21.0, Color32::WHITE);
-    let word = s.word();
-    let nums = s.numbers();
-    let ww = g.texts.get(word, &word_style).map_or(0.0, |t| t.w);
-    let nw = g.texts.get(&nums, &num_style).map_or(0.0, |t| t.w);
-    const R: f32 = 5.5;
-    const STEP: f32 = 18.0;
-    let n = NOTICE_BEATS as usize;
-    let dots_w = STEP * (n - 1) as f32 + 2.0 * R;
-    let w = 22.0 + ww + 10.0 + nw + 20.0 + dots_w;
-    let mut x = ln.x + (ln.w - w) / 2.0;
-    let cy = top + BANNER_H / 2.0;
-    arrow(c, x + 8.0, cy, 8.0, s.faster(), color);
-    x += 22.0;
-    x += put_mid(c, g, word, &word_style, x, top, ln.w) + 10.0;
-    x += put_mid(c, g, &nums, &num_style, x, top, ln.w) + 20.0 + R;
-    for i in 0..n {
-        let on = i >= n - lit;
-        let px = x + i as f32 * STEP;
-        if on {
-            dot(c, px, cy, R, color, color);
-        } else {
-            dot(c, px, cy, R, Color32::TRANSPARENT, Color32::from_gray(130));
+        60.0,
+    );
+    let big_y = y + 46.0;
+    let row_y = y + h - 15.0;
+    let left_x = x + 10.0;
+    match r.phase {
+        Phase::Steady => {
+            put_mid(
+                c,
+                g,
+                &number(r.bpm),
+                &bold(40.0, Color32::WHITE),
+                left_x,
+                big_y,
+                Align::Left,
+                w,
+            );
+        }
+        Phase::Changed { faster, alpha } => {
+            let col = lerp(Color32::WHITE, color(faster), alpha);
+            let nw = put_mid(
+                c,
+                g,
+                &number(r.bpm),
+                &bold(40.0, col),
+                left_x,
+                big_y,
+                Align::Left,
+                w,
+            );
+            if alpha > 0.0 {
+                let ax = left_x + nw + 18.0;
+                arrow(c, ax, big_y, 8.0, faster, col.gamma_multiply(alpha));
+                put_mid(
+                    c,
+                    g,
+                    word(faster, false),
+                    &bold(17.0, col.gamma_multiply(alpha)),
+                    ax + 14.0,
+                    big_y,
+                    Align::Left,
+                    x + w - ax - 24.0,
+                );
+            }
+        }
+        Phase::Moving { to, faster } => {
+            let col = color(faster);
+            let nw = put_mid(
+                c,
+                g,
+                &number(r.bpm),
+                &bold(40.0, col),
+                left_x,
+                big_y,
+                Align::Left,
+                w,
+            );
+            let ax = left_x + nw + 12.0;
+            put_mid(
+                c,
+                g,
+                "→",
+                &bold(20.0, Color32::from_gray(150)),
+                ax,
+                big_y,
+                Align::Left,
+                30.0,
+            );
+            arrow(c, ax + 38.0, big_y, 9.0, faster, col);
+            put_mid(
+                c,
+                g,
+                &number(to),
+                &bold(40.0, col),
+                ax + 51.0,
+                big_y,
+                Align::Left,
+                w,
+            );
+            put_mid(
+                c,
+                g,
+                word(faster, true),
+                &bold(15.0, col),
+                x + w - 10.0,
+                y + 14.0,
+                Align::Right,
+                w / 2.0,
+            );
+        }
+        Phase::Coming {
+            to,
+            faster,
+            gradual,
+            left,
+        } => {
+            let col = color(faster);
+            let nw = put_mid(
+                c,
+                g,
+                &number(r.bpm),
+                &bold(40.0, Color32::WHITE),
+                left_x,
+                big_y,
+                Align::Left,
+                w,
+            );
+            let ax = left_x + nw + 12.0;
+            put_mid(
+                c,
+                g,
+                "→",
+                &bold(20.0, Color32::from_gray(150)),
+                ax,
+                big_y,
+                Align::Left,
+                30.0,
+            );
+            arrow(c, ax + 38.0, big_y, 9.0, faster, col);
+            put_mid(
+                c,
+                g,
+                &number(to),
+                &bold(40.0, col),
+                ax + 51.0,
+                big_y,
+                Align::Left,
+                w,
+            );
+            if gradual {
+                put_mid(
+                    c,
+                    g,
+                    word(faster, true),
+                    &bold(15.0, col),
+                    x + w - 10.0,
+                    y + 14.0,
+                    Align::Right,
+                    w / 2.0,
+                );
+            }
+            let lw = put_mid(
+                c,
+                g,
+                &i18n::tf!("{left} beats", "あと {left} 拍"),
+                &bold(15.0, Color32::WHITE),
+                left_x,
+                row_y,
+                Align::Left,
+                w / 2.0,
+            );
+            beat_dots(c, left_x + lw + 14.0, row_y, 5.0, 17.0, left, col);
         }
     }
+}
+
+/// 練習の右の欄の 1 行（`x, cy` は左の端と縦の真ん中、`w` は使える幅）。`below` があれば、
+/// 残りの拍はその高さの 2 行目に大きめの点で出す（無ければ同じ行に小さく）
+pub fn draw_row(c: &Canvas, g: &mut Gfx, r: &Readout, x: f32, cy: f32, w: f32, below: Option<f32>) {
+    let mut cx = x;
+    cx += put_mid(
+        c,
+        g,
+        "BPM",
+        &bold(13.0, LABEL_COLOR),
+        cx,
+        cy,
+        Align::Left,
+        40.0,
+    ) + 8.0;
+    match r.phase {
+        Phase::Steady => {
+            put_mid(
+                c,
+                g,
+                &number(r.bpm),
+                &bold(24.0, Color32::WHITE),
+                cx,
+                cy,
+                Align::Left,
+                w,
+            );
+        }
+        Phase::Changed { faster, alpha } => {
+            let col = lerp(Color32::WHITE, color(faster), alpha);
+            cx += put_mid(
+                c,
+                g,
+                &number(r.bpm),
+                &bold(24.0, col),
+                cx,
+                cy,
+                Align::Left,
+                w,
+            ) + 14.0;
+            if alpha > 0.0 {
+                arrow(c, cx, cy, 6.0, faster, col.gamma_multiply(alpha));
+                put_mid(
+                    c,
+                    g,
+                    word(faster, false),
+                    &bold(14.0, col.gamma_multiply(alpha)),
+                    cx + 11.0,
+                    cy,
+                    Align::Left,
+                    x + w - cx - 11.0,
+                );
+            }
+        }
+        Phase::Moving { to, faster } | Phase::Coming { to, faster, .. } => {
+            let col = color(faster);
+            let now_col = if matches!(r.phase, Phase::Moving { .. }) {
+                col
+            } else {
+                Color32::WHITE
+            };
+            cx += put_mid(
+                c,
+                g,
+                &number(r.bpm),
+                &bold(24.0, now_col),
+                cx,
+                cy,
+                Align::Left,
+                w,
+            ) + 8.0;
+            cx += put_mid(
+                c,
+                g,
+                "→",
+                &bold(15.0, Color32::from_gray(150)),
+                cx,
+                cy,
+                Align::Left,
+                24.0,
+            ) + 12.0;
+            arrow(c, cx, cy, 7.0, faster, col);
+            cx += 10.0;
+            cx += put_mid(c, g, &number(to), &bold(24.0, col), cx, cy, Align::Left, w) + 14.0;
+            match r.phase {
+                Phase::Coming { left, gradual, .. } => {
+                    let text = i18n::tf!("{left} beats", "あと {left} 拍");
+                    if let Some(cy2) = below {
+                        let lw = put_mid(
+                            c,
+                            g,
+                            &text,
+                            &bold(14.0, Color32::WHITE),
+                            x,
+                            cy2,
+                            Align::Left,
+                            90.0,
+                        );
+                        let end = beat_dots(c, x + lw + 12.0, cy2, 4.5, 15.0, left, col);
+                        if gradual {
+                            put_mid(
+                                c,
+                                g,
+                                word(faster, true),
+                                &bold(13.0, col),
+                                end + 12.0,
+                                cy2,
+                                Align::Left,
+                                x + w - end - 12.0,
+                            );
+                        }
+                    } else {
+                        cx += put_mid(
+                            c,
+                            g,
+                            &text,
+                            &bold(13.0, Color32::WHITE),
+                            cx,
+                            cy,
+                            Align::Left,
+                            80.0,
+                        ) + 8.0;
+                        let step = ((x + w - cx - 8.0) / 8.0).clamp(6.0, 11.0);
+                        beat_dots(c, cx, cy, (step * 0.36).min(4.0), step, left, col);
+                    }
+                }
+                _ => {
+                    put_mid(
+                        c,
+                        g,
+                        word(faster, true),
+                        &bold(13.0, col),
+                        cx,
+                        cy,
+                        Align::Left,
+                        x + w - cx,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 白から色へ（`k` が 1 で色）
+fn lerp(a: Color32, b: Color32, k: f32) -> Color32 {
+    let k = k.clamp(0.0, 1.0);
+    let m = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * k).round() as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
 #[cfg(test)]
@@ -394,6 +640,47 @@ mod tests {
         // 窓の外なら出さない
         assert!(shown(&p, 9000.0, 20_000.0).is_empty());
         assert!(shown(&p, 0.0, 7000.0).is_empty());
+    }
+
+    #[test]
+    fn readout_counts_down_then_shows_the_new_tempo() {
+        // 8000ms で 120 → 150
+        let path = write("tempo-hud-readout");
+        let play = Play::load(&path, 0.0, false, &Rules::default());
+        std::fs::remove_file(&path).unwrap();
+        let p = play.unwrap();
+        // 10 拍前はまだ何も言わない
+        assert_eq!(
+            readout(&p, 3000.0),
+            Readout {
+                bpm: 120.0,
+                phase: Phase::Steady
+            }
+        );
+        // 6 拍前から数える
+        assert_eq!(
+            readout(&p, 5000.0).phase,
+            Phase::Coming {
+                to: 150.0,
+                faster: true,
+                gradual: false,
+                left: 6
+            }
+        );
+        // 変わった直後は新しいテンポを色付きで、4 拍たったら元に戻る
+        let r = readout(&p, 8500.0);
+        assert_eq!(r.bpm, 150.0);
+        assert!(matches!(r.phase, Phase::Changed { faster: true, .. }));
+        assert_eq!(readout(&p, 10_000.0).phase, Phase::Steady);
+    }
+
+    #[test]
+    fn practice_readout_is_the_heard_tempo() {
+        // 80% で小節 3〜4。小節 3 は 120 なので、鳴るのは 96
+        let p = practice("tempo-hud-practice-readout", Section::new(3, 4));
+        let lap = &p.practice.as_ref().unwrap().laps[0];
+        let at = lap.plan.real_ms(6500.0);
+        assert!((readout(&p, at).bpm - 96.0).abs() < 1e-6);
     }
 
     /// `section` を 80% で練習し、2 周目まで並べる

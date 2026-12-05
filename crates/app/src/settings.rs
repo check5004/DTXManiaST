@@ -190,7 +190,7 @@ pub const STROKE_TAGS: &str = "stroke_tags";
 pub const CROSS_RIM_OK: &str = "cross_rim_ok";
 /// ずれのバー（叩いた音符のずれを、判定の線の時刻を真ん中にした横の目盛りに印で出す）
 pub const HIT_ERROR_BAR: &str = "hit_error_bar";
-/// 曲中のテンポの変化の知らせ（[`crate::tempo_hud`]）
+/// 今の BPM と曲中のテンポの変化（[`crate::tempo_hud`]）
 pub const TEMPO_CUES: &str = "tempo_cues";
 /// 譜面の動画（上流 `bAVIEnabled` と `nMovieAlpha`）
 pub const AVI: &str = "avi";
@@ -1179,10 +1179,10 @@ pub const ALL: &[Def] = &[
     ),
     view_toggle(
         TEMPO_CUES,
-        tr("Tempo Change Alerts", "テンポの変化の知らせ"),
+        tr("BPM and Tempo Changes", "BPM とテンポの変化"),
         tr(
-            "Where the tempo changes mid-song, the bar line turns orange (faster) or blue (slower) with a label, and a countdown appears at the top of the lanes two measures ahead.\nSmall wobbles in tempo aren't shown. In practice, the numbers are the tempo you actually hear.",
-            "曲の途中でテンポが変わる所の小節線を、速くなるならオレンジ、遅くなるなら青にして札を付け、2 小節前からレーンの上の端に予告と残りの拍を出します。\n小さな揺れは知らせません。練習では、実際に鳴るテンポの数字を出します。",
+            "Shows the current BPM in the left column (in the practice panel on the right during practice). Two measures before the tempo changes mid-song, the next BPM and a beat countdown appear, and the bar line where it changes turns orange (faster) or blue (slower).\nSmall wobbles in tempo aren't shown. In practice, the BPM is the tempo you actually hear.",
+            "左の列（練習では右の練習の欄）に今の BPM を出します。曲の途中でテンポが変わるときは、2 小節前から次の BPM と残りの拍を出し、変わる所の小節線を、速くなるならオレンジ、遅くなるなら青にします。\n小さな揺れは知らせません。練習では、実際に鳴るテンポを出します。",
         ),
     ),
     Def {
