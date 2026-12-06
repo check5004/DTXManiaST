@@ -2366,6 +2366,7 @@ impl App {
                 charts,
                 advice,
                 applied: None,
+                swapped: self.config.show_lag_time_color == 1,
             });
         }
         let lag_counts = self

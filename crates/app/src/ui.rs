@@ -96,19 +96,20 @@ pub fn draw_result(ui: &mut egui::Ui, g: &mut Gfx, o: &Outcome) -> Vec<ResultAct
                 ui.label(tf!("Stray hits {}", "空打ち {}", t.stray));
                 ui.add_space(16.0);
                 if let Some(mean) = o.offset_mean_ms {
-                    let lean = if mean > 2.0 {
-                        i18n::t("late", "遅め")
-                    } else if mean < -2.0 {
-                        i18n::t("early", "早め")
-                    } else {
-                        i18n::t("on time", "ちょうど")
-                    };
+                    // 1 ページ目の「ずれ」の欄と同じ基準の言い方（ちょうど・早め・遅め、ばらつきの大きさ）
+                    let lean = crate::lag_view::lean_phrase(engine::lag::lean(mean));
                     let sd = o.offset_sd_ms.map_or(String::new(), |s| {
-                        tf!(", spread ±{s:.1} ms", "、ばらつき ±{s:.1}ms")
+                        let w = o.windows.ordered();
+                        // 英語は文の途中なので小文字に（欄では見出しの形）
+                        let size = crate::lag_view::spread_text(engine::lag::spread(
+                            s, w.perfect, w.great,
+                        ))
+                        .to_lowercase();
+                        tf!(", spread {size} (±{s:.1} ms)", "、ばらつき {size}（±{s:.1} ms）")
                     });
                     ui.label(tf!(
-                        "Average timing {mean:+.1} ms ({lean}){sd}",
-                        "ずれの平均 {mean:+.1}ms（{lean}）{sd}"
+                        "Average timing {lean} ({mean:+.1} ms){sd}",
+                        "ずれの平均 {lean}（{mean:+.1} ms）{sd}"
                     ));
                     if o.lag.is_some() {
                         ui.label(

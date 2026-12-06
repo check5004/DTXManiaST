@@ -238,7 +238,7 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/shots/result.jpg" alt="Result screen: rank S and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel with a histogram of early and late hits and a suggested offset, and a Weak Measures panel.">
+<img src="docs/readme/shots/result.jpg" alt="Result screen: rank A and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel showing the current offset, how early or late this play was and a suggested offset, above a histogram of early and late hits, and a Weak Measures panel.">
 <br><sub>The result screen, with your timing and a suggested offset.</sub>
 </td>
 <td width="50%" valign="top">
