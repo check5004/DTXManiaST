@@ -8,12 +8,13 @@
 use egui::Color32;
 use i18n::t;
 
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Opt, src};
+use crate::kind_look::{self, KindLook};
 use crate::settings_ui::{
     self as ui, DIM, MAGENTA, MUTED, ORANGE, PANEL_LINE, STRONG, TEXT, bold, glow, plain,
 };
 use crate::sound_kinds::{self, KindCount};
-use dtx::SoundKind;
+use dtx::{DrumLane, SoundKind};
 
 /// 板の左と幅（読み込みの画面の右。曲名とアーティストはその左に収める）
 pub const X: f32 = 850.0;
@@ -62,11 +63,19 @@ pub struct KindBoard {
     dont_ask: bool,
     /// 選んでいる行（種類の行、「次からは聞かずに」、「この設定で始める」の順）
     cursor: usize,
+    /// 特殊な音の音符の見た目の設定（行の左に、演奏の画面と同じ音符の絵を出す）
+    look: KindLook,
 }
 
 impl KindBoard {
-    /// `counts` はこの曲にある種類、`auto_kinds` は今の設定で自動にしている種類、`ask` は今の「曲を始める前に聞く」
-    pub fn new(counts: Vec<KindCount>, auto_kinds: &[SoundKind], ask: bool) -> Self {
+    /// `counts` はこの曲にある種類、`auto_kinds` は今の設定で自動にしている種類、`ask` は今の「曲を始める前に聞く」、
+    /// `look` は設定の特殊な音の音符の見た目
+    pub fn new(
+        counts: Vec<KindCount>,
+        auto_kinds: &[SoundKind],
+        ask: bool,
+        look: KindLook,
+    ) -> Self {
         let auto = counts
             .iter()
             .map(|c| auto_kinds.contains(&c.kind))
@@ -77,6 +86,7 @@ impl KindBoard {
             auto,
             dont_ask: !ask,
             cursor,
+            look,
         }
     }
 
@@ -178,20 +188,13 @@ impl KindBoard {
             if sel {
                 ui::selection(c, inner - 8.0, y, right - inner + 16.0, row_h - 6.0, 1.0);
             }
-            ui::round_fill(
-                c,
-                inner,
-                y + 8.0,
-                4.0,
-                row_h - 22.0,
-                2.0,
-                kind_color(count.kind),
-            );
+            note_icon(c, g, self.look, count, auto, inner, y + 16.0);
+            let name_x = inner + ICON_W + 8.0;
             let name_w = ui::text(
                 c,
                 g,
                 sound_kinds::label(count.kind),
-                inner + 14.0,
+                name_x,
                 y + 5.0,
                 &bold(17.0, TEXT),
                 150.0,
@@ -200,10 +203,10 @@ impl KindBoard {
                 c,
                 g,
                 &sound_kinds::where_text(count),
-                inner + 22.0 + name_w,
+                name_x + 8.0 + name_w,
                 y + 10.0,
                 &plain(12.0, MUTED),
-                right - 110.0 - (inner + 22.0 + name_w),
+                right - 110.0 - (name_x + 8.0 + name_w),
             );
             value(c, g, right, y + 5.0, sound_kinds::how(auto), !auto, sel);
             if row_h > 50.0 {
@@ -211,7 +214,7 @@ impl KindBoard {
                     c,
                     g,
                     how_short(count.kind, auto),
-                    inner + 14.0,
+                    name_x,
                     y + 31.0,
                     &plain(12.0, DIM),
                     right - inner - 14.0,
@@ -298,22 +301,11 @@ impl KindBoard {
     fn help(&self) -> (&'static str, String) {
         let row = self.cursor;
         if row == self.start_row() {
-            let tagged = self
-                .counts
-                .iter()
-                .zip(&self.auto)
-                .any(|(c, &a)| c.kind.is_cymbal() && !a);
-            let mut body = String::new();
-            if tagged {
-                body.push_str(t(
-                    "Splash and china notes you play get a SPLASH or CHINA label.\n",
-                    "叩くスプラッシュ・チャイナには札（SPLASH・CHINA）が付きます。\n",
-                ));
-            }
-            body.push_str(t(
+            let body = t(
                 "You can change these later in Settings > Auto & Grouping > Special Sounds.",
                 "あとで 設定 ＞ 自動・叩き分け ＞ 特殊な音 でも変えられます。",
-            ));
+            )
+            .to_owned();
             return (t("Start with These Settings", "この設定で始める"), body);
         }
         if row == self.dont_ask_row() {
@@ -386,11 +378,42 @@ fn how_long(kind: SoundKind, auto: bool) -> &'static str {
     }
 }
 
-/// 種類の色（スプラッシュとチャイナは演奏の画面の札と同じ）
+/// 行の左の音符の絵の幅と、大きさ（演奏の画面の音符の 0.8 倍。一番広い CY のチップが収まる）
+const ICON_SCALE: f32 = 0.8;
+const ICON_W: f32 = 74.0 * ICON_SCALE;
+
+/// 種類 `count` の音符を、演奏の画面と同じ絵で小さく描く（左の `x` から幅 [`ICON_W`]、真ん中の高さ `cy`）。
+/// 一番多いレーンのチップから作る。自動で鳴らす種類は薄く（叩かない音符と分かるように）
+fn note_icon(c: &Canvas, g: &Gfx, look: KindLook, count: &KindCount, auto: bool, x: f32, cy: f32) {
+    let lane = count.lanes.first().copied().unwrap_or(DrumLane::CY);
+    let (sx, w) = kind_look::lane_src(lane);
+    let (tex, top) = match look.row(count.kind) {
+        Some(top) => (crate::play_view::kind_tex(g), top),
+        None => (g.skin.tex("Graphics/7_chips_drums.png"), 0.0),
+    };
+    let Some(tex) = tex else {
+        return;
+    };
+    // チップの絵は高さ 64 ドットの真ん中にある
+    c.draw_opt(
+        &tex,
+        x + (ICON_W - w * ICON_SCALE) / 2.0,
+        cy - 32.0 * ICON_SCALE,
+        Opt {
+            src: Some(src(sx, top, w, 64.0)),
+            sx: ICON_SCALE,
+            sy: ICON_SCALE,
+            alpha: if auto { 0.35 } else { 1.0 },
+            ..Default::default()
+        },
+    );
+}
+
+/// 種類の色（曲名の下の 1 行に出す印。スプラッシュとチャイナは演奏の画面の音符と同じ白と橙）
 pub fn kind_color(kind: SoundKind) -> Color32 {
     match kind {
-        SoundKind::Splash => crate::play_view::SPLASH_TAG,
-        SoundKind::China => crate::play_view::CHINA_TAG,
+        SoundKind::Splash => kind_look::SPLASH_COLOR,
+        SoundKind::China => kind_look::CHINA_COLOR,
         SoundKind::Cowbell => Color32::from_rgb(255, 214, 90),
         SoundKind::Clap => Color32::from_rgb(214, 210, 226),
         SoundKind::Tambourine => Color32::from_rgb(140, 230, 150),
@@ -422,7 +445,7 @@ mod tests {
     #[test]
     fn starting_right_away_keeps_the_settings() {
         // 最初は「この設定で始める」を選んでいて、CY 1 回で始まる
-        let mut b = KindBoard::new(counts(), &[SoundKind::Clap], true);
+        let mut b = KindBoard::new(counts(), &[SoundKind::Clap], true, KindLook::Both);
         assert_eq!(
             b.input(BoardInput::Decide),
             Some(BoardResult::Start(Choice {
@@ -434,7 +457,7 @@ mod tests {
 
     #[test]
     fn rows_are_changed_with_the_pads() {
-        let mut b = KindBoard::new(counts(), &[], true);
+        let mut b = KindBoard::new(counts(), &[], true, KindLook::Both);
         // 上へ 2 つでクラップ、切り替えて自動に
         assert_eq!(b.input(BoardInput::Up), Some(BoardResult::Moved));
         assert_eq!(b.input(BoardInput::Up), Some(BoardResult::Moved));

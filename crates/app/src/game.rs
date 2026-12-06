@@ -458,8 +458,6 @@ pub struct Play {
     pub auto_sound_notes: Vec<dtx::DrumNote>,
     /// 自動で鳴らした特殊な音の種類（この譜面にあったもの。記録の設定に残す）
     auto_kinds: Vec<SoundKind>,
-    /// 叩くスプラッシュ・チャイナの音符がある（札を付ける）
-    cymbal_kinds: bool,
     /// 曲を始める前に特殊な音の扱いを選び直すのに要るもの（特殊な音がある普通の演奏だけ）
     kind_source: Option<KindSource>,
     /// 画面の効果（演奏画面が取り出す）
@@ -762,7 +760,6 @@ impl Play {
             kinds,
             auto_kinds,
         } = KindSplit::new(notes, &all_kinds, &rules.auto_kinds);
-        let cymbal_kinds = kinds.values().any(|k| k.is_cymbal());
         let notes_per_measure = count_per_measure(&notes, tempo.measure_count());
         let last_chip_ms = chart
             .chips
@@ -916,7 +913,6 @@ impl Play {
             snare_rule: rules.snare,
             auto_sound_notes: auto_kind_notes,
             auto_kinds,
-            cymbal_kinds,
             kind_source,
             fx: Vec::new(),
             practice_events: Vec::new(),
@@ -2089,9 +2085,9 @@ impl Play {
         }
     }
 
-    /// 叩くスプラッシュ・チャイナの音符がある（札を付ける）
-    pub fn has_cymbal_kinds(&self) -> bool {
-        self.cymbal_kinds
+    /// 叩く特殊な音の音符がある（スプラッシュ・チャイナのほか、叩くにしたクラップなど）
+    pub fn has_kinds(&self) -> bool {
+        self.judge.has_kinds()
     }
 
     /// 特殊な音のうち `wanted` の種類を自動で鳴らし、ほかは叩くようにし直す（読み込みの画面で選んだとき）。
@@ -2106,7 +2102,6 @@ impl Play {
         }
         // 判定を作り直す（判定の幅などは今のまま。寄せ方は分けたあとの音符で決め直す）
         let groups = src.groups.effective_for(&split.notes);
-        self.cymbal_kinds = split.kinds.values().any(|k| k.is_cymbal());
         let mut judge = Judge::with_groups(split.notes, self.judge.windows(), groups);
         judge.set_auto(&src.auto_lanes);
         judge.set_kinds(split.kinds);
@@ -3108,7 +3103,9 @@ mod tests {
         assert_eq!(p.note_hits.len(), 6);
         assert_eq!((wavs(&p, 2), wavs(&p, 3), wavs(&p, 4)), (1, 0, 1));
         assert_eq!(p.auto_sound_notes.len(), 2);
-        assert!(!p.has_cymbal_kinds());
+        assert!(p.has_kinds());
+        assert_eq!(p.judge.kind_at(3, DrumLane::HT), Some(SoundKind::Clap));
+        assert_eq!(p.judge.kind_at(2, DrumLane::CY), None);
         assert_eq!(p.notes_per_measure().iter().sum::<usize>(), 6);
         // 自動で鳴らす音は時刻順のまま
         assert!(p.chart_sounds.auto.windows(2).all(|w| w[0].ms <= w[1].ms));
@@ -3116,7 +3113,8 @@ mod tests {
         p.set_auto_kinds(&[SoundKind::Clap]);
         assert_eq!(p.auto_kinds, [SoundKind::Clap]);
         assert_eq!((wavs(&p, 2), wavs(&p, 3), wavs(&p, 4)), (0, 2, 0));
-        assert!(p.has_cymbal_kinds());
+        assert!(p.has_kinds());
+        assert_eq!(p.judge.kind_at(3, DrumLane::HT), None);
     }
 
     #[test]

@@ -41,6 +41,7 @@ mod input_gate;
 mod inputs;
 mod jobs;
 mod kind_board;
+mod kind_look;
 mod kit_phrase;
 mod kit_view;
 mod lag_view;
@@ -1749,6 +1750,9 @@ impl App {
         let kinds = practice.is_none().then(|| loading::KindAsk {
             ask: ask_kinds && self.config.settings.flag(settings::ASK_SOUND_KINDS),
             auto_kinds: self.config.settings.auto_kinds(),
+            look: kind_look::KindLook::from_choice(
+                self.config.settings.choice(settings::SPECIAL_NOTES),
+            ),
         });
         let label = self.songs.chart_label(&path);
         // 音が無いときも、読み込みの画面が一瞬で消えないように少しは出す
