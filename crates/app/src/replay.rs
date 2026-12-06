@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use dtx::{DrumLane, DrumNote, KindSet, NotePos, SoundKind};
+use dtx::{DrumLane, DrumNote, ExtraLanes, KindSet, NotePos, SoundKind};
 use engine::input::Articulation;
 use engine::judge::{
     BdGroup, CyGroup, FtGroup, HhGroup, Hit, HitWindows, Judge, Judgement, LaneGroups, Tally,
@@ -44,6 +44,8 @@ pub struct RecordedRules {
     pub auto: Vec<DrumLane>,
     /// 自動で鳴らした特殊な音の種類（クラップなど。この仕組みより前の記録には無く、どれも叩く音符だった）
     pub auto_kinds: Vec<SoundKind>,
+    /// 特殊な音の追加レーンに出した種類（この仕組みより前の記録と、使っていないプレイには無い）
+    pub extra_lanes: ExtraLanes,
     /// この曲の補正（ミリ秒）
     pub song_offset_ms: f64,
     /// 早すぎた GOOD と POOR を取り直す判定で遊んだ（0.15.2 から。前の版の記録には無い）
@@ -105,6 +107,16 @@ impl RecordedRules {
                 .collect(),
             _ => Vec::new(),
         };
+        let extra_lanes = match get("extra_lanes") {
+            Some(Json::Arr(a)) if a.len() == dtx::EXTRA_LANES => {
+                let value = |i: usize| match &a[i] {
+                    Json::Str(s) => Some(s.as_str()),
+                    _ => None,
+                };
+                ExtraLanes::from_values([value(0), value(1)]).unwrap_or_default()
+            }
+            _ => ExtraLanes::NONE,
+        };
         Self {
             windows: windows("windows_ms"),
             pedal_windows: windows("pedal_windows_ms"),
@@ -116,6 +128,7 @@ impl RecordedRules {
             gauge,
             auto,
             auto_kinds,
+            extra_lanes,
             song_offset_ms: get("song_offset_ms").and_then(Json::num).unwrap_or(0.0),
             retake: matches!(get("retake"), Some(Json::Bool(true))),
         }
@@ -133,6 +146,9 @@ impl RecordedRules {
         rules.gauge = self.gauge.unwrap_or_default();
         rules.auto = self.auto.clone();
         rules.auto_kinds = self.auto_kinds.clone();
+        // 追加レーンは遊んだときの並び（譜面の追加レーンも、遊んだときに使っていればここに入っている）
+        rules.extra_lanes = self.extra_lanes;
+        rules.chart_extra_lanes = false;
         rules.retake = self.retake;
         rules.metronome = false;
     }

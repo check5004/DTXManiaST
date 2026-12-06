@@ -45,6 +45,8 @@ pub fn target_label(target: Target) -> String {
     match target {
         Target::Lane(lane) => lane_label(lane).to_owned(),
         Target::Kinds(kinds) => crate::sound_kinds::set_label(kinds),
+        Target::Extra(0) => t("Extra Lane 1", "追加レーン 1").to_owned(),
+        Target::Extra(_) => t("Extra Lane 2", "追加レーン 2").to_owned(),
     }
 }
 
@@ -214,8 +216,8 @@ pub fn toggle_note(
 ) -> bool {
     let profile = profiles(config, ports).into_iter().nth(port);
     let (added, now) = match target {
-        Target::Lane(lane) => {
-            let assigned = profile.is_some_and(|p| p.note_target(note) == Some(Target::Lane(lane)));
+        Target::Lane(_) | Target::Extra(_) => {
+            let assigned = profile.is_some_and(|p| p.note_target(note) == Some(target));
             (!assigned, (!assigned).then_some(target))
         }
         Target::Kinds(kinds) => {
@@ -239,6 +241,7 @@ pub fn toggle_note(
 fn target_notes(p: &MidiProfile, target: Target) -> Vec<u8> {
     match target {
         Target::Lane(lane) => p.lane_notes().remove(&lane).unwrap_or_default(),
+        Target::Extra(i) => p.extra_notes(i),
         Target::Kinds(kinds) => p
             .notes
             .iter()
@@ -261,7 +264,7 @@ pub fn clear_lane(config: &mut Config, ports: &[PortInfo], target: Target) {
     let profiles = profiles(config, ports);
     for (port, p) in profiles.iter().enumerate() {
         let notes: Vec<(u8, String)> = match target {
-            Target::Lane(_) => target_notes(p, target)
+            Target::Lane(_) | Target::Extra(_) => target_notes(p, target)
                 .into_iter()
                 .map(|n| (n, UNASSIGNED.to_owned()))
                 .collect(),
@@ -495,6 +498,22 @@ pub fn lane_sources(config: &Config, ports: &[PortInfo]) -> BTreeMap<DrumLane, V
         });
     }
     out
+}
+
+/// 特殊な音の追加レーン `lane`（0 が 1 本目）を叩けるパッド（開いている MIDI の機器ごと）
+pub fn extra_sources(config: &Config, ports: &[PortInfo], lane: u8) -> Vec<LaneSource> {
+    ports
+        .iter()
+        .zip(profiles(config, ports))
+        .filter(|(port, _)| port.open)
+        .filter_map(|(port, p)| {
+            let notes = target_notes(&p, Target::Extra(lane));
+            (!notes.is_empty()).then(|| LaneSource {
+                source: port.name.clone(),
+                inputs: notes.iter().map(u8::to_string).collect(),
+            })
+        })
+        .collect()
 }
 
 /// 特殊な音の組 `kinds` の種類をすべて叩けるパッド（開いている MIDI の機器ごと。設定の画面の「特殊な音すべて」の行）

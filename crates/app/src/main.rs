@@ -530,6 +530,8 @@ struct App {
     last_hh_us: Option<i64>,
     /// 簡易設定を開いたときに数えた、選んでいる曲の特殊な音
     song_kinds: Vec<sound_kinds::KindCount>,
+    /// 選んでいる曲の特殊な音の扱いが、全部の曲の設定と違えば（この曲だけの扱いか、譜面の追加レーン）その扱い
+    song_places: Option<sound_kinds::KindPlaces>,
     /// 最後に LC を叩いた時刻（間違えて始めた曲から 2 回で戻る）
     last_lc_us: Option<i64>,
     /// 場面（画面と、重ねている練習メニュー・板）が変わった直後は、パッドと Esc を少しのあいだ受け付けない
@@ -837,6 +839,7 @@ impl App {
             ports_checked: Instant::now(),
             last_hh_us: None,
             song_kinds: Vec::new(),
+            song_places: None,
             last_lc_us: None,
             gate: InputGate::new(Instant::now()),
             guard: PadGuard::default(),
@@ -1749,7 +1752,9 @@ impl App {
         self.last_hh_us = None;
         let kinds = practice.is_none().then(|| loading::KindAsk {
             ask: ask_kinds && self.config.settings.flag(settings::ASK_SOUND_KINDS),
-            auto_kinds: self.config.settings.auto_kinds(),
+            global: self.config.settings.kind_places(),
+            song: self.history.song_sound_kinds(&path),
+            use_chart: self.config.settings.flag(settings::CHART_EXTRA_LANES),
             look: kind_look::KindLook::from_choice(
                 self.config.settings.choice(settings::SPECIAL_NOTES),
             ),
@@ -1790,7 +1795,7 @@ impl App {
             input_offset_ms: self.config.input_offset_ms,
             song_offset_ms: self.history.song_offset(path),
             drum_sounds: self.config.drum_sounds,
-            rules: self.rules(),
+            rules: self.song_rules(path),
             inputs: self
                 .ports()
                 .iter()
@@ -1798,6 +1803,36 @@ impl App {
                 .zip(inputs::profiles(&self.config, self.ports()))
                 .collect(),
         }
+    }
+
+    /// 譜面 `path` を遊ぶときの判定の決まり。読み込みの画面で「この曲だけ」にした特殊な音の扱いがあればそれにする
+    /// （そのときは譜面が決めた追加レーンより強い）
+    fn song_rules(&self, path: &std::path::Path) -> Rules {
+        let mut rules = self.rules();
+        let song = self.history.song_sound_kinds(path);
+        if !song.is_empty() {
+            let places =
+                sound_kinds::song_places(self.config.settings.kind_places(), &song, None, false);
+            rules.auto_kinds = places.auto_kinds();
+            rules.extra_lanes = places.extra_lanes();
+            rules.chart_extra_lanes = false;
+        }
+        rules
+    }
+
+    /// 譜面 `path` で使う特殊な音の扱い（この曲だけの扱い ＞ 譜面が決めた追加レーン `chart` ＞ 全部の曲の設定）
+    fn song_kind_places(
+        &self,
+        path: &std::path::Path,
+        chart: Option<dtx::ExtraLanes>,
+    ) -> sound_kinds::KindPlaces {
+        let v = &self.config.settings;
+        sound_kinds::song_places(
+            v.kind_places(),
+            &self.history.song_sound_kinds(path),
+            chart,
+            v.flag(settings::CHART_EXTRA_LANES),
+        )
     }
 
     /// 判定の決まり（設定の表から）
@@ -1811,6 +1846,8 @@ impl App {
                 v.auto_lanes()
             },
             auto_kinds: v.auto_kinds(),
+            extra_lanes: v.kind_places().extra_lanes(),
+            chart_extra_lanes: v.flag(settings::CHART_EXTRA_LANES),
             windows: v.hit_windows(false),
             pedal_windows: v.hit_windows(true),
             tight: v.flag(settings::TIGHT),
@@ -1942,8 +1979,15 @@ impl App {
             && let Screen::Loading(l) = &mut self.screen
             && let Some(mut p) = l.play.take()
         {
-            // 読み込みの画面で選び直した特殊な音の扱いにする（変えていなければ何もしない）
-            p.set_auto_kinds(&self.config.settings.auto_kinds());
+            // 読み込みの画面の板で選んだ扱いか、この曲で使う扱いにする（変えていなければ何もしない）
+            let chosen = l.chosen.take();
+            let places = match chosen {
+                Some(c) => {
+                    sound_kinds::song_places(self.config.settings.kind_places(), &c, None, false)
+                }
+                None => self.song_kind_places(&p.path, p.chart_extra_lanes),
+            };
+            p.set_kind_places(&places.auto_kinds(), places.extra_lanes());
             self.enter_play(*p);
         }
     }
@@ -3056,6 +3100,7 @@ impl App {
         );
         info.song = self.songs.selected_chart().is_some();
         info.song_kinds = &self.song_kinds;
+        info.song_places = self.song_places;
         info.timing = self.timing.as_ref().map(SongTiming::info);
         if let Screen::Play(p, _) = &self.screen {
             info.play = Some(play_pos(p));
@@ -3118,14 +3163,19 @@ impl App {
         let chart = self.songs.selected_chart();
         self.load_timing(chart.as_deref());
         // この曲の特殊な音（「この曲の特殊な音」の行）。譜面を読んで数えるだけなのですぐ終わる
-        self.song_kinds = chart
+        let (counts, lanes) = chart
             .as_deref()
             .and_then(|p| {
-                sound_kinds::count(p)
+                sound_kinds::count_song(p)
                     .inspect_err(|e| log::warn!("cannot count special sounds: {e:#}"))
                     .ok()
             })
             .unwrap_or_default();
+        self.song_kinds = counts;
+        self.song_places = chart.as_deref().and_then(|p| {
+            let places = self.song_kind_places(p, lanes);
+            (places != self.config.settings.kind_places()).then_some(places)
+        });
         // 起動したあとで音源をつないでいれば、ここで見つけてキットの名前を読む
         self.kits.check();
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Quick)));
@@ -4355,11 +4405,19 @@ impl App {
             Some(BoardResult::Changed) => self.sfx.play(Se::Change),
             Some(BoardResult::Start(choice)) => {
                 self.sfx.play(Se::Decide);
-                let v = &mut self.config.settings;
-                for (kind, auto) in choice.kinds {
-                    v.set_auto_kind(kind, auto);
+                // 「この曲だけ」なら曲の記録に、そうでなければ全部の曲の設定に残す（曲だけの扱いは消す）
+                let path = l.path().to_owned();
+                if choice.this_song {
+                    self.history.set_song_sound_kinds(&path, &choice.kinds);
+                } else {
+                    self.history.set_song_sound_kinds(&path, &[]);
+                    for &(kind, place) in &choice.kinds {
+                        self.config.settings.set_kind_place(kind, place);
+                    }
                 }
-                v.set_raw(settings::ASK_SOUND_KINDS, i64::from(choice.ask));
+                self.config
+                    .settings
+                    .set_raw(settings::ASK_SOUND_KINDS, i64::from(choice.ask));
                 self.config.save();
                 self.track_scene();
             }
@@ -5167,6 +5225,7 @@ impl App {
                     );
                     info.song = self.songs.selected_chart().is_some();
                     info.song_kinds = &self.song_kinds;
+                    info.song_places = self.song_places;
                     info.timing = self.timing.as_ref().map(SongTiming::info);
                     info.kit = kit_info;
                     let rows = config_view::rows(q.page(), &info);
@@ -5303,6 +5362,7 @@ fn config_info<'a>(
         lanes: inputs::lane_sources(config, ports),
         kinds: inputs::kind_sources(config, ports),
         all_kinds: inputs::kind_set_sources(config, ports, dtx::KindSet::ALL),
+        extras: [0, 1].map(|i| inputs::extra_sources(config, ports, i)),
         devices,
         scanning: songs.scanning(),
         song_count: songs.library.songs,
@@ -5315,6 +5375,7 @@ fn config_info<'a>(
         update: updater.view(),
         check: None,
         song_kinds: &[],
+        song_places: None,
     }
 }
 

@@ -1,0 +1,14 @@
+{
+  "title": "追加レーン",
+  "notes": [
+    { "ms": 2000, "lane": "CY", "measure": 1, "pos": "0" },
+    { "ms": 2500, "lane": "LC", "measure": 1, "pos": "1/4" },
+    { "ms": 3000, "lane": "RD", "measure": 1, "pos": "1/2" }
+  ],
+  "sound_kinds": [
+    { "wav": "01", "lane": "CY", "kind": "splash" },
+    { "wav": "02", "lane": "LC", "kind": "china" },
+    { "wav": "03", "lane": "RD", "kind": "cowbell" }
+  ],
+  "extra_lanes": [["splash", "china"], ["cowbell", "clap"]]
+}

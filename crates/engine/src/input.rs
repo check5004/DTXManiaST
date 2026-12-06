@@ -362,6 +362,9 @@ pub struct NoteMapping {
     /// そのパッドは、この組の種類の音符だけをどのレーンでも取る（[`Target::Kinds`]）。
     /// 追加のパッド 1 枚に、スプラッシュもカウベルもまとめて割り当てられる
     pub kinds: KindSet,
+    /// 特殊な音の追加レーン（0 が 1 本目）のパッドとして割り当てた（[`Target::Extra`]）。
+    /// 叩くと、その曲でそのレーンに出している種類の音符を取る
+    pub extra: Option<u8>,
 }
 
 /// 割り当て先: 譜面のレーンか、ドラムのレーンに無い音の種類（スプラッシュに使う追加のシンバルなど）
@@ -370,7 +373,12 @@ pub enum Target {
     Lane(DrumLane),
     /// ドラムのレーンに無い音の種類。1 つか、いくつも（追加のパッド 1 枚で、スプラッシュもカウベルも叩くとき）
     Kinds(KindSet),
+    /// 特殊な音の追加レーン（0 が 1 本目）。どの種類を取るかは曲ごとに決まる（その曲でそのレーンに出す種類）
+    Extra(u8),
 }
+
+/// 特殊な音の追加レーンの数（[`Target::Extra`]）
+pub const EXTRA_TARGETS: u8 = 2;
 
 impl Target {
     /// 種類 1 つ
@@ -378,16 +386,25 @@ impl Target {
         Self::Kinds(KindSet::one(kind))
     }
 
-    /// 設定のファイルに書く名前（レーンは `HH`、種類は `splash`、いくつもなら `splash+cowbell`）
+    /// 設定のファイルに書く名前（レーンは `HH`、種類は `splash`、いくつもなら `splash+cowbell`、
+    /// 追加レーンは `extra1`・`extra2`）
     pub fn name(self) -> String {
         match self {
             Self::Lane(l) => l.name().to_owned(),
             Self::Kinds(k) => k.key(),
+            Self::Extra(i) => format!("extra{}", i + 1),
         }
     }
 
     /// [`Target::name`] の逆
     pub fn from_name(name: &str) -> Option<Self> {
+        if let Some(n) = name.strip_prefix("extra") {
+            return n
+                .parse::<u8>()
+                .ok()
+                .filter(|n| (1..=EXTRA_TARGETS).contains(n))
+                .map(|n| Self::Extra(n - 1));
+        }
         DrumLane::from_name(name)
             .map(Self::Lane)
             .or_else(|| KindSet::from_key(name).map(Self::Kinds))
@@ -433,6 +450,7 @@ impl MidiProfile {
                     hh_open: z.hh != Hh::Closed,
                     hh_half: z.hh == Hh::Half,
                     kinds: KindSet::EMPTY,
+                    extra: None,
                 },
             );
         }
@@ -492,6 +510,7 @@ impl MidiProfile {
                     hh_open,
                     hh_half: false,
                     kinds: KindSet::EMPTY,
+                    extra: None,
                 },
             );
         }
@@ -538,6 +557,7 @@ impl MidiProfile {
                     hh_open,
                     hh_half: false,
                     kinds: KindSet::EMPTY,
+                    extra: None,
                 },
             );
         }
@@ -551,6 +571,7 @@ impl MidiProfile {
             match target {
                 Some(Target::Lane(lane)) => self.apply_lanes(&[(note, lane)]),
                 Some(Target::Kinds(kinds)) => self.apply_kinds(note, kinds),
+                Some(Target::Extra(i)) => self.apply_extra(note, i),
                 None => self.unassign([note]),
             }
         }
@@ -572,8 +593,33 @@ impl MidiProfile {
                 hh_open: false,
                 hh_half: false,
                 kinds,
+                extra: None,
             },
         );
+    }
+
+    /// ノートを、特殊な音の追加レーン `lane`（0 が 1 本目）のパッドにする。前の割り当ては消す
+    pub fn apply_extra(&mut self, note: u8, lane: u8) {
+        self.notes.insert(
+            note,
+            NoteMapping {
+                pad: Pad::Aux,
+                articulation: Articulation::Head,
+                hh_open: false,
+                hh_half: false,
+                kinds: KindSet::EMPTY,
+                extra: Some(lane),
+            },
+        );
+    }
+
+    /// 追加レーン `lane` のパッドにしたノート番号（設定の画面に出す）
+    pub fn extra_notes(&self, lane: u8) -> Vec<u8> {
+        self.notes
+            .iter()
+            .filter(|(_, m)| m.extra == Some(lane))
+            .map(|(&n, _)| n)
+            .collect()
     }
 
     /// 種類ごとのノート番号（設定の画面に出す）
@@ -597,10 +643,12 @@ impl MidiProfile {
     /// ノートの割り当て先（レーンか、スプラッシュなどの特殊な音）。割り当てが無ければ `None`
     pub fn note_target(&self, note: u8) -> Option<Target> {
         let kinds = self.note_kinds(note);
-        if kinds.is_empty() {
-            self.note_lane(note).map(Target::Lane)
-        } else {
-            Some(Target::Kinds(kinds))
+        if !kinds.is_empty() {
+            return Some(Target::Kinds(kinds));
+        }
+        match self.notes.get(&note).and_then(|m| m.extra) {
+            Some(i) => Some(Target::Extra(i)),
+            None => self.note_lane(note).map(Target::Lane),
         }
     }
 
@@ -612,7 +660,7 @@ impl MidiProfile {
     /// ノートのレーン（割り当てが無いか、レーンの無いパッドなら `None`）。ハイハットはノートの開閉で決める
     pub fn note_lane(&self, note: u8) -> Option<DrumLane> {
         let m = self.notes.get(&note)?;
-        if !m.kinds.is_empty() {
+        if !m.kinds.is_empty() || m.extra.is_some() {
             return None;
         }
         match m.pad {
@@ -661,6 +709,8 @@ pub enum InputEvent {
         lane: Option<DrumLane>,
         /// ドラムのレーンに無い音の種類のパッド（[`Target::Kinds`]）なら、その種類（ほかは空）
         kinds: KindSet,
+        /// 特殊な音の追加レーンのパッド（[`Target::Extra`]）なら、そのレーン（0 が 1 本目）
+        extra: Option<u8>,
         pad: Pad,
         articulation: Articulation,
         velocity: u8,
@@ -803,12 +853,13 @@ impl Normalizer {
                 self.last_hit_us.insert(m.pad, host_us);
                 Some(InputEvent::Hit {
                     host_us,
-                    lane: if m.kinds.is_empty() {
+                    lane: if m.kinds.is_empty() && m.extra.is_none() {
                         self.lane_for(m)
                     } else {
                         None
                     },
                     kinds: m.kinds,
+                    extra: m.extra,
                     pad: m.pad,
                     articulation: m.articulation,
                     velocity,
@@ -1228,6 +1279,7 @@ mod tests {
                 hh_open: true,
                 hh_half: true,
                 kinds: KindSet::EMPTY,
+                extra: None,
             },
         );
         let mut n = Normalizer::new(p);
@@ -1322,6 +1374,19 @@ mod tests {
             BTreeMap::from([(Splash, vec![55]), (Cowbell, vec![55])])
         );
         assert_eq!(Target::Kinds(both).name(), "splash+cowbell");
+        // 追加レーンのパッド
+        assert_eq!(Target::Extra(1).name(), "extra2");
+        assert_eq!(Target::from_name("extra1"), Some(Target::Extra(0)));
+        assert_eq!(Target::from_name("extra3"), None);
+        p.apply_overrides(&[(56, Target::from_name("extra2"))]);
+        assert_eq!(p.note_target(56), Some(Target::Extra(1)));
+        assert_eq!(p.note_lane(56), None);
+        assert_eq!(p.extra_notes(1), vec![56]);
+        let mut n = Normalizer::new(p.clone());
+        let Some(InputEvent::Hit { lane, extra, .. }) = n.feed(on(56, 100), 0) else {
+            panic!()
+        };
+        assert_eq!((lane, extra), (None, Some(1)));
         let Some(InputEvent::Hit { lane, kinds, .. }) =
             Normalizer::new(p.clone()).feed(on(55, 90), 0)
         else {

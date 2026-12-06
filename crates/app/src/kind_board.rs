@@ -3,7 +3,8 @@
 //! から「A 読み込みの画面」を選んだ）。曲を読みながら選べるので、待つ時間は増えない。
 //!
 //! 板にはその曲にある種類だけを、数と置かれたレーン付きで並べる。最初は「この設定で始める」を選んだ状態にして、
-//! 変えなければ CY を 1 回叩くだけで始まる。選んだ扱いは種類ごとに覚えて、ほかの曲でも使う。
+//! 変えなければ CY を 1 回叩くだけで始まる。扱いは 叩く・追加レーン 1・追加レーン 2・自動 の 4 つ
+//! （追加レーンは 2026-12-06 から）。選んだ扱いは種類ごとに覚えてほかの曲でも使うか、「この曲だけ」ならこの譜面だけに使う。
 
 use egui::Color32;
 use i18n::t;
@@ -13,7 +14,7 @@ use crate::kind_look::{self, KindLook};
 use crate::settings_ui::{
     self as ui, DIM, MAGENTA, MUTED, ORANGE, PANEL_LINE, STRONG, TEXT, bold, glow, plain,
 };
-use crate::sound_kinds::{self, KindCount};
+use crate::sound_kinds::{self, KindCount, KindPlace, KindPlaces};
 use dtx::{DrumLane, SoundKind};
 
 /// 板の左と幅（読み込みの画面の右。曲名とアーティストはその左に収める）
@@ -47,8 +48,10 @@ pub enum BoardResult {
 /// 板で選んだもの
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
-    /// この曲にある種類と、自動で鳴らすか
-    pub kinds: Vec<(SoundKind, bool)>,
+    /// この曲にある種類と、その扱い
+    pub kinds: Vec<(SoundKind, KindPlace)>,
+    /// この曲だけに使う（OFF なら全部の曲の設定にする）
+    pub this_song: bool,
     /// 次からも曲を始める前に聞くか
     pub ask: bool,
 }
@@ -57,34 +60,44 @@ pub struct Choice {
 #[derive(Debug, Clone)]
 pub struct KindBoard {
     counts: Vec<KindCount>,
-    /// `counts` の種類ごとに、自動で鳴らすか
-    auto: Vec<bool>,
+    /// `counts` の種類ごとの扱い
+    places: Vec<KindPlace>,
+    /// この曲だけに使う
+    this_song: bool,
+    /// 譜面が追加レーンを決めている（説明に出す）
+    chart_lanes: bool,
     /// 次からは聞かずにこの設定で始める
     dont_ask: bool,
-    /// 選んでいる行（種類の行、「次からは聞かずに」、「この設定で始める」の順）
+    /// 選んでいる行（種類の行、「この曲だけ」、「次からは聞かずに」、「この設定で始める」の順）
     cursor: usize,
     /// 特殊な音の音符の見た目の設定（行の左に、演奏の画面と同じ音符の絵を出す）
     look: KindLook,
 }
 
+/// 板を開くときの今の扱い
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardStart {
+    /// この曲で使う扱い（この曲だけの扱い・譜面の追加レーン・全部の曲の設定から決めたもの）
+    pub places: KindPlaces,
+    /// 「この曲だけ」を ON で始める
+    pub this_song: bool,
+    /// 譜面が追加レーンを決めている
+    pub chart_lanes: bool,
+    /// 今の「曲を始める前に聞く」
+    pub ask: bool,
+}
+
 impl KindBoard {
-    /// `counts` はこの曲にある種類、`auto_kinds` は今の設定で自動にしている種類、`ask` は今の「曲を始める前に聞く」、
-    /// `look` は設定の特殊な音の音符の見た目
-    pub fn new(
-        counts: Vec<KindCount>,
-        auto_kinds: &[SoundKind],
-        ask: bool,
-        look: KindLook,
-    ) -> Self {
-        let auto = counts
-            .iter()
-            .map(|c| auto_kinds.contains(&c.kind))
-            .collect();
-        let cursor = counts.len() + 1;
+    /// `counts` はこの曲にある種類、`start` は今の扱い、`look` は設定の特殊な音の音符の見た目
+    pub fn new(counts: Vec<KindCount>, start: BoardStart, look: KindLook) -> Self {
+        let places = counts.iter().map(|c| start.places.get(c.kind)).collect();
+        let cursor = counts.len() + 2;
         Self {
             counts,
-            auto,
-            dont_ask: !ask,
+            places,
+            this_song: start.this_song,
+            chart_lanes: start.chart_lanes,
+            dont_ask: !start.ask,
             cursor,
             look,
         }
@@ -96,15 +109,19 @@ impl KindBoard {
     }
 
     fn rows(&self) -> usize {
-        self.counts.len() + 2
+        self.counts.len() + 3
     }
 
-    fn dont_ask_row(&self) -> usize {
+    fn this_song_row(&self) -> usize {
         self.counts.len()
     }
 
-    fn start_row(&self) -> usize {
+    fn dont_ask_row(&self) -> usize {
         self.counts.len() + 1
+    }
+
+    fn start_row(&self) -> usize {
+        self.counts.len() + 2
     }
 
     /// 選んだもの
@@ -113,9 +130,10 @@ impl KindBoard {
             kinds: self
                 .counts
                 .iter()
-                .zip(&self.auto)
-                .map(|(c, &a)| (c.kind, a))
+                .zip(&self.places)
+                .map(|(c, &p)| (c.kind, p))
                 .collect(),
+            this_song: self.this_song,
             ask: !self.dont_ask,
         }
     }
@@ -137,13 +155,18 @@ impl KindBoard {
             _ if row == self.start_row() => {
                 (input == BoardInput::Decide).then(|| BoardResult::Start(self.choice()))
             }
+            _ if row == self.this_song_row() => {
+                self.this_song = !self.this_song;
+                Some(BoardResult::Changed)
+            }
             _ if row == self.dont_ask_row() => {
                 self.dont_ask = !self.dont_ask;
                 Some(BoardResult::Changed)
             }
             _ => {
-                let a = self.auto.get_mut(row)?;
-                *a = !*a;
+                // 右（FT）・決める（CY・RD）で 叩く → 追加レーン 1 → 追加レーン 2 → 自動 の順、左（SD）で戻る
+                let p = self.places.get_mut(row)?;
+                *p = p.step(if input == BoardInput::Left { -1 } else { 1 });
                 Some(BoardResult::Changed)
             }
         }
@@ -159,7 +182,7 @@ impl KindBoard {
         let inner = x + 18.0;
         let right = x + W - 18.0;
         let row_h = self.kind_row_h();
-        let main_h = 74.0 + row_h * self.counts.len() as f32 + 14.0 + 42.0 + 58.0;
+        let main_h = 74.0 + row_h * self.counts.len() as f32 + 14.0 + 42.0 + 42.0 + 58.0;
         ui::pick_panel(c, x, TOP, W, main_h);
         ui::text(
             c,
@@ -173,22 +196,29 @@ impl KindBoard {
         ui::text(
             c,
             g,
-            t(
-                "Play them yourself, or let them play automatically?",
-                "叩くか、自動で鳴らすかを選んでください",
-            ),
+            if self.chart_lanes {
+                t(
+                    "This song sets its own extra lanes. Change them here if you like.",
+                    "この曲は譜面で追加レーンが決めてあります。ここで変えることもできます",
+                )
+            } else {
+                t(
+                    "Play them, show them in an extra lane, or play them automatically?",
+                    "叩くか、追加レーンに出すか、自動で鳴らすかを選んでください",
+                )
+            },
             inner + 4.0,
             TOP + 42.0,
             &plain(13.0, DIM),
             W - 40.0,
         );
         let mut y = TOP + 70.0;
-        for (i, (count, &auto)) in self.counts.iter().zip(&self.auto).enumerate() {
+        for (i, (count, &place)) in self.counts.iter().zip(&self.places).enumerate() {
             let sel = self.cursor == i;
             if sel {
                 ui::selection(c, inner - 8.0, y, right - inner + 16.0, row_h - 6.0, 1.0);
             }
-            note_icon(c, g, self.look, count, auto, inner, y + 16.0);
+            note_icon(c, g, self.look, count, place, inner, y + 16.0);
             let name_x = inner + ICON_W + 8.0;
             let name_w = ui::text(
                 c,
@@ -206,14 +236,15 @@ impl KindBoard {
                 name_x + 8.0 + name_w,
                 y + 10.0,
                 &plain(12.0, MUTED),
-                right - 110.0 - (name_x + 8.0 + name_w),
+                right - VALUE_W - 30.0 - (name_x + 8.0 + name_w),
             );
-            value(c, g, right, y + 5.0, sound_kinds::how(auto), !auto, sel);
+            let strong = place != KindPlace::Auto;
+            value(c, g, right, y + 5.0, place.label(), strong, sel);
             if row_h > 50.0 {
                 ui::text(
                     c,
                     g,
-                    how_short(count.kind, auto),
+                    how_short(count.kind, place),
                     name_x,
                     y + 31.0,
                     &plain(12.0, DIM),
@@ -224,6 +255,22 @@ impl KindBoard {
         }
         c.fill(inner, y + 4.0, right - inner, 1.0, PANEL_LINE);
         y += 14.0;
+        let sel = self.cursor == self.this_song_row();
+        if sel {
+            ui::selection(c, inner - 8.0, y, right - inner + 16.0, 36.0, 1.0);
+        }
+        ui::text(
+            c,
+            g,
+            t("Only for This Song", "この曲だけに使う"),
+            inner + 4.0,
+            y + 8.0,
+            &plain(15.0, TEXT),
+            right - inner - 110.0,
+        );
+        let on_off = if self.this_song { "ON" } else { "OFF" };
+        value(c, g, right, y + 8.0, on_off, false, sel);
+        y += 42.0;
         let sel = self.cursor == self.dont_ask_row();
         if sel {
             ui::selection(c, inner - 8.0, y, right - inner + 16.0, 36.0, 1.0);
@@ -301,12 +348,29 @@ impl KindBoard {
     fn help(&self) -> (&'static str, String) {
         let row = self.cursor;
         if row == self.start_row() {
-            let body = t(
-                "You can change these later in Settings > Auto & Grouping > Special Sounds.",
-                "あとで 設定 ＞ 自動・叩き分け ＞ 特殊な音 でも変えられます。",
-            )
+            let body = if self.this_song {
+                t(
+                    "These settings are used only for this song. Other songs keep the settings in Settings > Auto & Grouping > Special Sounds.",
+                    "この曲だけに使います。ほかの曲は 設定 ＞ 自動・叩き分け ＞ 特殊な音 のままです。",
+                )
+            } else {
+                t(
+                    "These settings are used for all songs. You can change them later in Settings > Auto & Grouping > Special Sounds.",
+                    "全部の曲で使います。あとで 設定 ＞ 自動・叩き分け ＞ 特殊な音 でも変えられます。",
+                )
+            }
             .to_owned();
             return (t("Start with These Settings", "この設定で始める"), body);
+        }
+        if row == self.this_song_row() {
+            return (
+                t("Only for This Song", "この曲だけに使う"),
+                t(
+                    "ON: what you choose here is kept for this song only. OFF: it becomes the setting for all songs.",
+                    "ON: ここで選んだ扱いを、この曲だけに覚えます。OFF: 全部の曲の設定にします。",
+                )
+                .to_owned(),
+            );
         }
         if row == self.dont_ask_row() {
             return (
@@ -318,13 +382,16 @@ impl KindBoard {
                 .to_owned(),
             );
         }
-        let (count, auto) = (&self.counts[row], self.auto[row]);
+        let (count, place) = (&self.counts[row], self.places[row]);
         (
             sound_kinds::label(count.kind),
-            how_long(count.kind, auto).to_owned(),
+            how_long(count.kind, place).to_owned(),
         )
     }
 }
+
+/// 行の右の値の一番広い幅（「追加レーン 1」が入る）
+const VALUE_W: f32 = 104.0;
 
 /// 行の右の値（◂ 叩く ▸）。`strong` は叩くの緑
 fn value(c: &Canvas, g: &mut Gfx, right: f32, y: f32, s: &str, strong: bool, sel: bool) {
@@ -335,25 +402,29 @@ fn value(c: &Canvas, g: &mut Gfx, right: f32, y: f32, s: &str, strong: bool, sel
     } else {
         bold(16.0, TEXT)
     };
-    let w = ui::text_width(g, s, &style).min(80.0);
+    let w = ui::text_width(g, s, &style).min(VALUE_W);
     let arrow = if sel { ORANGE } else { MUTED };
     ui::triangle(c, right - 4.0, y + 10.0, 8.0, 1, arrow);
-    ui::text_right(c, g, s, right - 14.0, y, &style, 80.0);
+    ui::text_right(c, g, s, right - 14.0, y, &style, VALUE_W);
     ui::triangle(c, right - 24.0 - w, y + 10.0, 8.0, -1, arrow);
 }
 
 /// 行の中に出す、扱いの短い説明
-fn how_short(kind: SoundKind, auto: bool) -> &'static str {
-    match (auto, kind.is_cymbal()) {
-        (true, _) => t(
+fn how_short(kind: SoundKind, place: KindPlace) -> &'static str {
+    match (place, kind.is_cymbal()) {
+        (KindPlace::Auto, _) => t(
             "Plays by itself and doesn't count",
             "自動で鳴らす（判定に入れない）",
         ),
-        (false, true) => t(
+        (KindPlace::Lane(_), _) => t(
+            "Shown in its own lane on the edge",
+            "端の追加レーンに出して叩く",
+        ),
+        (KindPlace::Play, true) => t(
             "Hit it on an extra cymbal or its lane's pad",
             "追加のシンバルか、置かれたレーンのパッドで",
         ),
-        (false, false) => t(
+        (KindPlace::Play, false) => t(
             "Hit it on its lane's pad or an assigned pad",
             "置かれたレーンのパッドか、割り当てたパッドで",
         ),
@@ -361,19 +432,23 @@ fn how_short(kind: SoundKind, auto: bool) -> &'static str {
 }
 
 /// 板の下に出す、扱いの説明
-fn how_long(kind: SoundKind, auto: bool) -> &'static str {
-    match (auto, kind.is_cymbal()) {
-        (true, _) => t(
-            "Auto: the sound plays by itself and doesn't count toward your score. Change it with CY or RD.",
-            "自動: 音だけ自動で鳴らし、判定に入れません。CY か RD で切り替えます。",
+fn how_long(kind: SoundKind, place: KindPlace) -> &'static str {
+    match (place, kind.is_cymbal()) {
+        (KindPlace::Auto, _) => t(
+            "Auto: the sound plays by itself and doesn't count toward your score. Change it with CY or RD (SD goes back).",
+            "自動: 音だけ自動で鳴らし、判定に入れません。CY か RD で切り替えます（SD で 1 つ戻ります）。",
         ),
-        (false, true) => t(
-            "Play: hit them on an extra cymbal assigned to this sound in Input, or on the pad of their lane. Change it with CY or RD.",
-            "叩く: 入力でこの音に割り当てた追加のシンバルか、置かれたレーンのパッドで叩きます。CY か RD で切り替えます。",
+        (KindPlace::Lane(_), _) => t(
+            "Extra lane: the notes get their own lane on the edge of the screen. Hit them on a pad assigned to this sound or to the extra lane in Input, or on the pad of the lane they came from. Change it with CY or RD (SD goes back).",
+            "追加レーン: 音符を画面の端の追加レーンに出します。入力でこの音か追加レーンに割り当てたパッド、または元のレーンのパッドで叩きます。CY か RD で切り替えます（SD で 1 つ戻ります）。",
         ),
-        (false, false) => t(
-            "Play: hit them on the pad of their lane, or on a pad assigned to this sound in Input. Change it with CY or RD.",
-            "叩く: 置かれたレーンのパッドか、入力でこの音に割り当てたパッドで叩きます。CY か RD で切り替えます。",
+        (KindPlace::Play, true) => t(
+            "Play: hit them on an extra cymbal assigned to this sound in Input, or on the pad of their lane. Change it with CY or RD (SD goes back).",
+            "叩く: 入力でこの音に割り当てた追加のシンバルか、置かれたレーンのパッドで叩きます。CY か RD で切り替えます（SD で 1 つ戻ります）。",
+        ),
+        (KindPlace::Play, false) => t(
+            "Play: hit them on the pad of their lane, or on a pad assigned to this sound in Input. Change it with CY or RD (SD goes back).",
+            "叩く: 置かれたレーンのパッドか、入力でこの音に割り当てたパッドで叩きます。CY か RD で切り替えます（SD で 1 つ戻ります）。",
         ),
     }
 }
@@ -383,10 +458,23 @@ const ICON_SCALE: f32 = 0.8;
 const ICON_W: f32 = 74.0 * ICON_SCALE;
 
 /// 種類 `count` の音符を、演奏の画面と同じ絵で小さく描く（左の `x` から幅 [`ICON_W`]、真ん中の高さ `cy`）。
-/// 一番多いレーンのチップから作る。自動で鳴らす種類は薄く（叩かない音符と分かるように）
-fn note_icon(c: &Canvas, g: &Gfx, look: KindLook, count: &KindCount, auto: bool, x: f32, cy: f32) {
-    let lane = count.lanes.first().copied().unwrap_or(DrumLane::CY);
-    let (sx, w) = kind_look::lane_src(lane);
+/// 一番多いレーンのチップから作る（追加レーンに出すなら追加レーンのチップ）。
+/// 自動で鳴らす種類は薄く（叩かない音符と分かるように）
+fn note_icon(
+    c: &Canvas,
+    g: &Gfx,
+    look: KindLook,
+    count: &KindCount,
+    place: KindPlace,
+    x: f32,
+    cy: f32,
+) {
+    let auto = place == KindPlace::Auto;
+    let (sx, w) = if matches!(place, KindPlace::Lane(_)) {
+        kind_look::extra_lane_src()
+    } else {
+        kind_look::lane_src(count.lanes.first().copied().unwrap_or(DrumLane::CY))
+    };
     let (tex, top) = match look.row(count.kind) {
         Some(top) => (crate::play_view::kind_tex(g), top),
         None => (g.skin.tex("Graphics/7_chips_drums.png"), 0.0),
@@ -442,14 +530,32 @@ mod tests {
         ]
     }
 
+    fn start(places: &[(SoundKind, KindPlace)], this_song: bool) -> BoardStart {
+        let mut p = KindPlaces::default();
+        for &(k, place) in places {
+            p.set(k, place);
+        }
+        BoardStart {
+            places: p,
+            this_song,
+            chart_lanes: false,
+            ask: true,
+        }
+    }
+
     #[test]
     fn starting_right_away_keeps_the_settings() {
         // 最初は「この設定で始める」を選んでいて、CY 1 回で始まる
-        let mut b = KindBoard::new(counts(), &[SoundKind::Clap], true, KindLook::Both);
+        let s = start(&[(SoundKind::Clap, KindPlace::Auto)], false);
+        let mut b = KindBoard::new(counts(), s, KindLook::Both);
         assert_eq!(
             b.input(BoardInput::Decide),
             Some(BoardResult::Start(Choice {
-                kinds: vec![(SoundKind::China, false), (SoundKind::Clap, true)],
+                kinds: vec![
+                    (SoundKind::China, KindPlace::Play),
+                    (SoundKind::Clap, KindPlace::Auto)
+                ],
+                this_song: false,
                 ask: true,
             }))
         );
@@ -457,18 +563,22 @@ mod tests {
 
     #[test]
     fn rows_are_changed_with_the_pads() {
-        let mut b = KindBoard::new(counts(), &[], true, KindLook::Both);
-        // 上へ 2 つでクラップ、切り替えて自動に
-        assert_eq!(b.input(BoardInput::Up), Some(BoardResult::Moved));
-        assert_eq!(b.input(BoardInput::Up), Some(BoardResult::Moved));
-        assert_eq!(b.input(BoardInput::Decide), Some(BoardResult::Changed));
-        // 一番上より上へは動かない
-        assert_eq!(b.input(BoardInput::Up), Some(BoardResult::Moved));
-        assert_eq!(b.input(BoardInput::Up), None);
-        // 「次からは聞かずに」を ON にして始める
-        for _ in 0..2 {
-            b.input(BoardInput::Down);
+        let mut b = KindBoard::new(counts(), start(&[], false), KindLook::Both);
+        // 上へ 4 つでチャイナ。右で追加レーン 1、もう一度で追加レーン 2、左で 1 に戻す
+        for _ in 0..4 {
+            assert_eq!(b.input(BoardInput::Up), Some(BoardResult::Moved));
         }
+        assert_eq!(b.input(BoardInput::Up), None);
+        assert_eq!(b.input(BoardInput::Right), Some(BoardResult::Changed));
+        assert_eq!(b.input(BoardInput::Decide), Some(BoardResult::Changed));
+        assert_eq!(b.input(BoardInput::Left), Some(BoardResult::Changed));
+        // クラップは左で自動に（叩くから戻ると端で回る）
+        b.input(BoardInput::Down);
+        assert_eq!(b.input(BoardInput::Left), Some(BoardResult::Changed));
+        // 「この曲だけ」と「次からは聞かずに」を ON にして始める
+        b.input(BoardInput::Down);
+        assert_eq!(b.input(BoardInput::Right), Some(BoardResult::Changed));
+        b.input(BoardInput::Down);
         assert_eq!(b.input(BoardInput::Right), Some(BoardResult::Changed));
         b.input(BoardInput::Down);
         assert_eq!(b.input(BoardInput::Down), None);
@@ -477,7 +587,11 @@ mod tests {
         assert_eq!(
             b.input(BoardInput::Decide),
             Some(BoardResult::Start(Choice {
-                kinds: vec![(SoundKind::China, false), (SoundKind::Clap, true)],
+                kinds: vec![
+                    (SoundKind::China, KindPlace::Lane(0)),
+                    (SoundKind::Clap, KindPlace::Auto)
+                ],
+                this_song: true,
                 ask: false,
             }))
         );

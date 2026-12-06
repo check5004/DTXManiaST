@@ -6,8 +6,163 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use dtx::{DrumLane, KindSet, SoundKind, TempoMap};
+use dtx::{DrumLane, EXTRA_LANES, ExtraLanes, KindSet, SoundKind, TempoMap};
 use i18n::{t, tf};
+
+/// 特殊な音の種類の扱い（設定の選択肢と同じ並び）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum KindPlace {
+    /// 置かれたレーンで叩く
+    #[default]
+    Play,
+    /// 追加レーン（0 が 1 本目）に出して叩く
+    Lane(usize),
+    /// 自動で鳴らし、判定に入れない
+    Auto,
+}
+
+impl KindPlace {
+    /// 設定の選択肢の番号から
+    pub fn from_index(i: usize) -> Self {
+        match i {
+            1 => Self::Lane(0),
+            2 => Self::Lane(1),
+            3 => Self::Auto,
+            _ => Self::Play,
+        }
+    }
+
+    /// 設定の選択肢の番号
+    pub fn index(self) -> usize {
+        match self {
+            Self::Play => 0,
+            Self::Lane(i) => 1 + i.min(EXTRA_LANES - 1),
+            Self::Auto => 3,
+        }
+    }
+
+    /// 選択肢をひとつ進める（`step` が負なら戻す。端で回る）
+    pub fn step(self, step: i32) -> Self {
+        Self::from_index((self.index() as i32 + step).rem_euclid(4) as usize)
+    }
+
+    /// 記録に書く名前（一度出したら変えない）
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Play => "play",
+            Self::Lane(0) => "lane1",
+            Self::Lane(_) => "lane2",
+            Self::Auto => "auto",
+        }
+    }
+
+    /// [`KindPlace::key`] の逆
+    pub fn from_key(key: &str) -> Option<Self> {
+        (0..4).map(Self::from_index).find(|p| p.key() == key)
+    }
+
+    /// 画面に出す名前（叩く・追加レーン 1・追加レーン 2・自動）
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Play => t("Play", "叩く"),
+            Self::Lane(0) => t("Extra 1", "追加レーン 1"),
+            Self::Lane(_) => t("Extra 2", "追加レーン 2"),
+            Self::Auto => t("Auto", "自動"),
+        }
+    }
+}
+
+/// この曲だけの扱い（記録に残す）を文字にする: `splash=lane1,clap=auto`
+pub fn encode_song_places(kinds: &[(SoundKind, KindPlace)]) -> String {
+    kinds
+        .iter()
+        .map(|(k, p)| format!("{}={}", k.key(), p.key()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// [`encode_song_places`] の逆（読めない所は飛ばす）
+pub fn decode_song_places(s: &str) -> Vec<(SoundKind, KindPlace)> {
+    s.split(',')
+        .filter_map(|part| {
+            let (k, p) = part.split_once('=')?;
+            Some((
+                SoundKind::from_key(k.trim())?,
+                KindPlace::from_key(p.trim())?,
+            ))
+        })
+        .collect()
+}
+
+/// この曲で使う扱い。この曲だけの扱い `song` があればそれ（無い種類は全部の曲の設定 `global`）、
+/// 無ければ、譜面が決めた追加レーン `chart` を使う設定（`use_chart`）ならそれ、どちらも無ければ `global`
+pub fn song_places(
+    global: KindPlaces,
+    song: &[(SoundKind, KindPlace)],
+    chart: Option<ExtraLanes>,
+    use_chart: bool,
+) -> KindPlaces {
+    if !song.is_empty() {
+        let mut out = global;
+        for &(k, p) in song {
+            out.set(k, p);
+        }
+        return out;
+    }
+    match chart {
+        Some(c) if use_chart => global.with_chart(&c),
+        _ => global,
+    }
+}
+
+/// 特殊な音の種類ごとの扱い（[`SoundKind::ALL`] の並び）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KindPlaces(pub [KindPlace; 7]);
+
+impl KindPlaces {
+    pub fn get(&self, kind: SoundKind) -> KindPlace {
+        self.0[kind_index(kind)]
+    }
+
+    pub fn set(&mut self, kind: SoundKind, place: KindPlace) {
+        self.0[kind_index(kind)] = place;
+    }
+
+    /// 自動で鳴らす種類
+    pub fn auto_kinds(&self) -> Vec<SoundKind> {
+        SoundKind::ALL
+            .into_iter()
+            .filter(|&k| self.get(k) == KindPlace::Auto)
+            .collect()
+    }
+
+    /// 追加レーンに出す種類
+    pub fn extra_lanes(&self) -> ExtraLanes {
+        let mut out = ExtraLanes::NONE;
+        for k in SoundKind::ALL {
+            if let KindPlace::Lane(i) = self.get(k) {
+                out.set(k, Some(i));
+            }
+        }
+        out
+    }
+
+    /// 曲で決めた追加レーン `chart` を使った扱い。自動にした種類は自動のまま、ほかは曲で決めたレーンにする
+    /// （曲で追加レーンに出さない種類は、置かれたレーン）
+    pub fn with_chart(mut self, chart: &ExtraLanes) -> Self {
+        for k in SoundKind::ALL {
+            if self.get(k) != KindPlace::Auto {
+                let place = chart.lane_of(k).map_or(KindPlace::Play, KindPlace::Lane);
+                self.set(k, place);
+            }
+        }
+        self
+    }
+}
+
+fn kind_index(kind: SoundKind) -> usize {
+    SoundKind::ALL.iter().position(|&k| k == kind).unwrap_or(0)
+}
 
 /// 曲にある特殊な音の 1 種類
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,14 +174,14 @@ pub struct KindCount {
     pub lanes: Vec<DrumLane>,
 }
 
-/// 譜面 `path` にある特殊な音を、[`SoundKind::ALL`] の順に数える（無ければ空）
-pub fn count(path: &Path) -> Result<Vec<KindCount>> {
+/// 譜面 `path` にある特殊な音を [`SoundKind::ALL`] の順に数え（無ければ空）、譜面が決めた追加レーンも読む
+pub fn count_song(path: &Path) -> Result<(Vec<KindCount>, Option<ExtraLanes>)> {
     let bytes = std::fs::read(path)
         .with_context(|| tf!("Cannot read {}", "{} を読み込めません", path.display()))?;
     let chart = dtx::load(&bytes);
     let notes = TempoMap::build(&chart).drum_notes(&chart);
     let kinds = chart.sound_kinds(&notes);
-    Ok(count_notes(&notes, &kinds))
+    Ok((count_notes(&notes, &kinds), chart.extra_lanes()))
 }
 
 /// 音符 `notes` のうち、音の種類 `kinds` の音符を種類ごとに数える
@@ -70,23 +225,22 @@ pub fn where_text(c: &KindCount) -> String {
     tf!("{n} in {lanes}", "{lanes} に {n} 個")
 }
 
-/// 扱いの名前（叩く・自動）
-pub fn how(auto: bool) -> &'static str {
-    if auto {
-        t("Auto", "自動")
-    } else {
-        t("Play", "叩く")
-    }
-}
-
-/// 「チャイナ 叩く・クラップ 自動」（`auto` は自動にする種類）。3 種類からは「叩く 2 種類・自動 1 種類」
-pub fn summary(counts: &[KindCount], auto: &[SoundKind]) -> String {
+/// 「チャイナ 追加レーン 1・クラップ 自動」（`places` は種類ごとの扱い）。
+/// 3 種類からは「叩く 1 種類・追加レーン 1 種類・自動 1 種類」
+pub fn summary(counts: &[KindCount], places: &KindPlaces) -> String {
     if counts.len() > 2 {
-        let a = counts.iter().filter(|c| auto.contains(&c.kind)).count();
-        let p = counts.len() - a;
+        let n = |f: fn(KindPlace) -> bool| counts.iter().filter(|c| f(places.get(c.kind))).count();
+        let (p, l, a) = (
+            n(|p| p == KindPlace::Play),
+            n(|p| matches!(p, KindPlace::Lane(_))),
+            n(|p| p == KindPlace::Auto),
+        );
         let mut parts = Vec::new();
         if p > 0 {
             parts.push(tf!("Play {p}", "叩く {p} 種類"));
+        }
+        if l > 0 {
+            parts.push(tf!("Extra Lanes {l}", "追加レーン {l} 種類"));
         }
         if a > 0 {
             parts.push(tf!("Auto {a}", "自動 {a} 種類"));
@@ -96,7 +250,7 @@ pub fn summary(counts: &[KindCount], auto: &[SoundKind]) -> String {
     counts
         .iter()
         .map(|c| {
-            let (kind, how) = (label(c.kind), how(auto.contains(&c.kind)));
+            let (kind, how) = (label(c.kind), places.get(c.kind).label());
             tf!("{kind}: {how}", "{kind} {how}")
         })
         .collect::<Vec<_>>()
@@ -150,7 +304,8 @@ mod tests {
                     #00116: 01020002\n#0011A: 00000200\n#00114: 00030003\n";
         let path = std::env::temp_dir().join(format!("nxt-kind-count-{}.dtx", std::process::id()));
         std::fs::write(&path, text).unwrap();
-        let counts = count(&path).unwrap();
+        let (counts, lanes) = count_song(&path).unwrap();
+        assert_eq!(lanes, None);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(
             counts,
@@ -169,9 +324,20 @@ mod tests {
         );
         let _ja = i18n::scoped(i18n::Lang::Ja);
         assert_eq!(where_text(&counts[0]), "CY・LC に 3 個");
+        let places = |list: &[(SoundKind, KindPlace)]| {
+            let mut p = KindPlaces::default();
+            for &(k, place) in list {
+                p.set(k, place);
+            }
+            p
+        };
         assert_eq!(
-            summary(&counts, &[SoundKind::Clap]),
+            summary(&counts, &places(&[(SoundKind::Clap, KindPlace::Auto)])),
             "チャイナ 叩く・クラップ 自動"
+        );
+        assert_eq!(
+            summary(&counts, &places(&[(SoundKind::China, KindPlace::Lane(1))])),
+            "チャイナ 追加レーン 2・クラップ 叩く"
         );
         // 3 種類からは数だけ
         let mut more = counts.clone();
@@ -181,10 +347,65 @@ mod tests {
             lanes: vec![DrumLane::HH],
         });
         assert_eq!(
-            summary(&more, &[SoundKind::Clap, SoundKind::Tambourine]),
+            summary(
+                &more,
+                &places(&[
+                    (SoundKind::Clap, KindPlace::Auto),
+                    (SoundKind::Tambourine, KindPlace::Auto)
+                ])
+            ),
             "叩く 1 種類・自動 2 種類"
         );
-        assert_eq!(summary(&more, &[]), "叩く 3 種類");
+        assert_eq!(
+            summary(
+                &more,
+                &places(&[
+                    (SoundKind::China, KindPlace::Lane(0)),
+                    (SoundKind::Clap, KindPlace::Auto)
+                ])
+            ),
+            "叩く 1 種類・追加レーン 1 種類・自動 1 種類"
+        );
+        assert_eq!(summary(&more, &KindPlaces::default()), "叩く 3 種類");
+    }
+
+    #[test]
+    fn song_places_prefer_the_song_then_the_chart() {
+        use SoundKind::*;
+        let mut global = KindPlaces::default();
+        global.set(Splash, KindPlace::Lane(1));
+        global.set(Clap, KindPlace::Auto);
+        let mut chart = ExtraLanes::NONE;
+        chart.set(China, Some(0));
+        chart.set(Clap, Some(1));
+        // 譜面の追加レーンを使う: 自動のクラップは自動のまま、スプラッシュは譜面で出さないので元のレーン
+        let p = song_places(global, &[], Some(chart), true);
+        assert_eq!(
+            (p.get(Splash), p.get(China), p.get(Clap)),
+            (KindPlace::Play, KindPlace::Lane(0), KindPlace::Auto)
+        );
+        // 使わない設定なら全部の曲の設定
+        assert_eq!(song_places(global, &[], Some(chart), false), global);
+        // この曲だけの扱いがいちばん強い（書いていない種類は全部の曲の設定）
+        let p = song_places(global, &[(Clap, KindPlace::Lane(0))], Some(chart), true);
+        assert_eq!(
+            (p.get(Splash), p.get(China), p.get(Clap)),
+            (KindPlace::Lane(1), KindPlace::Play, KindPlace::Lane(0))
+        );
+    }
+
+    #[test]
+    fn song_places_are_written_and_read_back() {
+        use SoundKind::*;
+        let kinds = vec![(Splash, KindPlace::Lane(0)), (Clap, KindPlace::Auto)];
+        let s = encode_song_places(&kinds);
+        assert_eq!(s, "splash=lane1,clap=auto");
+        assert_eq!(decode_song_places(&s), kinds);
+        // 読めない所は飛ばす
+        assert_eq!(
+            decode_song_places("splash=lane9,gong=auto,china=lane2"),
+            vec![(China, KindPlace::Lane(1))]
+        );
     }
 
     #[test]

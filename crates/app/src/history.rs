@@ -263,6 +263,40 @@ impl History {
         }
     }
 
+    /// この譜面だけの特殊な音の扱い（決めていないか、記録が読めなければ空）
+    pub fn song_sound_kinds(
+        &self,
+        path: &Path,
+    ) -> Vec<(dtx::SoundKind, crate::sound_kinds::KindPlace)> {
+        let Some(records) = self.records.as_ref() else {
+            return Vec::new();
+        };
+        records
+            .song_sound_kinds(&path.to_string_lossy())
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .ok()
+            .flatten()
+            .map(|s| crate::sound_kinds::decode_song_places(&s))
+            .unwrap_or_default()
+    }
+
+    /// この譜面だけの特殊な音の扱いを残す（空なら消して、全部の曲の設定に戻す）
+    pub fn set_song_sound_kinds(
+        &mut self,
+        path: &Path,
+        kinds: &[(dtx::SoundKind, crate::sound_kinds::KindPlace)],
+    ) {
+        let Some(records) = self.records.as_mut() else {
+            log::warn!("records are off: this song's special sounds are not kept");
+            return;
+        };
+        let text = crate::sound_kinds::encode_song_places(kinds);
+        let places = (!kinds.is_empty()).then_some(text.as_str());
+        if let Err(e) = records.set_song_sound_kinds(&path.to_string_lossy(), places, unix_now()) {
+            log::warn!("cannot save this song's special sounds: {e}");
+        }
+    }
+
     /// 補正のおすすめ。`charts` はこの曲の譜面（難易度すべて）、`global_now` と `song_now` は今の補正。
     /// 記録が読めなければ、記録の無いときと同じ（何もすすめない）
     pub fn lag_advice(&self, charts: &[PathBuf], global_now: f64, song_now: f64) -> Advice {
