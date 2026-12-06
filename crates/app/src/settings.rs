@@ -191,6 +191,8 @@ pub const STROKE_TAGS: &str = "stroke_tags";
 pub const CROSS_RIM_OK: &str = "cross_rim_ok";
 /// ずれのバー（叩いた音符のずれを、判定の線の時刻を真ん中にした横の目盛りに印で出す）
 pub const HIT_ERROR_BAR: &str = "hit_error_bar";
+/// 今の BPM と曲中のテンポの変化（[`crate::tempo_hud`]）
+pub const TEMPO_CUES: &str = "tempo_cues";
 /// 譜面の動画（上流 `bAVIEnabled` と `nMovieAlpha`）
 pub const AVI: &str = "avi";
 pub const MOVIE_ALPHA: &str = "movie_alpha";
@@ -1176,6 +1178,14 @@ pub const ALL: &[Def] = &[
         tr(
             "Whether to show your combo count.",
             "コンボの数を出すかどうか。",
+        ),
+    ),
+    view_toggle(
+        TEMPO_CUES,
+        tr("BPM and Tempo Changes", "BPM とテンポの変化"),
+        tr(
+            "Shows the current BPM in the left column (in the practice panel on the right during practice). Two measures before the tempo changes mid-song, the next BPM and a beat countdown appear, and the bar line where it changes turns orange (faster) or blue (slower).\nSmall wobbles in tempo aren't shown. In practice, the BPM is the tempo you actually hear.",
+            "左の列（練習では右の練習の欄）に今の BPM を出します。曲の途中でテンポが変わるときは、2 小節前から次の BPM と残りの拍を出し、変わる所の小節線を、速くなるならオレンジ、遅くなるなら青にします。\n小さな揺れは知らせません。練習では、実際に鳴るテンポを出します。",
         ),
     ),
     Def {

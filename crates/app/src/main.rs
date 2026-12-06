@@ -82,6 +82,7 @@ mod songs;
 mod sound_kinds;
 mod stretch;
 mod takeover;
+mod tempo_hud;
 mod text;
 mod time;
 mod title_view;
