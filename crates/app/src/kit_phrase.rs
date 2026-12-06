@@ -14,11 +14,11 @@ use drum_module::vseries::{self, Field, Unit};
 /// テンポ（4 分音符の数 / 分）
 const BPM: u64 = 120;
 /// ハイハットを開けたときの CC 4 の値
-const PEDAL_OPEN: u8 = 0;
+pub(crate) const PEDAL_OPEN: u8 = 0;
 /// ハイハットを閉じたときの CC 4 の値
-const PEDAL_CLOSED: u8 = 127;
+pub(crate) const PEDAL_CLOSED: u8 = 127;
 /// Reset All Controllers
-const RESET_ALL_CONTROLLERS: u8 = 121;
+pub(crate) const RESET_ALL_CONTROLLERS: u8 = 121;
 
 /// フレーズで鳴らす太鼓
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,11 +104,9 @@ pub struct Event {
     pub bytes: [u8; 3],
 }
 
-impl Event {
-    /// ノートオンなら（チャンネル 0〜15、ノート番号）
-    pub fn note(&self) -> Option<(u8, u8)> {
-        (self.bytes[0] & 0xF0 == 0x90).then_some((self.bytes[0] & 0x0F, self.bytes[1]))
-    }
+/// ノートオンなら（チャンネル 0〜15、ノート番号）
+pub fn note_on(bytes: &[u8; 3]) -> Option<(u8, u8)> {
+    (bytes[0] & 0xF0 == 0x90 && bytes[2] > 0).then_some((bytes[0] & 0x0F, bytes[1]))
 }
 
 /// 太鼓のノート番号の位置と、チャンネルを読むパッド
@@ -128,7 +126,7 @@ fn source(drum: Drum) -> (Field, Unit) {
 }
 
 /// パッドのチャンネル（0〜15。GLOBAL なら工場出荷の 10 ch）
-fn channel(midi: &[u8], unit: Unit) -> u8 {
+pub(crate) fn channel(midi: &[u8], unit: Unit) -> u8 {
     match unit.channel_field().read(midi) {
         Some(ch @ 0..=15) => ch as u8,
         _ => vseries::GLOBAL_CHANNEL_DEFAULT,
@@ -255,14 +253,28 @@ mod tests {
         let open = ev.iter().position(|e| e.bytes == [0x99, 46, 100]).unwrap();
         assert_eq!(ev[open - 1].bytes, [0xB9, 4, 0]);
         assert_eq!(ev[open].at, Duration::from_millis(1750));
-        let pedal = ev.iter().position(|e| e.note() == Some((9, 44))).unwrap();
+        let pedal = ev
+            .iter()
+            .position(|e| note_on(&e.bytes) == Some((9, 44)))
+            .unwrap();
         assert_eq!(ev[pedal - 1].bytes, [0xB9, 4, 127]);
         // ペダルの CC はこの 3 回だけ
         assert_eq!(ev.iter().filter(|e| e.bytes[..2] == [0xB9, 4]).count(), 3);
         // タム 1 は 3 ch、OFF のタム 4 は送らない
-        assert_eq!(ev.iter().filter(|e| e.note() == Some((2, 48))).count(), 4);
-        assert!(!ev.iter().any(|e| e.note().is_some_and(|(_, n)| n == 41)));
-        assert_eq!(ev.iter().filter(|e| e.note().is_some()).count(), 31);
+        assert_eq!(
+            ev.iter()
+                .filter(|e| note_on(&e.bytes) == Some((2, 48)))
+                .count(),
+            4
+        );
+        assert!(
+            !ev.iter()
+                .any(|e| note_on(&e.bytes).is_some_and(|(_, n)| n == 41))
+        );
+        assert_eq!(
+            ev.iter().filter(|e| note_on(&e.bytes).is_some()).count(),
+            31
+        );
         // 最後に Reset All Controllers、途中でやめたときもそれを送る
         let last = ev.last().unwrap();
         assert_eq!(last.bytes, [0xB9, 121, 0]);

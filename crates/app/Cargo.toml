@@ -37,6 +37,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rfd = "0.17"
 # 練習で BGM を音程を保ったまま遅くする（Rust だけで書かれていて、ビルドに C++ や LLVM が要らない）
 timestretch = { version = "0.16", default-features = false }
+# キット選びで、選曲で流れる音が曲のどこに当たるかを音名の強さで探す（timestretch も使っている）
+rustfft = "6"
 # NX のスキンの画像（PNG・JPEG・BMP）を読む
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 # NX と同じ書体で文字を描く
