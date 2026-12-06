@@ -5,6 +5,7 @@
 //! - 全体は、直近の [`GLOBAL_SONGS`] 曲の平均の真ん中の値（1 曲だけずれている曲に引っぱられない）
 //! - この曲は「この曲の平均 − 全体」。全体を変えないなら今の全体の値から
 //! - [`MIN_CHANGE_MS`] より小さい変化はすすめない。叩けた数が [`MIN_HITS`] に足りない曲は使わない
+//! - 結果の画面で見せる基準（[`lean`] のちょうど・早い・遅い、[`spread`] のばらつきの大きさ）もここに置く
 
 use std::collections::HashMap;
 
@@ -14,8 +15,51 @@ pub const SONG_SESSIONS: usize = 5;
 pub const GLOBAL_SONGS: usize = 15;
 /// 曲の平均を使うのに要る、叩けた音符の数
 pub const MIN_HITS: u32 = 50;
-/// これより小さい変化はすすめない（ミリ秒）
-pub const MIN_CHANGE_MS: i64 = 3;
+/// これより小さい変化はすすめない（ミリ秒）。ずれの平均をこれ未満なら「ちょうど」と見せるのと同じ幅
+/// （「ちょうど」と言いながら補正を変えるようすすめないため）
+pub const MIN_CHANGE_MS: i64 = 5;
+
+/// ずれの平均の向き。ミリ秒に丸めて [`MIN_CHANGE_MS`] 未満はちょうど
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lean {
+    OnTime,
+    /// 早い（ミリ秒、正の数）
+    Early(i64),
+    /// 遅い（ミリ秒、正の数）
+    Late(i64),
+}
+
+/// ずれの平均 `ms`（マイナスは早い）の向き
+pub fn lean(ms: f64) -> Lean {
+    let r = ms.round() as i64;
+    if r.abs() < MIN_CHANGE_MS {
+        Lean::OnTime
+    } else if r < 0 {
+        Lean::Early(-r)
+    } else {
+        Lean::Late(r)
+    }
+}
+
+/// ずれのばらつきの大きさ。平均のまわり ±2 標準偏差（叩いた音のおよそ 95%）が
+/// PERFECT の幅に収まれば小さい、GREAT の幅までならふつう、それより広ければ大きい
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spread {
+    Tight,
+    Fair,
+    Wide,
+}
+
+/// ばらつき（標準偏差 `sd`、ミリ秒）の大きさ。`perfect` と `great` は判定の幅（片側、ミリ秒）
+pub fn spread(sd: f64, perfect: f64, great: f64) -> Spread {
+    if 2.0 * sd <= perfect {
+        Spread::Tight
+    } else if 2.0 * sd <= great.max(perfect) {
+        Spread::Fair
+    } else {
+        Spread::Wide
+    }
+}
 
 /// セッション 1 つの生のずれ
 #[derive(Debug, Clone, PartialEq)]
@@ -244,9 +288,32 @@ mod tests {
 
     #[test]
     fn small_changes_are_not_advised() {
-        let a = advise(&[s("a", 100, 2.4)], "a", 0, 0);
+        let a = advise(&[s("a", 100, 4.4)], "a", 0, 0);
         assert!(!a.changes());
-        let a = advise(&[s("a", 100, -3.0)], "a", 0, 0);
-        assert_eq!(a.global_ms, -3);
+        let a = advise(&[s("a", 100, -5.0)], "a", 0, 0);
+        assert_eq!(a.global_ms, -5);
+    }
+
+    #[test]
+    fn lean_matches_the_advice_threshold() {
+        // 「ちょうど」と見せる幅と、すすめない幅は同じ（丸めたミリ秒で 5 未満）
+        assert_eq!(lean(4.4), Lean::OnTime);
+        assert_eq!(lean(-4.6), Lean::Early(5));
+        assert_eq!(lean(12.3), Lean::Late(12));
+        for raw in [4.4, -4.6, 4.5, -5.0, 12.3] {
+            let a = advise(&[s("a", 100, raw)], "a", 0, 0);
+            assert_eq!(a.changes(), lean(raw) != Lean::OnTime, "{raw}");
+        }
+    }
+
+    #[test]
+    fn spread_is_measured_against_the_windows() {
+        // 既定の幅（PERFECT ±34、GREAT ±67）
+        assert_eq!(spread(14.8, 34.0, 67.0), Spread::Tight);
+        assert_eq!(spread(17.0, 34.0, 67.0), Spread::Tight);
+        assert_eq!(spread(25.0, 34.0, 67.0), Spread::Fair);
+        assert_eq!(spread(40.0, 34.0, 67.0), Spread::Wide);
+        // 幅を狭くしていれば、同じばらつきでも大きく見る
+        assert_eq!(spread(14.8, 20.0, 40.0), Spread::Fair);
     }
 }

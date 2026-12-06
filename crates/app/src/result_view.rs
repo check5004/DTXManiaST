@@ -936,6 +936,7 @@ mod tests {
             charts: Vec::new(),
             advice,
             applied: None,
+            swapped: false,
         };
         let h = result_hints(Page::Summary, false, Some(&lag), true);
         assert_eq!(pads(&h, "区間練習"), Some(vec![Pad::RD]));

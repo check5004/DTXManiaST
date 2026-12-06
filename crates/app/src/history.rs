@@ -43,8 +43,9 @@ const LAG_SESSIONS: usize = 300;
 /// おすすめを出すときの、この曲の名前（ほかの曲はフォルダの名前で見分ける）
 const THIS_SONG: &str = "\0this";
 
-/// 記録のセッションのずれを、補正を足し戻した生のずれにする。`charts` はこの曲の譜面
-fn lag_sample(l: SessionLag, charts: &[PathBuf]) -> LagSample {
+/// 記録のセッションのずれを、補正を足し戻した生のずれにする。`charts` はこの曲の譜面。
+/// 生のずれが分からない記録（前のバージョンで、この曲の補正を入れて遊んだもの）は `None`
+fn lag_sample(l: SessionLag, charts: &[PathBuf]) -> Option<LagSample> {
     let path = Path::new(&l.chart_path);
     // 同じ曲の難易度は同じフォルダに置くので、ほかの曲はフォルダで見分ける
     let song = if charts.iter().any(|c| c == path) {
@@ -55,13 +56,20 @@ fn lag_sample(l: SessionLag, charts: &[PathBuf]) -> LagSample {
             |d| d.to_string_lossy().into_owned(),
         )
     };
-    let applied = json_number(&l.settings, "input_offset_ms").unwrap_or(0.0)
-        + json_number(&l.settings, "song_offset_ms").unwrap_or(0.0);
-    LagSample {
+    // 叩いたときの補正の平均があればそれを使う（演奏の途中で補正を変えたプレイでも、足し戻す値がずれない）。
+    // 前のバージョンの記録には無いので、終わりの入力の補正を使う。
+    // 前のバージョンではこの曲の補正が譜面の流れも動かしていて、譜面を見て叩く人は叩く時刻も一緒に動くため、
+    // この曲の補正を入れて遊んだ記録からは生のずれが分からない（足し戻すとおすすめが行きすぎる）。使わない
+    let applied = match json_number(&l.settings, "applied_offset_ms") {
+        Some(ms) => ms,
+        None if json_number(&l.settings, "song_offset_ms").unwrap_or(0.0) != 0.0 => return None,
+        None => json_number(&l.settings, "input_offset_ms").unwrap_or(0.0),
+    };
+    Some(LagSample {
         song,
         hits: l.hits,
         raw_ms: l.mean_ms + applied,
-    }
+    })
 }
 
 /// 記録の設定（[`Play::session`] が書く平たい JSON）から数を 1 つ読む
@@ -310,7 +318,7 @@ impl History {
             })
             .unwrap_or_default()
             .into_iter()
-            .map(|l| lag_sample(l, charts))
+            .filter_map(|l| lag_sample(l, charts))
             .collect::<Vec<_>>();
         advise(
             &samples,
@@ -672,18 +680,31 @@ mod tests {
             PathBuf::from("songs/a/bas.dtx"),
             PathBuf::from("songs/a/mas.dtx"),
         ];
+        let s = lag_sample(lag("songs/a/mas.dtx", "{\"input_offset_ms\":3}"), &charts).unwrap();
+        assert_eq!(s.song, THIS_SONG);
+        assert_eq!(s.raw_ms, 7.0);
+        // ほかの曲はフォルダで見分ける
+        let s = lag_sample(lag("songs/b/ext.dtx", "{\"input_offset_ms\":-2}"), &charts).unwrap();
+        assert_eq!(s.song, Path::new("songs/b").to_string_lossy());
+        assert_eq!(s.raw_ms, 2.0);
+        // 叩いたときの補正の平均があれば、終わりの補正よりそちらを使う（途中で補正を変えたプレイ）
         let s = lag_sample(
             lag(
                 "songs/a/mas.dtx",
-                "{\"input_offset_ms\":3,\"song_offset_ms\":6}",
+                "{\"input_offset_ms\":-7,\"song_offset_ms\":-7,\"applied_offset_ms\":-10.5}",
+            ),
+            &charts,
+        )
+        .unwrap();
+        assert_eq!(s.raw_ms, -6.5);
+        // 前のバージョンでこの曲の補正を入れて遊んだ記録は、譜面の流れも動いていて生のずれが分からないので使わない
+        let s = lag_sample(
+            lag(
+                "songs/a/mas.dtx",
+                "{\"input_offset_ms\":-7,\"song_offset_ms\":-7}",
             ),
             &charts,
         );
-        assert_eq!(s.song, THIS_SONG);
-        assert_eq!(s.raw_ms, 13.0);
-        // ほかの曲はフォルダで見分ける。前の版の記録（この曲の補正が無い）は 0
-        let s = lag_sample(lag("songs/b/ext.dtx", "{\"input_offset_ms\":-2}"), &charts);
-        assert_eq!(s.song, Path::new("songs/b").to_string_lossy());
-        assert_eq!(s.raw_ms, 2.0);
+        assert!(s.is_none());
     }
 }

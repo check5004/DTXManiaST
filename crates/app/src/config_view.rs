@@ -1263,8 +1263,8 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
     if let Some(at) = t.song_ms {
         let r = OFFSET_RANGE as i64;
         let mut desc = tf!(
-            "Offset for this song only (shared by all difficulties). It's added to the global offset and shifts both judgment and scrolling. Now {global_ms:+} + {at:+} = {:+} ms.",
-            "この曲だけの補正です（どの難易度にも効きます）。全体の補正に足して、判定と譜面の流れを一緒にずらします。今は {global_ms:+} + {at:+} = {:+} ms。",
+            "Offset for this song only (shared by all difficulties). It's added to the global offset and only shifts judgment. Now {global_ms:+} + {at:+} = {:+} ms.",
+            "この曲だけの補正です（どの難易度にも効きます）。全体の補正に足して、判定だけをずらします。今は {global_ms:+} + {at:+} = {:+} ms。",
             global_ms + at
         );
         match a.song {
