@@ -172,6 +172,11 @@ impl TempoMap {
         self.beat_to_ms(self.beat_of(chip))
     }
 
+    /// テンポの並び（曲頭からの時刻の順）。`(拍, ミリ秒, BPM)`。最初は曲頭の `(0, 0, #BPM)`
+    pub fn tempo_events(&self) -> impl Iterator<Item = (f64, f64, f64)> + '_ {
+        self.events.iter().map(|e| (e.beat, e.ms, e.bpm))
+    }
+
     /// 小節の数（チップか小節長の変更がある最後の小節まで。小節 0 を含む）
     pub fn measure_count(&self) -> usize {
         self.bar_len.len()

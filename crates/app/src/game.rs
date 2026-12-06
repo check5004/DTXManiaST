@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use dtx::{Chart, DrumLane, SoundKind, TempoMap};
+use dtx::{Chart, DrumLane, SoundKind, TempoGuide, TempoMap};
 use engine::analysis::{NoteResult, Tendency, WeakPhrase, mean_and_sd};
 use engine::clock::MidiTimestampMapper;
 use engine::input::{Articulation, InputEvent, MidiMessage, MidiProfile, Normalizer, Pad, Target};
@@ -475,6 +475,8 @@ pub struct Play {
     click_lines: Vec<BeatLine>,
     /// 曲の頭のテンポ
     pub bpm: f64,
+    /// 曲中のテンポの変化のうち知らせるもの（譜面の時刻）
+    pub tempo_guide: TempoGuide,
     /// 譜面の最後のチップの時刻（進み具合のバーに使う）
     pub last_chip_ms: f64,
     /// ジャケットの画像（`#PREIMAGE`。無ければ None）
@@ -735,6 +737,13 @@ impl Play {
         }
         let tempo = TempoMap::build(&chart);
         let notes = tempo.drum_notes(&chart);
+        // 曲中のテンポの変化の知らせ（基礎練習は段ごとのテンポを別に出すので知らせない）
+        let tempo_guide = match (notes.first(), notes.last()) {
+            (Some(first), Some(last)) if drill.is_none() => {
+                TempoGuide::build(&tempo, first.ms, last.ms)
+            }
+            _ => TempoGuide::default(),
+        };
         // ドラムのレーンに無い音（スプラッシュ・クラップなど）。自動にした種類の音符は判定から外し、
         // 自動で叩くレーンと同じく時刻どおりに鳴らす
         let all_kinds = chart.sound_kinds(&notes);
@@ -916,6 +925,7 @@ impl Play {
             lines,
             click_lines,
             bpm: 60_000.0 / (tempo.beat_to_ms(1.0) - tempo.beat_to_ms(0.0)).max(1.0),
+            tempo_guide,
             last_chip_ms,
             preimage: preimage_path(&chart, path),
             movies: movie_cues(&chart, &tempo, path),
