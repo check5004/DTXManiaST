@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use dtx::{DrumLane, DrumNote, NotePos, SoundKind};
+use dtx::{DrumLane, DrumNote, KindSet, NotePos, SoundKind};
 use engine::input::Articulation;
 use engine::judge::{
     BdGroup, CyGroup, FtGroup, HhGroup, Hit, HitWindows, Judge, Judgement, LaneGroups, Tally,
@@ -24,8 +24,8 @@ pub struct Take {
     pub ms: f64,
     pub lane: DrumLane,
     /// ドラムのレーンに無い音（スプラッシュなど）のパッドで叩いた。その種類の音符だけを取る。
-    /// リプレイの打撃は None（記録の音符のレーンで叩く。レーンのパッドでも種類の音符は取れる）
-    pub kind: Option<SoundKind>,
+    /// リプレイの打撃は空（記録の音符のレーンで叩く。レーンのパッドでも種類の音符は取れる）
+    pub kinds: KindSet,
     pub velocity: u8,
     pub articulation: Option<Articulation>,
     pub hh_pedal: Option<u8>,
@@ -208,7 +208,7 @@ pub fn takes(notes: &[DrumNote], hits: &[NoteHit], strays: &[StrayHit]) -> (Vec<
         out.push(Take {
             ms: notes[i].ms + offset,
             lane: h.lane,
-            kind: None,
+            kinds: KindSet::EMPTY,
             velocity: h.velocity.unwrap_or(100),
             articulation: h.articulation,
             hh_pedal: h.hh_pedal,
@@ -218,7 +218,7 @@ pub fn takes(notes: &[DrumNote], hits: &[NoteHit], strays: &[StrayHit]) -> (Vec<
     out.extend(strays.iter().map(|s| Take {
         ms: s.at_ms,
         lane: s.lane,
-        kind: None,
+        kinds: KindSet::EMPTY,
         velocity: s.velocity,
         articulation: s.articulation,
         hh_pedal: s.hh_pedal,

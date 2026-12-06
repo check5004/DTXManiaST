@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use dtx::{Chart, DrumLane, SoundKind, TempoGuide, TempoMap};
+use dtx::{Chart, DrumLane, KindSet, SoundKind, TempoGuide, TempoMap};
 use engine::analysis::{NoteResult, Tendency, WeakPhrase, mean_and_sd};
 use engine::clock::MidiTimestampMapper;
 use engine::input::{Articulation, InputEvent, MidiMessage, MidiProfile, Normalizer, Pad, Target};
@@ -276,8 +276,8 @@ pub struct LastInput {
     pub pad: Option<Pad>,
     pub articulation: Option<Articulation>,
     pub lane: Option<DrumLane>,
-    /// ドラムのレーンに無い音（スプラッシュなど）のパッドなら、その種類
-    pub kind: Option<SoundKind>,
+    /// ドラムのレーンに無い音（スプラッシュなど）のパッドなら、その種類（ほかは空）
+    pub kinds: KindSet,
     pub velocity: u8,
     pub hh_pedal: Option<u8>,
     /// ハイハットを半開きで叩いた（HH と HHO のどちらの音符も取れる）
@@ -1378,10 +1378,10 @@ impl Play {
         &self,
         lane: DrumLane,
         also: Option<DrumLane>,
-        kind: Option<SoundKind>,
+        kinds: KindSet,
     ) -> Option<Vec<usize>> {
         let w = self.wait.as_ref().filter(|w| w.held.is_some())?;
-        if kind.is_none() && self.judge.is_auto(lane) {
+        if kinds.is_empty() && self.judge.is_auto(lane) {
             return None;
         }
         let groups = self.judge.groups();
@@ -1392,8 +1392,8 @@ impl Play {
             .filter(|&i| !self.judge.is_done(i))
             .collect();
         let fits = open.iter().any(|&i| {
-            if let Some(k) = kind {
-                return self.judge.kind_of(i) == Some(k);
+            if !kinds.is_empty() {
+                return self.judge.kind_of(i).is_some_and(|k| kinds.contains(k));
             }
             let note = self.judge.notes()[i].lane;
             groups.accepts(lane, note) || also.is_some_and(|a| groups.accepts(a, note))
@@ -1752,7 +1752,7 @@ impl Play {
                 Some(InputEvent::Hit {
                     host_us,
                     lane,
-                    kind,
+                    kinds,
                     pad,
                     articulation,
                     velocity,
@@ -1764,12 +1764,14 @@ impl Play {
                         pad: Some(pad),
                         articulation: Some(articulation),
                         lane,
-                        kind,
+                        kinds,
                         velocity,
                         hh_pedal,
                         half_open,
                     });
-                    let target = lane.map(Target::Lane).or(kind.map(Target::Kind));
+                    let target = lane
+                        .map(Target::Lane)
+                        .or((!kinds.is_empty()).then_some(Target::Kinds(kinds)));
                     if let Some(target) = target {
                         hits.push((target, velocity, host_us, articulation, hh_pedal, half_open));
                     }
@@ -1818,7 +1820,7 @@ impl Play {
             pad: None,
             articulation: None,
             lane: Some(lane),
-            kind: None,
+            kinds: KindSet::EMPTY,
             velocity: 100,
             hh_pedal: None,
             half_open: false,
@@ -1835,7 +1837,7 @@ impl Play {
             pad: None,
             articulation: Some(Articulation::Head),
             lane: Some(lane),
-            kind: None,
+            kinds: KindSet::EMPTY,
             velocity,
             hh_pedal: None,
             half_open: false,
@@ -1864,9 +1866,9 @@ impl Play {
             return;
         }
         let ms = self.judge_ms(self.song_ms_at(at_us));
-        let (lane, kind) = match target {
-            Target::Lane(lane) => (lane, None),
-            Target::Kind(kind) => (self.kind_lane(kind), Some(kind)),
+        let (lane, kinds) = match target {
+            Target::Lane(lane) => (lane, KindSet::EMPTY),
+            Target::Kinds(kinds) => (self.kind_lane(kinds), kinds),
         };
         let timing = HitTiming {
             hit_us: at_us,
@@ -1878,7 +1880,7 @@ impl Play {
             Take {
                 ms,
                 lane,
-                kind,
+                kinds,
                 velocity,
                 articulation,
                 hh_pedal,
@@ -1895,7 +1897,7 @@ impl Play {
         let Take {
             ms,
             lane,
-            kind,
+            kinds,
             velocity,
             articulation,
             hh_pedal,
@@ -1911,32 +1913,32 @@ impl Play {
             w.quiet_since_us = host_us();
         }
         let also = match lane {
-            DrumLane::HH if half_open && kind.is_none() => Some(DrumLane::HHO),
-            DrumLane::HHO if half_open && kind.is_none() => Some(DrumLane::HH),
+            DrumLane::HH if half_open && kinds.is_empty() => Some(DrumLane::HHO),
+            DrumLane::HHO if half_open && kinds.is_empty() => Some(DrumLane::HH),
             _ => None,
         };
         // 待ちモードで止まっているあいだは、合うパッドだけを判定にかける（違うパッドは迷った所に数える）
-        let wrong = self.wrong_pad(lane, also, kind);
+        let wrong = self.wrong_pad(lane, also, kinds);
         let hit = Hit { ms, lane, velocity };
-        let struck = match (&wrong, kind) {
-            (Some(notes), _) => {
+        let struck = match &wrong {
+            Some(notes) => {
                 if let Some(p) = self.practice.as_mut() {
                     p.on_wrong(notes);
                 }
                 Default::default()
             }
-            (None, Some(kind)) => self.judge.strike_kind(hit, kind),
-            (None, None) => self.judge.strike(hit, also),
+            None if !kinds.is_empty() => self.judge.strike_kinds(hit, kinds),
+            None => self.judge.strike(hit, also),
         };
         let rim = lane == DrumLane::SD
-            && kind.is_none()
+            && kinds.is_empty()
             && matches!(
                 articulation,
                 Some(Articulation::Rim | Articulation::CrossStick)
             );
         // 種類のパッド（スプラッシュなど）は、取った音符のレーンのパッドを光らせる
-        let fx_lane = match (kind, struck.took()) {
-            (Some(_), Some(i)) => self.judge.notes()[i].lane,
+        let fx_lane = match struck.took() {
+            Some(i) if !kinds.is_empty() => self.judge.notes()[i].lane,
             _ => lane,
         };
         self.push_fx(Fx::Hit {
@@ -1967,20 +1969,21 @@ impl Play {
         if self.drum_sounds && live.is_some() {
             // 取った音符の音を鳴らす。空打ちなら空打ちの音、無ければそのレーンの一番近い音符の音。
             // `sound_lane` は鳴らす音のレーン（上流が音を止めるかを決めるチップのチャンネル）
-            let (wav, sound_lane) = match (struck.took(), kind) {
-                (Some(i), Some(_)) => {
+            let kind_pad = !kinds.is_empty();
+            let (wav, sound_lane) = match struck.took() {
+                Some(i) if kind_pad => {
                     let n = &self.judge.notes()[i];
                     (Some(n.wav), n.lane)
                 }
-                (Some(i), None) => {
+                Some(i) => {
                     let (w, l) = self.hit_wav(lane, &self.judge.notes()[i], ms, articulation);
                     (Some(w), l)
                 }
-                (None, Some(k)) => match self.kind_wav(k, ms) {
+                None if kind_pad => match self.kind_wav(kinds, ms) {
                     Some((w, l)) => (Some(w), l),
                     None => (self.stray_wav(lane, ms, None), lane),
                 },
-                (None, None) => (self.stray_wav(lane, ms, articulation), lane),
+                None => (self.stray_wav(lane, ms, articulation), lane),
             };
             // 上流の Muting LP: 閉じたハイハットか左ペダルで、鳴っているハイハットの音を止める
             let (muting, tag) = hit_sound_tags(self.hit_sounds.muting_lp, sound_lane, lane);
@@ -2004,7 +2007,7 @@ impl Play {
         }
         self.show(&events);
         // スネアの音符を違う所で叩いたら知らせる（判定はそのまま）
-        if let (Some(a), Some(i), None) = (articulation, struck.took(), kind) {
+        if let (Some(a), Some(i), true) = (articulation, struck.took(), kinds.is_empty()) {
             let note = &self.judge.notes()[i];
             if note.lane == DrumLane::SD
                 && let Some(want) = self.note_stroke(note).wrong_for(a, self.snare_rule)
@@ -2229,22 +2232,25 @@ impl Play {
         self.lane_wav(pad, ms).map_or(own, |w| (w, pad))
     }
 
-    /// 音の種類 `kind` の音符のうち、曲の時刻 `ms` に一番近いものの音とレーン（種類のパッドの空打ちの音）
-    fn kind_wav(&self, kind: SoundKind, ms: f64) -> Option<(u16, DrumLane)> {
+    /// 音の種類 `kinds` の音符のうち、曲の時刻 `ms` に一番近いものの音とレーン（種類のパッドの空打ちの音）
+    fn kind_wav(&self, kinds: KindSet, ms: f64) -> Option<(u16, DrumLane)> {
         let notes = self.judge.notes();
         (0..notes.len())
-            .filter(|&i| self.judge.kind_of(i) == Some(kind))
+            .filter(|&i| self.judge.kind_of(i).is_some_and(|k| kinds.contains(k)))
             .map(|i| &notes[i])
             .min_by(|a, b| (a.ms - ms).abs().total_cmp(&(b.ms - ms).abs()))
             .map(|n| (n.wav, n.lane))
     }
 
     /// 種類のパッド（スプラッシュなど）を叩いたときのレーン。その種類の音符がいちばん多いレーン、
-    /// 譜面に無ければその種類をよく置くレーン（空打ちを数えるレーン）
-    fn kind_lane(&self, kind: SoundKind) -> DrumLane {
-        self.judge
-            .kind_lane(kind)
-            .unwrap_or_else(|| crate::sound_kinds::usual_lane(kind))
+    /// 譜面に無ければその種類（いくつもなら最初の種類）をよく置くレーン（空打ちを数えるレーン）
+    fn kind_lane(&self, kinds: KindSet) -> DrumLane {
+        self.judge.kind_lane(kinds).unwrap_or_else(|| {
+            kinds
+                .iter()
+                .next()
+                .map_or(DrumLane::CY, crate::sound_kinds::usual_lane)
+        })
     }
 
     /// レーン `lane` の音符（見えない音符 0x31〜 も含む）のうち、曲の時刻 `ms` に一番近いものの音。
@@ -2957,7 +2963,7 @@ mod tests {
         let take = |ms: f64, lane: DrumLane| Take {
             ms,
             lane,
-            kind: None,
+            kinds: KindSet::EMPTY,
             velocity: 90,
             articulation: None,
             hh_pedal: None,
@@ -3039,10 +3045,10 @@ mod tests {
         assert_eq!(p.judge.notes().len(), 2);
         assert_eq!(p.auto_sound_notes.len(), 2);
         assert!(p.chart_sounds.auto.iter().filter(|v| v.wav == 3).count() == 2);
-        let take = |ms: f64, lane: DrumLane, kind: Option<SoundKind>| Take {
+        let take = |ms: f64, lane: DrumLane, kinds: KindSet| Take {
             ms,
             lane,
-            kind,
+            kinds,
             velocity: 100,
             articulation: Some(Articulation::Head),
             hh_pedal: None,
@@ -3052,20 +3058,13 @@ mod tests {
         assert_eq!(splash - crash, 1000.0);
         // スプラッシュのパッドはクラッシュの音符を取らない（空打ち）
         p.advance_to(crash);
-        p.strike(
-            take(crash, DrumLane::CY, Some(SoundKind::Splash)),
-            None,
-            false,
-        );
+        let splash_pad = KindSet::one(SoundKind::Splash);
+        p.strike(take(crash, DrumLane::CY, splash_pad), None, false);
         assert_eq!(p.judge.tally().stray, 1);
-        p.strike(take(crash, DrumLane::CY, None), None, false);
+        p.strike(take(crash, DrumLane::CY, KindSet::EMPTY), None, false);
         // スプラッシュの音符は、スプラッシュのパッドで取れる
         p.advance_to(splash);
-        p.strike(
-            take(splash, DrumLane::CY, Some(SoundKind::Splash)),
-            None,
-            false,
-        );
+        p.strike(take(splash, DrumLane::CY, splash_pad), None, false);
         p.advance_to(f64::INFINITY);
         let tally = p.judge.tally().clone();
         assert_eq!((tally.perfect, tally.miss), (2, 0));
@@ -3074,6 +3073,41 @@ mod tests {
         assert!(session.settings.contains("\"auto_kinds\":[\"clap\"]"));
         let recorded = crate::replay::RecordedRules::parse(&session.settings);
         assert_eq!(recorded.auto_kinds, vec![SoundKind::Clap]);
+    }
+
+    #[test]
+    fn one_extra_pad_hits_every_special_sound() {
+        // BPM 120 で 1 拍 500ms。CY にクラッシュ・スプラッシュ、RD にカウベル、LC にチャイナ
+        let text = "#BPM 120\n#WAV01 crash.ogg\n#WAV02 Splash_55.ogg\n#WAV03 Cowbell.ogg\n\
+                    #WAV04 China.ogg\n\
+                    #00116: 01020000\n#00119: 00000300\n#0011A: 00000004\n";
+        let path =
+            std::env::temp_dir().join(format!("nxt-kinds-one-pad-{}.dtx", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let mut p = Play::load(&path, 0.0, false, &Rules::default()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(p.judge.notes().len(), 4);
+        let ms: Vec<f64> = p.judge.notes().iter().map(|n| n.ms).collect();
+        let take = |ms: f64| Take {
+            ms,
+            lane: DrumLane::CY,
+            kinds: KindSet::ALL,
+            velocity: 100,
+            articulation: Some(Articulation::Head),
+            hh_pedal: None,
+            target: None,
+        };
+        // 特殊な音すべてのパッドは、クラッシュは取らず、スプラッシュ・カウベル・チャイナはどのレーンでも取る
+        p.advance_to(ms[0]);
+        p.strike(take(ms[0]), None, false);
+        assert_eq!(p.judge.tally().stray, 1);
+        for &at in &ms[1..] {
+            p.advance_to(at);
+            p.strike(take(at), None, false);
+        }
+        p.advance_to(f64::INFINITY);
+        let tally = p.judge.tally().clone();
+        assert_eq!((tally.perfect, tally.miss), (3, 1));
     }
 
     #[test]
@@ -3132,7 +3166,7 @@ mod tests {
         let take = |ms: f64, velocity: u8| Take {
             ms,
             lane: DrumLane::HH,
-            kind: None,
+            kinds: KindSet::EMPTY,
             velocity,
             articulation: Some(Articulation::Bow),
             hh_pedal: Some(127),
