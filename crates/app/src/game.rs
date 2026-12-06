@@ -469,7 +469,7 @@ pub struct Play {
     pub end_ms: f64,
     /// 入力の遅れの補正（全体）。叩いた時刻からこの分を引く
     pub input_offset_ms: f64,
-    /// この曲の補正。判定と譜面の流れを一緒にこの分だけ遅らせる（譜面と BGM が合っていない曲など）
+    /// この曲の補正。入力の補正（全体）に足して、判定をこの分だけ遅らせる（譜面の流れは動かさない）
     pub song_offset_ms: f64,
     /// 叩いたときに譜面の音を鳴らすか（モジュールの音を使うなら切る）
     pub drum_sounds: bool,
@@ -644,15 +644,9 @@ impl Play {
     }
 
     /// 記録したプレイ `rec` を再生する。`rules` は遊んだときの決まりにしたもの（[`crate::replay::RecordedRules`]）。
-    /// 判定の時刻は記録のまま使うので、入力の補正は 0 にし、この曲の補正は遊んだときの値にする
-    pub fn load_replay(
-        path: &Path,
-        rules: &Rules,
-        song_offset_ms: f64,
-        rec: &records::PlayTakes,
-    ) -> Result<Self> {
+    /// 判定の時刻は記録のまま使うので、入力の補正もこの曲の補正も 0 にする
+    pub fn load_replay(path: &Path, rules: &Rules, rec: &records::PlayTakes) -> Result<Self> {
         let mut play = Self::open(path, 0.0, true, rules, None)?;
-        play.song_offset_ms = song_offset_ms;
         play.started_at = rec.entry.started_at;
         let fresh = play.judge.clone();
         let (takes, missing) = crate::replay::takes(play.judge.notes(), &rec.hits, &rec.strays);
@@ -687,7 +681,7 @@ impl Play {
             .collect();
         // 最後まで遊ばなかったプレイは、最後に判定した音符か空打ちの少しあとで終える
         let end_ms = if rec.entry.completed {
-            play.end_ms - song_offset_ms
+            play.end_ms
         } else {
             let index: HashMap<(dtx::NotePos, DrumLane), f64> = play
                 .judge
@@ -1486,9 +1480,11 @@ impl Play {
         song_ms - self.input_offset_ms - self.song_offset_ms
     }
 
-    /// 譜面を描く時刻。`visual_offset_ms` は表示の補正。この曲の補正のぶん譜面を遅らせる
+    /// 譜面を描く時刻。`visual_offset_ms` は表示の補正。
+    /// この曲の補正は入力の補正（全体）と同じく判定だけをずらし、譜面の流れは動かさない
+    /// （流れも動かすと、譜面を見て叩く人は叩く時刻も一緒に動き、記録のずれから出すおすすめが合わなくなる）
     pub fn view_ms(&self, visual_offset_ms: f64) -> f64 {
-        self.now_ms() + visual_offset_ms - self.song_offset_ms
+        self.now_ms() + visual_offset_ms
     }
 
     /// 曲が終わった（練習は自分でやめるまで終わらない）
@@ -1583,15 +1579,11 @@ impl Play {
         let Some(f) = self.replay.as_mut() else {
             return self.now_ms();
         };
-        let to = to.clamp(
-            self.start_ms,
-            (f.end_ms + self.song_offset_ms).max(self.start_ms),
-        );
+        let to = to.clamp(self.start_ms, f.end_ms.max(self.start_ms));
         self.judge = f.fresh.clone();
         self.held_takes.clear();
         f.next_hit = 0;
-        let song_offset = self.song_offset_ms;
-        f.next_sound = f.takes.partition_point(|t| t.ms + song_offset < to);
+        f.next_sound = f.takes.partition_point(|t| t.ms < to);
         self.note_hits = vec![None; self.judge.notes().len()];
         self.note_applied = vec![0.0; self.judge.notes().len()];
         self.strays.clear();
@@ -1765,7 +1757,7 @@ impl Play {
         };
         let until = now + AUTO_AHEAD_MS;
         while let Some(t) = f.takes.get(f.next_sound) {
-            let at = t.ms + self.song_offset_ms;
+            let at = t.ms;
             if at >= until {
                 break;
             }
@@ -3159,7 +3151,7 @@ mod tests {
             ..Rules::default()
         };
         crate::replay::RecordedRules::parse(&session.settings).apply(&mut now_rules);
-        let mut r = Play::load_replay(&path, &now_rules, 0.0, &rec).unwrap();
+        let mut r = Play::load_replay(&path, &now_rules, &rec).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert!(r.session().is_none());
         assert_eq!(r.replay().unwrap().takes.len(), notes.len() - 4 + 1);
@@ -3442,7 +3434,7 @@ mod tests {
         let recorded = crate::replay::RecordedRules::parse(&session.settings);
         assert!(recorded.retake);
         recorded.apply(&mut now_rules);
-        let mut r = Play::load_replay(&path, &now_rules, 0.0, &rec).unwrap();
+        let mut r = Play::load_replay(&path, &now_rules, &rec).unwrap();
         std::fs::remove_file(&path).unwrap();
         r.replay_jump(f64::MAX);
         assert_eq!(r.judge.tally(), &tally);
@@ -3648,6 +3640,10 @@ mod tests {
         p.song_offset_ms = 10.0;
         // 合わせて 13 ms 遅く叩くのがちょうど
         assert_eq!(p.judge_ms(4013.0), 4000.0);
+        // 譜面の流れはどちらの補正でも動かない（動くのは表示の補正だけ）
+        p.paused_ms = Some(4000.0);
+        assert_eq!(p.view_ms(0.0), 4000.0);
+        assert_eq!(p.view_ms(5.0), 4005.0);
     }
 
     #[test]

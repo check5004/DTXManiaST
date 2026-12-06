@@ -2208,7 +2208,7 @@ impl App {
         let mut rules = self.rules();
         recorded.apply(&mut rules);
         let path = PathBuf::from(&rec.chart_path);
-        let play = Play::load_replay(&path, &rules, recorded.song_offset_ms, &rec)?;
+        let play = Play::load_replay(&path, &rules, &rec)?;
         Ok((play, replay_view::when_label(rec.entry.started_at)))
     }
 
