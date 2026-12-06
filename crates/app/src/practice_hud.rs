@@ -97,11 +97,12 @@ pub(crate) const INK: Color32 = Color32::from_rgb(50, 30, 0);
 
 /// 練習中の表示をすべて描く。`now` は表示の補正を足した実時間、`last_chip_ms` は曲の最後の音の時刻、
 /// `px_per_ms` は音符の落ちる速さ（判定の音符が知らせの帯に届く前に帯を消す）、`reverse` は下から上へ流すか
-/// （知らせとカウントを上下逆の側に出す）、`wide` は左バスドラムのレーンを足して広げた幅（レーンの上の知らせを広げ、
-/// 進み具合のバーをずらす）
+/// （知らせとカウントを上下逆の側に出す）、`wide` は左バスドラムや追加レーンを足して広げた幅（レーンの上の知らせを広げ、
+/// 進み具合のバーをずらす）。`right` は右の欄を描く画面
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     c: &Canvas,
+    right: &Canvas,
     g: &mut Gfx,
     p: &Practice,
     now: f64,
@@ -115,7 +116,8 @@ pub fn draw(
     draw_progress(c, p, now, last_chip_ms, wide);
     draw_lap_and_speed(c, g, p, now);
     draw_info(c, g, p);
-    draw_card(c, g, p, now, tempo);
+    // 右の欄は、追加レーンを足して広がったら小さくした画面に
+    draw_card(right, g, p, now, tempo);
     draw_banner(c, g, ln, p, now, px_per_ms, reverse);
     draw_clear(c, g, ln, p, now, reverse);
     draw_time_up(c, g, ln, p, now, reverse);

@@ -572,10 +572,10 @@ fn play_info(ui: &mut egui::Ui, o: &PlayOverlay<'_>, s: f32) {
             ui.label(small(tf!(
                 "Lane {} / velocity {} / hi-hat pedal {}{}",
                 "レーン {} / ベロシティ {} / ハイハットのペダル {}{}",
-                if i.kinds.is_empty() {
-                    i.lane.map_or("-", lane_label).to_owned()
-                } else {
-                    crate::sound_kinds::set_label(i.kinds)
+                match (i.kinds.is_empty(), i.extra) {
+                    (false, _) => crate::sound_kinds::set_label(i.kinds),
+                    (true, Some(x)) => crate::inputs::target_label(engine::input::Target::Extra(x)),
+                    (true, None) => i.lane.map_or("-", lane_label).to_owned(),
                 },
                 i.velocity,
                 opt(i.hh_pedal),

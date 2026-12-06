@@ -274,6 +274,8 @@ pub enum ItemId {
     Kind(SoundKind),
     /// 特殊な音をすべて叩くパッド（追加のパッド 1 枚にまとめる）
     AllKinds,
+    /// 特殊な音の追加レーン（0 が 1 本目）を叩くパッド
+    ExtraLane(u8),
     ResetPads,
     /// MIDI の機器（ポートの何番目か）の一覧へ
     Device(usize),
@@ -1118,6 +1120,8 @@ pub struct ConfigInfo<'a> {
     pub kinds: BTreeMap<SoundKind, Vec<LaneSource>>,
     /// 特殊な音をすべて叩けるパッド（機器ごと。追加のパッド 1 枚にまとめたとき）
     pub all_kinds: Vec<LaneSource>,
+    /// 特殊な音の追加レーンを叩けるパッド（1 本目・2 本目。機器ごと）
+    pub extras: [Vec<LaneSource>; 2],
     /// MIDI の機器（OS が見せるポートの並び）
     pub devices: Vec<DeviceRow>,
     pub scanning: Option<Progress>,
@@ -1140,6 +1144,8 @@ pub struct ConfigInfo<'a> {
     pub check: Option<&'a Check>,
     /// 選んでいる曲にある特殊な音（簡易設定だけ。開いたときに譜面から数える）
     pub song_kinds: &'a [KindCount],
+    /// 選んでいる曲の特殊な音の扱いが全部の曲の設定と違えば、その扱い（この曲だけの扱いか、譜面の追加レーン）
+    pub song_places: Option<crate::sound_kinds::KindPlaces>,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1677,10 +1683,13 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                         ItemId::SongSounds,
                         t("This Song's Special Sounds", "この曲の特殊な音"),
                         Page::SongSounds,
-                        sound_kinds::summary(info.song_kinds, &c.settings.auto_kinds()),
+                        sound_kinds::summary(
+                            info.song_kinds,
+                            &info.song_places.unwrap_or_else(|| c.settings.kind_places()),
+                        ),
                         t(
-                            "Choose whether to play splash, china and similar sounds yourself, or let sounds like clap play automatically.\nYou can also choose whether to ask before such songs start, here and in Settings > Auto & Grouping > Special Sounds.",
-                            "スプラッシュ・チャイナなどを叩くか、クラップなどを自動で鳴らすかを選びます。\n曲を始める前に聞くかどうかも、ここと 設定 ＞ 自動・叩き分け ＞ 特殊な音 で変えられます。",
+                            "Choose whether to play splash, china and similar sounds in their lane or in an extra lane, or let sounds like clap play automatically.\nYou can also choose whether to ask before such songs start, here and in Settings > Auto & Grouping > Special Sounds.",
+                            "スプラッシュ・チャイナなどを元のレーンか追加レーンで叩くか、クラップなどを自動で鳴らすかを選びます。\n曲を始める前に聞くかどうかも、ここと 設定 ＞ 自動・叩き分け ＞ 特殊な音 で変えられます。",
                         )
                         .to_owned(),
                     ));
@@ -1842,17 +1851,17 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 let mut row =
                     table_row(settings::def(settings::sound_kind_key(k.kind)), &c.settings);
                 let at = sound_kinds::where_text(k);
-                row.desc = if k.kind.is_cymbal() {
-                    tf!(
-                        "{at}. Play: hit them on an extra cymbal or their lane's pad. Auto: they play by themselves and don't count.",
-                        "{at}。叩く: 追加のシンバルか、置かれたレーンのパッドで叩きます。自動: 音だけ鳴らし、判定に入れません。"
-                    )
-                } else {
-                    tf!(
-                        "{at}. Play: hit them on their lane's pad or an assigned pad. Auto: they play by themselves and don't count.",
-                        "{at}。叩く: 置かれたレーンのパッドか、割り当てたパッドで叩きます。自動: 音だけ鳴らし、判定に入れません。"
-                    )
-                };
+                row.desc = tf!(
+                    "{at}. Play: hit them in their lane. Extra 1 or 2: they get their own lane on the edge. Auto: they play by themselves and don't count.",
+                    "{at}。叩く: 元のレーンで叩きます。追加レーン 1・2: 端の追加レーンに出します。自動: 音だけ鳴らし、判定に入れません。"
+                );
+                if let Some(p) = info.song_places {
+                    let now = p.get(k.kind).label();
+                    row.desc += &tf!(
+                        "\nThis song uses its own setting ({now}). Change it on the loading screen (HH twice).",
+                        "\nこの曲は曲ごとの扱い（{now}）を使います。読み込みの画面で HH 2 回で変えられます。"
+                    );
+                }
                 r.push(row);
             }
             let mut ask = table_row(settings::def(settings::ASK_SOUND_KINDS), &c.settings);
@@ -2160,6 +2169,30 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     lane_value(sources),
                     desc,
                     Ctl::Lane(Target::kind(kind)),
+                ));
+            }
+            // 特殊な音の追加レーンを叩くパッド（どの音を取るかは、その曲で追加レーンに出している音で決まる）
+            let extras = s.at(t("Extra Lanes", "追加レーン"));
+            for (i, sources) in info.extras.iter().enumerate() {
+                let mut desc: String = sources
+                    .iter()
+                    .map(|s| format!("{}: {}\n", s.source, s.inputs.join(", ")))
+                    .collect();
+                desc.push_str(t(
+                    "For an extra pad placed where this lane is. It hits whatever sounds the song shows in this extra lane, so it follows each song's setting.\nSelect, then hit the pad to add it. If it's already assigned to this lane, it's removed.",
+                    "追加レーンの位置に置いたパッドに。曲ごとにこのレーンに出している音を取るので、曲ごとの担当が変わってもそのまま叩けます。\n決定してからパッドを叩くと追加します。このレーンに割り当て済みなら外します。",
+                ));
+                let label = if i == 0 {
+                    t("Extra Lane 1", "追加レーン 1")
+                } else {
+                    t("Extra Lane 2", "追加レーン 2")
+                };
+                extras.push(row(
+                    ItemId::ExtraLane(i as u8),
+                    label,
+                    lane_value(sources),
+                    desc,
+                    Ctl::Lane(Target::Extra(i as u8)),
                 ));
             }
             let changed = c.has_custom_assignments();
@@ -3249,8 +3282,8 @@ impl ConfigView {
                     ConfigAction::ToggleKey(lane, code),
                 ));
             }
-            // 特殊な音はパッドだけで叩く（キーは割り当てない）
-            Some((Target::Kinds(_), _)) => return Some(Response::default()),
+            // 特殊な音と追加レーンはパッドだけで叩く（キーは割り当てない）
+            Some((Target::Kinds(_) | Target::Extra(_), _)) => return Some(Response::default()),
             None => {}
         }
         let lane = PADS[self.flow.as_ref()?.at];
@@ -4271,7 +4304,9 @@ fn draw_preview(
             preview_kit(c, g, info, None, (x, y, w, h));
         }
         Some(ItemId::Lane(lane)) => preview_kit(c, g, info, Some(lane), (x, y, w, h)),
-        Some(ItemId::Kind(_) | ItemId::AllKinds) => preview_kit(c, g, info, None, (x, y, w, h)),
+        Some(ItemId::Kind(_) | ItemId::AllKinds | ItemId::ExtraLane(_)) => {
+            preview_kit(c, g, info, None, (x, y, w, h))
+        }
         Some(ItemId::ImportMidi(i) | ItemId::ImportMidiTarget(i)) => {
             preview_import_midi(c, g, info, i, (x, y, w, h));
         }
@@ -4844,6 +4879,7 @@ fn draw_wait(c: &Canvas, g: &mut Gfx, target: Target, since: Instant, info: &Con
             .next()
             .and_then(|k| info.kinds.get(&k))
             .map(Vec::as_slice),
+        Target::Extra(i) => info.extras.get(usize::from(i)).map(Vec::as_slice),
     };
     let now = lane_value(sources.unwrap_or_default());
     ui::text_center(
@@ -4870,6 +4906,10 @@ fn draw_wait(c: &Canvas, g: &mut Gfx, target: Target, since: Instant, info: &Con
             Target::Kinds(_) => t(
                 "A pad already assigned to this sound gets removed",
                 "この音に割り当て済みのパッドなら外します",
+            ),
+            Target::Extra(_) => t(
+                "A pad already assigned to this lane gets removed",
+                "このレーンに割り当て済みのパッドなら外します",
             ),
         },
         640.0,
@@ -5108,8 +5148,10 @@ mod tests {
         ConfigInfo {
             config,
             song_kinds: &[],
+            song_places: None,
             kinds: BTreeMap::new(),
             all_kinds: Vec::new(),
+            extras: Default::default(),
             lanes: BTreeMap::from([(
                 DrumLane::SD,
                 vec![
@@ -5619,7 +5661,8 @@ mod tests {
     fn quick_settings_open_this_songs_special_sounds() {
         let _ja = i18n::scoped(i18n::Lang::Ja);
         let mut c = Config::default();
-        c.settings.set_auto_kind(SoundKind::Clap, true);
+        c.settings
+            .set_kind_place(SoundKind::Clap, crate::sound_kinds::KindPlace::Auto);
         let kinds = [
             KindCount {
                 kind: SoundKind::China,
@@ -5641,6 +5684,7 @@ mod tests {
         let with_kinds = ConfigInfo {
             song: true,
             song_kinds: &kinds,
+            song_places: None,
             ..info(&c)
         };
         let list = rows(Page::Quick, &with_kinds);
@@ -5666,9 +5710,23 @@ mod tests {
         assert!(
             page[0]
                 .desc
-                .starts_with("CY・LC に 48 個。叩く: 追加のシンバル")
+                .starts_with("CY・LC に 48 個。叩く: 元のレーン")
         );
         assert_eq!(page[1].value, "自動");
+        // この曲だけの扱いを使う曲は、行の説明でそう知らせる（行は全部の曲の設定のまま）
+        let mut own = c.settings.kind_places();
+        own.set(SoundKind::China, crate::sound_kinds::KindPlace::Lane(0));
+        let with_own = ConfigInfo {
+            song: true,
+            song_kinds: &kinds,
+            song_places: Some(own),
+            ..info(&c)
+        };
+        let list = rows(Page::Quick, &with_own);
+        let i = find(&list, ItemId::SongSounds);
+        assert_eq!(list[i].value, "チャイナ 追加レーン 1・クラップ 自動");
+        let page = rows(Page::SongSounds, &with_own);
+        assert!(page[0].desc.contains("曲ごとの扱い（追加レーン 1）"));
         assert_eq!(
             page_title(Page::SongSounds, &with_kinds),
             "この曲の特殊な音"

@@ -175,6 +175,17 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (path, module)
     );
     ",
+    // 8: 曲ごとの特殊な音（スプラッシュ・クラップなど）の扱い。読み込みの画面で「この曲だけ」にしたもの
+    "
+    CREATE TABLE song_sound_kinds (
+        -- 譜面のパス
+        path TEXT PRIMARY KEY,
+        -- 種類ごとの扱い（'splash=lane1,clap=auto' など。読み方はアプリが決める）
+        places TEXT NOT NULL,
+        -- 変えた時刻（UNIX 秒）
+        updated_at INTEGER NOT NULL
+    );
+    ",
 ];
 
 /// 譜面 1 つの見分け方
@@ -710,6 +721,44 @@ impl Records {
             }
         }
         tx.commit()
+    }
+
+    /// この譜面だけの特殊な音の扱い（決めていなければ None）
+    pub fn song_sound_kinds(&self, chart_path: &str) -> Result<Option<String>> {
+        let mut q = self
+            .conn
+            .prepare_cached("SELECT places FROM song_sound_kinds WHERE path = ?1")?;
+        let mut rows = q.query(params![chart_path])?;
+        match rows.next()? {
+            Some(row) => row.get(0).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// この譜面だけの特殊な音の扱いを残す。None なら消す（全部の曲の設定に戻す）
+    pub fn set_song_sound_kinds(
+        &mut self,
+        chart_path: &str,
+        places: Option<&str>,
+        at: i64,
+    ) -> Result<()> {
+        match places {
+            None => {
+                self.conn.execute(
+                    "DELETE FROM song_sound_kinds WHERE path = ?1",
+                    params![chart_path],
+                )?;
+            }
+            Some(places) => {
+                self.conn.execute(
+                    "INSERT INTO song_sound_kinds (path, places, updated_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(path) DO UPDATE SET
+                         places = excluded.places, updated_at = excluded.updated_at",
+                    params![chart_path, places, at],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// 直近 `sessions` 回のプレイと練習の、叩けた音符のずれ（新しい順。すべての譜面）。
@@ -1787,6 +1836,28 @@ mod tests {
             .unwrap();
         assert_eq!(r.song_kit("a/bas.dtx", "roland-v51").unwrap(), None);
         assert_eq!(r.song_kit("a/mas.dtx", "roland-v51").unwrap(), Some(200));
+    }
+
+    #[test]
+    fn song_sound_kinds_are_kept_per_chart() {
+        let mut r = Records::open_in_memory().unwrap();
+        assert_eq!(r.song_sound_kinds("a/bas.dtx").unwrap(), None);
+        r.set_song_sound_kinds("a/bas.dtx", Some("splash=lane1"), 100)
+            .unwrap();
+        assert_eq!(
+            r.song_sound_kinds("a/bas.dtx").unwrap().as_deref(),
+            Some("splash=lane1")
+        );
+        assert_eq!(r.song_sound_kinds("a/mas.dtx").unwrap(), None);
+        r.set_song_sound_kinds("a/bas.dtx", Some("clap=auto"), 200)
+            .unwrap();
+        assert_eq!(
+            r.song_sound_kinds("a/bas.dtx").unwrap().as_deref(),
+            Some("clap=auto")
+        );
+        // None にしたら消す
+        r.set_song_sound_kinds("a/bas.dtx", None, 300).unwrap();
+        assert_eq!(r.song_sound_kinds("a/bas.dtx").unwrap(), None);
     }
 
     #[test]

@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 
 use dtx::{DrumLane, SoundKind};
+
+use crate::sound_kinds::{KindPlace, KindPlaces};
 use engine::judge::{BdGroup, CyGroup, FtGroup, HhGroup, HitWindows, LaneGroups};
 use i18n::{EMPTY, Tr, tr};
 use serde::{Deserialize, Serialize};
@@ -555,11 +557,16 @@ pub fn sound_kind_key(kind: SoundKind) -> &'static str {
 
 const SOUND_KIND_SECTION: Tr = tr("Special Sounds", "特殊な音");
 
-/// 特殊な音の扱い（叩くか自動で鳴らすか）
+/// 特殊な音の扱い（置かれたレーンで叩く、追加レーンで叩く、自動で鳴らす。[`crate::sound_kinds::KindPlace`] の順）
 pub const SOUND_KIND_CHOICES: &[Choice] = choices![
     "play" => tr("Play", "叩く"),
+    "lane1" => tr("Extra Lane 1", "追加レーン 1"),
+    "lane2" => tr("Extra Lane 2", "追加レーン 2"),
     "auto" => tr("Auto", "自動"),
 ];
+
+/// [`SOUND_KIND_CHOICES`] の「自動」の番号
+const SOUND_KIND_AUTO: usize = 3;
 
 /// 特殊な音の種類 1 つ。`auto` は既定で自動にするか
 const fn sound_kind(key: &'static str, name: Tr, auto: bool, desc: Tr) -> Def {
@@ -570,21 +577,28 @@ const fn sound_kind(key: &'static str, name: Tr, auto: bool, desc: Tr) -> Def {
         name,
         kind: Kind::Choice {
             choices: SOUND_KIND_CHOICES,
-            default: auto as usize,
+            default: if auto { SOUND_KIND_AUTO } else { 0 },
         },
         desc,
         in_play: false,
     }
 }
 
+/// 特殊な音の追加レーンの置き場所（[`crate::lane_layout::ExtraPlace`]）
+pub const EXTRA_LANE_PLACE: &str = "extra_lane_place";
+/// 特殊な音の追加レーンを足して広がったレーンを、細くして元の幅に収めるか
+pub const EXTRA_LANE_WIDTH: &str = "extra_lane_width";
+/// 譜面が決めた追加レーン（`#EXLANE1`・`#EXLANE2`）を使う
+pub const CHART_EXTRA_LANES: &str = "chart_extra_lanes";
+
 const CYMBAL_KIND_DESC: Tr = tr(
-    "Notes whose sound is named like this (they sit in the CY, LC or RD lane).\nPlay: hit them on a pad assigned to this sound in Input, or on the pad of their lane. Auto: they play by themselves and don't count.",
-    "音の名前でこの音と分かった音符です（CY・LC・RD などのレーンにあります）。\n叩く: 入力でこの音に割り当てたパッドか、置かれたレーンのパッドで叩きます。自動: 音だけ鳴らし、判定に入れません。",
+    "Notes whose sound is named like this (they sit in the CY, LC or RD lane).\nPlay: hit them on a pad assigned to this sound in Input, or on the pad of their lane. Extra Lane 1 or 2: show them in an extra lane at the edge of the screen. Auto: they play by themselves and don't count.",
+    "音の名前でこの音と分かった音符です（CY・LC・RD などのレーンにあります）。\n叩く: 入力でこの音に割り当てたパッドか、置かれたレーンのパッドで叩きます。追加レーン 1・2: 画面の端の追加レーンに出します。自動: 音だけ鳴らし、判定に入れません。",
 );
 
 const AUTO_KIND_DESC: Tr = tr(
-    "Notes whose sound is named like this (authors put them in a nearby lane, like HT or SD).\nAuto: they play by themselves and don't count toward your score. Play: hit them like any note in their lane, or on a pad assigned to this sound.",
-    "音の名前でこの音と分かった音符です（作者が HT や SD など近いレーンに置いています）。\n自動: 音だけ鳴らし、判定やスコアに入れません。叩く: 置かれたレーンの音符として、またはこの音に割り当てたパッドで叩きます。",
+    "Notes whose sound is named like this (authors put them in a nearby lane, like HT or SD).\nAuto: they play by themselves and don't count toward your score. Play: hit them like any note in their lane, or on a pad assigned to this sound. Extra Lane 1 or 2: show them in an extra lane at the edge of the screen.",
+    "音の名前でこの音と分かった音符です（作者が HT や SD など近いレーンに置いています）。\n自動: 音だけ鳴らし、判定やスコアに入れません。叩く: 置かれたレーンの音符として、またはこの音に割り当てたパッドで叩きます。追加レーン 1・2: 画面の端の追加レーンに出します。",
 );
 
 /// 音量と鳴らすもの（上流の ChipVolume、AutoVolume、BGM Sound、BGMAdjust、Metronome）
@@ -1335,6 +1349,54 @@ pub const ALL: &[Def] = &[
         true,
         AUTO_KIND_DESC,
     ),
+    Def {
+        key: EXTRA_LANE_PLACE,
+        group: Group::Pads,
+        section: SOUND_KIND_SECTION,
+        name: tr("Extra Lane Position", "追加レーンの場所"),
+        kind: Kind::Choice {
+            choices: choices![
+                "right" => tr("Both on the Right", "右に 2 本"),
+                "split" => tr("Left and Right", "左と右に 1 本ずつ"),
+            ],
+            default: 1,
+        },
+        desc: tr(
+            "Where the extra lanes go. Both on the Right: to the right of the cymbals. Left and Right: Extra Lane 1 to the left of the left cymbal, Extra Lane 2 to the right of the cymbals.",
+            "追加レーンを出す場所です。右に 2 本: シンバルの右に並べます。左と右に 1 本ずつ: 追加レーン 1 を左シンバルの左に、追加レーン 2 をシンバルの右に出します。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: EXTRA_LANE_WIDTH,
+        group: Group::Pads,
+        section: SOUND_KIND_SECTION,
+        name: tr("Extra Lane Width", "追加レーンの幅"),
+        kind: Kind::Choice {
+            choices: choices![
+                "fit" => tr("Fit (Narrower Lanes)", "細くして収める"),
+                "wide" => tr("Full Width", "そのままの幅"),
+            ],
+            default: 1,
+        },
+        desc: tr(
+            "Fit: all lanes get a little narrower so the screen layout stays the same. Full Width: lanes keep their width, and the combo and jacket on the right get smaller.",
+            "細くして収める: レーンを少しずつ細くして、画面の並びはそのままにします。そのままの幅: レーンの幅は変えず、右のコンボやジャケットを小さくします。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: CHART_EXTRA_LANES,
+        group: Group::Pads,
+        section: SOUND_KIND_SECTION,
+        name: tr("Use the Song's Extra Lanes", "曲で決めた追加レーンを使う"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "Some songs say which sounds go to the extra lanes (set in DTX Web Editor). When ON, those songs use their own extra lanes instead of the settings above. Sounds set to Auto stay auto.",
+            "どの音を追加レーンに出すかを決めてある曲があります（DTX Web Editor で決められます）。ON なら、その曲では上の設定の代わりに曲で決めた追加レーンを使います。自動にした音は自動のままです。",
+        ),
+        in_play: false,
+    },
     volume(
         AUTO_VOLUME,
         tr("BGM Volume", "BGM の音量"),
@@ -1780,15 +1842,30 @@ impl Values {
 
     /// 自動で鳴らす特殊な音の種類（特殊な音で「自動」にしたもの）
     pub fn auto_kinds(&self) -> Vec<SoundKind> {
-        SoundKind::ALL
-            .into_iter()
-            .filter(|&k| self.choice(sound_kind_key(k)) == 1)
-            .collect()
+        self.kind_places().auto_kinds()
     }
 
-    /// 特殊な音の種類 `kind` を自動にするか、叩くかを決める
-    pub fn set_auto_kind(&mut self, kind: SoundKind, auto: bool) {
-        self.set_raw(sound_kind_key(kind), i64::from(auto));
+    /// 特殊な音の種類 `kind` の扱い
+    pub fn kind_place(&self, kind: SoundKind) -> KindPlace {
+        KindPlace::from_index(self.choice(sound_kind_key(kind)))
+    }
+
+    /// 特殊な音の種類 `kind` の扱いを決める
+    pub fn set_kind_place(&mut self, kind: SoundKind, place: KindPlace) {
+        self.set_raw(sound_kind_key(kind), place.index() as i64);
+    }
+
+    /// 特殊な音の種類ごとの扱い（全部の曲の設定）
+    pub fn kind_places(&self) -> KindPlaces {
+        KindPlaces(SoundKind::ALL.map(|k| self.kind_place(k)))
+    }
+
+    /// 特殊な音の追加レーンの置き場所
+    pub fn extra_lane_place(&self) -> crate::lane_layout::ExtraPlace {
+        match self.choice(EXTRA_LANE_PLACE) {
+            0 => crate::lane_layout::ExtraPlace::Right,
+            _ => crate::lane_layout::ExtraPlace::Split,
+        }
     }
 }
 

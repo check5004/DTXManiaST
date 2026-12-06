@@ -24,6 +24,7 @@ DTX Web Editor と同じ譜面・同じ正解を共有し、両方のテスト�
 - `rim_wavs`（省略できる）はスネアの音符の音のうち、リムの音らしいもの（音のファイル名か `#WAVzz` の行の注釈に rim・stick・リムなどが入っているもの）の `#WAVzz` の番号を小さい順に
 - `sound_kinds`（省略できる）はドラムのレーンに無い音（スプラッシュ・チャイナ・クラップなど）の音符の、`#WAVzz` の番号とレーンの組ごとの種類（`splash`・`china`・`cowbell`・`clap`・`tambourine`・`shaker`・`percussion`）。名前で分からない音は入れない
 - `rim_names`（省略できる）はリムの音の名前から分かる種類を `#WAVzz` の番号ごとに。`CrossStick`（stick・cross・rim click・GM の 37 番、カタカナのスティック・クロス）、`Rimshot`（rimshot・open rim・リムショット）、`Rim`（どちらとも分からない）。ファイル名と注釈の両方に手がかりがあれば、クロススティック、リムショット、リムの順に強い方
+- `extra_lanes`（省略できる）は譜面が決めた特殊な音の追加レーン（`#EXLANE1`・`#EXLANE2`）の、1 本目と 2 本目の種類を `SoundKind::ALL` の並び（splash・china・cowbell・clap・tambourine・shaker・percussion）で
 - `measure` は小節の番号（DTX の `#xxxyy` の `xxx`）、`pos` は小節の中の位置を約分した分数（頭は `"0"`）。どちらも省略できる。練習の記録で音符を見分けるのに使う
 
 | 譜面 | 確かめること | 文字コード |
@@ -37,3 +38,4 @@ DTX Web Editor と同じ譜面・同じ正解を共有し、両方のテスト�
 | special_sounds | ドラムのレーンに無い音の見分け（ファイル名と注釈、左ペダルのスプラッシュ・スネアに重ねたクラップ・レーンの名前で始まる注釈は入れない） | UTF-8 |
 | snare_rim_kinds | リムショットとクロススティックの名前での見分け（`037_Rimshot ;CROSS STICK` はクロス、`370` は 37 番でない） | UTF-8 |
 | template_headings | ひな形の見出しのままの注釈（`SE1 Hand Clap`・`SE1 Side Stick`・`CY* China` など）は特殊な音とリムの見分けに使わない。ファイル名で分かる音と見出しでない注釈は見る | UTF-8 |
+| extra_lanes | 特殊な音の追加レーン（`#EXLANE1`・`#EXLANE2`）。区切りは空白かカンマ、大文字・小文字は問わない、知らない名前は飛ばす、両方に書いた種類は 1 本目 | UTF-8 |

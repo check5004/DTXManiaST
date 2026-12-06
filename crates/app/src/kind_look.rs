@@ -109,6 +109,12 @@ pub fn lane_src(lane: DrumLane) -> (f32, f32) {
     (sx as f32, w as f32)
 }
 
+/// 特殊な音の追加レーンのチップの、7_chips_drums.png の切り出しの左と幅（HH オープンの白いチップ）
+pub fn extra_lane_src() -> (f32, f32) {
+    let (sx, w) = COLUMNS[10];
+    (sx as f32, w as f32)
+}
+
 /// 7_chips_drums.png から、特殊な音の音符のチップを段ごとに作った絵（元の幅 × 64 × 7 段）
 pub fn kind_chips(src: RgbaImage) -> RgbaImage {
     let mut out = RgbaImage::new(src.width(), CHIP_H * ROWS);
@@ -199,6 +205,13 @@ fn dashes(chip: &RgbaImage) -> RgbaImage {
 
 /// 色相を `h` 度に回す（明るさと透明さはそのまま。色の薄い所は薄いまま）
 fn hue(chip: &RgbaImage, h: f32) -> RgbaImage {
+    // 白いチップ（HH オープンや追加レーン）は色相を回しても色が付かないので、色を塗る
+    let seen: Vec<f32> = chip
+        .pixels()
+        .filter(|p| p[3] > 100)
+        .map(|p| rgb_to_hsv(p[0], p[1], p[2]).1)
+        .collect();
+    let pale = !seen.is_empty() && seen.iter().sum::<f32>() / (seen.len() as f32) < 0.15;
     let mut out = chip.clone();
     for p in out.pixels_mut() {
         let [r, g, b, a] = p.0;
@@ -206,7 +219,13 @@ fn hue(chip: &RgbaImage, h: f32) -> RgbaImage {
             continue;
         }
         let (_, s, v) = rgb_to_hsv(r, g, b);
-        let s = if s > 0.15 { (s * 1.1).min(1.0) } else { s };
+        let s = if pale {
+            s.max(0.75)
+        } else if s > 0.15 {
+            (s * 1.1).min(1.0)
+        } else {
+            s
+        };
         let (r, g, b) = hsv_to_rgb(h, s, v);
         *p = Rgba([r, g, b, a]);
     }

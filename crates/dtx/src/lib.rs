@@ -4,6 +4,7 @@
 //! 上流のコードは移植せず、ふるまいだけを合わせて書き直したもの。
 
 mod encoding;
+mod extra_lane;
 mod lane;
 mod number;
 mod parse;
@@ -14,6 +15,7 @@ mod tempo_cue;
 mod timing;
 
 pub use encoding::{DtxEncoding, decode};
+pub use extra_lane::{EXTRA_LANE_KEYS, EXTRA_LANES, ExtraLanes};
 pub use lane::DrumLane;
 pub use number::{parse_base36x2, parse_hex2, parse_measure, parse_nx_number};
 pub use parse::{Chart, Chip, Warning, parse};

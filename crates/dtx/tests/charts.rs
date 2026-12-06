@@ -25,6 +25,8 @@ struct Expected {
     rim_names: Option<BTreeMap<String, String>>,
     /// ドラムのレーンに無い音（スプラッシュ・クラップなど）の音符の、音の番号とレーンの組ごとの種類（省略できる）
     sound_kinds: Option<Vec<ExpectedKind>>,
+    /// 譜面が決めた特殊な音の追加レーン（1 本目・2 本目の種類。省略できる）
+    extra_lanes: Option<[Vec<String>; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -189,6 +191,13 @@ fn shared_test_charts() {
                 .collect();
             want.sort_unstable();
             assert_eq!(got, want, "{name}: sound kinds");
+        }
+        if let Some(want) = &expected.extra_lanes {
+            let got = chart.extra_lanes().expect("extra lanes");
+            for (i, kinds) in want.iter().enumerate() {
+                let got: Vec<&str> = got.kinds(i).iter().map(|k| k.key()).collect();
+                assert_eq!(got, *kinds, "{name}: extra lane {}", i + 1);
+            }
         }
         if let Some(want) = &expected.rim_names {
             let got: BTreeMap<u16, String> = chart
