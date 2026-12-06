@@ -11,7 +11,8 @@
 //!
 //! 値は [`SoundKind::key`] の名前を空白か `,` で区切って並べる（大文字と小文字は問わない。知らない名前は読み飛ばす）。
 //! どちらかの行があれば、譜面がこの曲の追加レーンを決めたものとし、書いていない種類は元のレーンに出す。
-//! 同じ種類を両方に書いたら、1 本目にする。
+//! 同じ種類を両方に書いたら、1 本目にする。どの種類も追加レーンに出さないと決めた譜面は、
+//! DTX Web Editor が `#EXLANE1 none` と書く（`none` は知らない名前として読み飛ばし、行があることだけが効く）。
 //!
 //! 上流の DTXMania は、知らないヘッダの行を読み飛ばす（5 文字のコマンドだけを音符の行として読み、
 //! `EXLANE1` で始まる名前のコマンドも無い）ので、この行を足した譜面もそのまま遊べる。
@@ -126,6 +127,9 @@ mod tests {
         // 空の行でも決めたことになる（どの種類も元のレーン）
         let empty = crate::load(b"#EXLANE1\n").extra_lanes().unwrap();
         assert!(empty.is_empty());
+        // エディタが書く「どれも出さない」
+        let none = crate::load(b"#EXLANE1: none\n").extra_lanes().unwrap();
+        assert!(none.is_empty());
         // 両方に書いた種類は 1 本目
         let both = crate::load(b"#EXLANE2 clap\n#EXLANE1 clap\n")
             .extra_lanes()
