@@ -540,6 +540,9 @@ pub struct Play {
     click_next: usize,
     /// 音符ごとの結果（判定したものだけ埋まる）
     note_hits: Vec<Option<NoteHit>>,
+    /// 音符ごとの、叩いたときの入力の補正とこの曲の補正の合計（ミリ秒）。演奏の途中で補正を変えても、
+    /// 記録のずれに足し戻す値（補正のおすすめに使う）が叩いたときの値になるように覚えておく
+    note_applied: Vec<f64>,
     strays: Vec<StrayHit>,
     sounds: HashMap<u16, Sound>,
     /// 譜面の音の鳴らし方（自動で鳴らす音、音ごとの音量と左右、空打ちの音）
@@ -988,6 +991,7 @@ impl Play {
             metronome,
             click_next: 0,
             note_hits: vec![None; note_count],
+            note_applied: vec![0.0; note_count],
             strays: Vec::new(),
             sounds,
             chart_sounds,
@@ -1105,6 +1109,7 @@ impl Play {
                     log::warn!("withdrawn lap had judged notes");
                 }
                 self.note_hits.truncate(w.notes_from);
+                self.note_applied.truncate(w.notes_from);
                 if let Some(a) = self.audio.as_mut() {
                     a.cancel_from(w.audio_from_ms + lag);
                 }
@@ -1144,6 +1149,7 @@ impl Play {
             }
             let range = self.judge.extend(notes);
             self.note_hits.resize(self.judge.notes().len(), None);
+            self.note_applied.resize(self.judge.notes().len(), 0.0);
             // 曲のブレイクで音を消す所（曲の時刻）
             let cuts = p.break_windows(&lap);
             let demo = p.take_demo();
@@ -1587,6 +1593,7 @@ impl Play {
         let song_offset = self.song_offset_ms;
         f.next_sound = f.takes.partition_point(|t| t.ms + song_offset < to);
         self.note_hits = vec![None; self.judge.notes().len()];
+        self.note_applied = vec![0.0; self.judge.notes().len()];
         self.strays.clear();
         self.hit_offsets.clear();
         self.fx.clear();
@@ -2217,6 +2224,7 @@ impl Play {
         }
         self.notes_per_measure = count_per_measure(judge.notes(), self.notes_per_measure.len());
         self.note_hits = vec![None; judge.notes().len()];
+        self.note_applied = vec![0.0; judge.notes().len()];
         self.judge = judge;
         self.auto_sound_notes = split.auto_notes;
         self.auto_kinds = split.auto_kinds;
@@ -2526,6 +2534,7 @@ impl Play {
                 .measure_beats
                 .get(note.at.measure as usize)
                 .map(|start| (note.beat - start).rem_euclid(1.0));
+            self.note_applied[e.note] = self.input_offset_ms + self.song_offset_ms;
             self.note_hits[e.note] = Some(NoteHit {
                 at: note.at,
                 lane: note.lane,
@@ -2691,6 +2700,13 @@ impl Play {
                 settings += &format!(",\"best_bpm\":{best}");
             }
         }
+        // 叩いたときの補正の平均（記録のずれに足し戻す値。途中で補正を変えたときに、終わりの値で足し戻さないため）
+        if let Some(applied) = self.applied_offset_ms() {
+            settings += &format!(
+                ",\"applied_offset_ms\":{}",
+                (applied * 100.0).round() / 100.0
+            );
+        }
         settings.push('}');
         if self.drill.is_some() {
             let laps = self.drill_laps();
@@ -2771,6 +2787,37 @@ impl Play {
             // スコアは演奏の画面が数えている（History::save で入れる）
             score: None,
         })
+    }
+
+    /// 記録のずれに使う叩けた音符（練習は最後まで叩いた等速以上の周だけ。記録の `recent_lags` と同じ）を
+    /// 叩いたときの、入力の補正とこの曲の補正の合計の平均。叩けた音符が無ければ None
+    fn applied_offset_ms(&self) -> Option<f64> {
+        let indices: Vec<usize> = match &self.practice {
+            None => (0..self.note_hits.len()).collect(),
+            Some(p) => p
+                .laps
+                .iter()
+                .filter(|l| {
+                    l.complete() && !l.notes.is_empty() && !l.rest && l.plan.speed >= 1.0 - 1e-6
+                })
+                .flat_map(|l| l.notes.clone())
+                .collect(),
+        };
+        let (sum, n) = indices
+            .into_iter()
+            .filter(|&i| {
+                self.note_hits
+                    .get(i)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|h| h.offset_ms.is_some())
+            })
+            .fold((0.0, 0usize), |(sum, n), i| {
+                (
+                    sum + self.note_applied.get(i).copied().unwrap_or(0.0),
+                    n + 1,
+                )
+            });
+        (n > 0).then(|| sum / n as f64)
     }
 
     /// 基礎練習の段ごとの周（音符を 1 つでも判定した段だけ）。速度は目標のテンポに対する段のテンポ
@@ -3601,6 +3648,38 @@ mod tests {
         p.song_offset_ms = 10.0;
         // 合わせて 13 ms 遅く叩くのがちょうど
         assert_eq!(p.judge_ms(4013.0), 4000.0);
+    }
+
+    #[test]
+    fn sessions_keep_the_offsets_used_for_each_hit() {
+        // 全体 -7 で 1 打目（9 ms 早い）、途中でこの曲の補正を -7 にして 2 打目（2 ms 早い）
+        let mut p = load_text(
+            "applied-offset",
+            "#BPM 60\n#00112: 0101\n",
+            &Rules::default(),
+        );
+        p.audio = None;
+        p.input_offset_ms = -7.0;
+        let notes: Vec<f64> = p.judge.notes().iter().map(|n| n.ms).collect();
+        let hit = |p: &mut Play, ms: f64| {
+            let events = p.judge.hit(Hit {
+                ms,
+                lane: DrumLane::SD,
+                velocity: 100,
+            });
+            p.record(&events, None, None);
+        };
+        hit(&mut p, notes[0] - 9.0);
+        p.song_offset_ms = -7.0;
+        hit(&mut p, notes[1] - 2.0);
+        let s = p.session().unwrap();
+        // 足し戻す値は叩いたときの平均（-7 と -14 で -10.5）。終わりの値（-14）ではない
+        assert!(
+            s.settings.contains("\"applied_offset_ms\":-10.5"),
+            "{}",
+            s.settings
+        );
+        assert!(s.settings.contains("\"song_offset_ms\":-7"));
     }
 
     #[test]

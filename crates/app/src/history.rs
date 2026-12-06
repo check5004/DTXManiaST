@@ -55,8 +55,12 @@ fn lag_sample(l: SessionLag, charts: &[PathBuf]) -> LagSample {
             |d| d.to_string_lossy().into_owned(),
         )
     };
-    let applied = json_number(&l.settings, "input_offset_ms").unwrap_or(0.0)
-        + json_number(&l.settings, "song_offset_ms").unwrap_or(0.0);
+    // 叩いたときの補正の平均があればそれを使う（演奏の途中で補正を変えたプレイでも、足し戻す値がずれない）。
+    // 前のバージョンの記録には無いので、終わりの入力の補正とこの曲の補正の合計
+    let applied = json_number(&l.settings, "applied_offset_ms").unwrap_or_else(|| {
+        json_number(&l.settings, "input_offset_ms").unwrap_or(0.0)
+            + json_number(&l.settings, "song_offset_ms").unwrap_or(0.0)
+    });
     LagSample {
         song,
         hits: l.hits,
@@ -685,5 +689,14 @@ mod tests {
         let s = lag_sample(lag("songs/b/ext.dtx", "{\"input_offset_ms\":-2}"), &charts);
         assert_eq!(s.song, Path::new("songs/b").to_string_lossy());
         assert_eq!(s.raw_ms, 2.0);
+        // 叩いたときの補正の平均があれば、終わりの補正よりそちらを使う（途中で補正を変えたプレイ）
+        let s = lag_sample(
+            lag(
+                "songs/a/mas.dtx",
+                "{\"input_offset_ms\":-7,\"song_offset_ms\":-7,\"applied_offset_ms\":-10.5}",
+            ),
+            &charts,
+        );
+        assert_eq!(s.raw_ms, -6.5);
     }
 }
