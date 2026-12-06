@@ -36,12 +36,14 @@ mod fonts;
 mod frames;
 mod game;
 mod gfx;
+mod highlight;
 mod history;
 mod input_gate;
 mod inputs;
 mod jobs;
 mod kind_board;
 mod kind_look;
+mod kit_demo;
 mod kit_phrase;
 mod kit_view;
 mod lag_view;
@@ -94,7 +96,7 @@ mod version;
 mod window_mode;
 mod xa;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -553,6 +555,8 @@ struct App {
     kits: module_kits::Kits,
     /// 簡易設定で V51 のキットを選んで、V51 を切り替えている（簡易設定を閉じたら前のキットに戻す）
     auditioning: bool,
+    /// キットを選ぶあいだに流す、曲の見せ場
+    kit_demo: kit_demo::KitDemo,
     /// 選曲で選んでいる譜面と、その曲に決めた V51 のキット（譜面が変わったら読み直す）
     select_kit: (Option<(Option<PathBuf>, &'static str)>, Option<u16>),
     /// 起動できなかったわけ（ループを抜けてから知らせる）
@@ -743,6 +747,24 @@ const CONFIG_LEAVE_OPEN_DELAY: Duration = Duration::from_millis(150);
 /// 読み込みを Esc でやめてから閉じ始めるまで（v2：10 フレーム）
 const LOADING_CANCEL_CLOSE_DELAY: Duration = Duration::from_millis(167);
 
+/// 音源 `model` の MIDI 入力の割り当て（レーンごとのノート番号）。その音源の入力を開いていなければ空。
+/// キットを選ぶときに流す曲の見せ場で、レーンを鳴らすパッドを選ぶのに使う（[`kit_demo::pads`]）
+fn module_lane_notes(
+    ports: &[midi::PortInfo],
+    inputs: &[Normalizer],
+    model: Option<drum_module::vseries::Model>,
+) -> BTreeMap<DrumLane, Vec<u8>> {
+    let Some(model) = model else {
+        return BTreeMap::new();
+    };
+    ports
+        .iter()
+        .zip(inputs)
+        .find(|(p, _)| p.open && module_link::port_model(&p.name) == Some(model))
+        .map(|(_, n)| n.profile().lane_notes())
+        .unwrap_or_default()
+}
+
 /// MIDI の機器を開く（使わない設定にした機器は開かない）
 fn open_midi(config: &Config) -> Option<MidiIn> {
     MidiIn::open(|ports| inputs::ports_to_open(config, ports))
@@ -851,6 +873,7 @@ impl App {
             quit: false,
             kits: module_kits::Kits::start(),
             auditioning: false,
+            kit_demo: kit_demo::KitDemo::default(),
             select_kit: (None, None),
             startup_error: None,
             shutter: Shutter::new(),
@@ -2438,8 +2461,10 @@ impl App {
         // 簡易設定で選んでいたキットは、閉じたら前のキットに戻す
         if self.auditioning && self.quick.is_none() {
             self.auditioning = false;
+            self.kit_demo.stop(&mut self.sfx, &self.kits);
             self.kits.end_audition();
         }
+        self.pump_kit_demo();
         // つないでいる音源の機種が分かった・変わったら、この曲のキットをその機種のものに読み直す
         let kit_for = self.kits.model().map(|m| m.key);
         if let Some(t) = &mut self.timing
@@ -2693,6 +2718,8 @@ impl App {
         if matches!(self.screen, Screen::Select)
             && self.after_close.is_none()
             && self.menu.is_none()
+            // キットを選ぶあいだは曲の見せ場を流している
+            && !self.kit_demo.playing()
         {
             // 選んでから少し待ってプレビューの音を鳴らす（上流 CActSelectPresound）
             let preview = if self.view.settled_for(&self.songs, PREVIEW_WAIT) {
@@ -3130,6 +3157,7 @@ impl App {
             model: model.name.to_owned(),
             at: timing.kit.unwrap_or(0),
             labels,
+            status: self.kit_demo.status().line(model.name),
         })
     }
 
@@ -3151,8 +3179,55 @@ impl App {
         self.history.set_song_kit(&t.charts, model.key, kit);
         // 選曲の札も読み直す
         self.select_kit.0 = None;
-        self.kits.audition(kit);
+        let model = Some(model);
+        let (ports, inputs) = (
+            self.midi.as_ref().map_or(&[][..], |m| m.ports.as_slice()),
+            &self.menu_inputs,
+        );
+        self.kit_demo
+            .change_kit(&self.kits, kit, || module_lane_notes(ports, inputs, model));
         self.auditioning = true;
+    }
+
+    /// 簡易設定でキットの行にいるあいだは、曲の見せ場を音源で叩いて聞かせる（行に来たら用意し始める）
+    fn pump_kit_demo(&mut self) {
+        let model = self.kits.model();
+        let on_row = matches!(self.screen, Screen::Select)
+            && model.is_some()
+            && self
+                .quick
+                .as_ref()
+                .is_some_and(|q| q.focused() == Some(ItemId::SongKit));
+        if on_row
+            && let Some(path) = self.songs.selected_chart()
+            && !self.kit_demo.is_for(&path)
+        {
+            let rules = self.song_rules(&path);
+            let preview = self.view.preview_path(&self.songs);
+            self.kit_demo.prepare(
+                &path,
+                preview,
+                self.sfx.rate(),
+                kit_demo::Options {
+                    auto_lanes: rules.auto,
+                    auto_kinds: rules.auto_kinds,
+                    auto_mix: rules.auto_mix,
+                },
+            );
+        }
+        let kit = self.timing.as_ref().and_then(|t| t.kit);
+        let (ports, inputs) = (
+            self.midi.as_ref().map_or(&[][..], |m| m.ports.as_slice()),
+            &self.menu_inputs,
+        );
+        if self
+            .kit_demo
+            .update(&mut self.sfx, &self.kits, on_row, kit, || {
+                module_lane_notes(ports, inputs, model)
+            })
+        {
+            self.auditioning = true;
+        }
     }
 
     /// 選曲の簡易設定（パッドは RD、キーボードは F2）を開く

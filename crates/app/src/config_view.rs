@@ -1157,6 +1157,8 @@ pub struct KitInfo {
     pub at: u16,
     /// 選択肢（0 は「決めない」、1〜200 はキットの番号と名前）
     pub labels: Vec<String>,
+    /// 流している曲の見せ場の様子（説明の終わりに足す 1 行。流していなければ None）
+    pub status: Option<String>,
 }
 
 /// 他の DTXMania からの引き継ぎ（設定の画面に出すもの）
@@ -1309,10 +1311,15 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
 fn kit_row(k: &KitInfo) -> Row {
     let at = usize::from(k.at).min(k.labels.len().saturating_sub(1));
     let m = &k.model;
-    let desc = i18n::tf!(
-        "Switches the {m} to this kit when this song starts, and back when you return to song select. The {m} changes as you choose and plays a short beat with a tom fill.",
-        "この曲を始めるときに {m} をこのキットにし、選曲に戻ると前のキットに戻します。選ぶと {m} も切り替わり、8 ビートとタム回しを鳴らします。"
+    // 説明の欄は 2 行。2 行目は、この行にいるあいだに流しているもの
+    let mut desc = i18n::tf!(
+        "Uses this kit on the {m} for this song, and switches back after.",
+        "この曲を始めるときに {m} をこのキットにし、選曲に戻ると元のキットに戻します。"
     );
+    if let Some(s) = &k.status {
+        desc.push('\n');
+        desc.push_str(s);
+    }
     row(
         ItemId::SongKit,
         &i18n::tf!("{m} Kit", "{m} のキット"),
@@ -2847,6 +2854,8 @@ pub struct ConfigView {
     leaving: bool,
     /// 選曲や一時停止に重ねる板（左の列が無く、一番上で戻ると閉じる）
     panel: bool,
+    /// カーソルのある項目（一覧を描いたか、操作したときのもの）
+    focused: Option<ItemId>,
 }
 
 impl Default for ConfigView {
@@ -2872,6 +2881,7 @@ impl ConfigView {
             entered: Instant::now(),
             leaving: false,
             panel: false,
+            focused: None,
         }
     }
 
@@ -2892,6 +2902,11 @@ impl ConfigView {
             && self.confirm.is_none()
             && self.wait.is_none()
             && self.flow.is_none()
+    }
+
+    /// カーソルのある項目（選ぶ窓を開いていれば、その項目）
+    pub fn focused(&self) -> Option<ItemId> {
+        self.picker.map(|p| p.id).or(self.focused)
     }
 
     /// 真ん中に出している一覧
@@ -2987,6 +3002,7 @@ impl ConfigView {
                 .unwrap_or(at)
         };
         *self.cursor_mut() = fixed;
+        self.focused = rows[fixed].id;
     }
 
     /// 出る（v2 と同じく、白へは消さずに App がシャッターを閉じる）
@@ -5624,6 +5640,7 @@ mod tests {
             labels: std::iter::once("決めない".to_owned())
                 .chain((1..=200).map(|k| format!("{k} Kit")))
                 .collect(),
+            status: None,
         }
     }
 
@@ -5644,7 +5661,39 @@ mod tests {
         assert_eq!(list[i].value, "12 Kit");
         // 項目名と説明はつないでいる機種の名前
         assert_eq!(list[i].name, "V31 のキット");
-        assert!(list[i].desc.contains("選ぶと V31 も切り替わり"));
+        assert!(
+            list[i]
+                .desc
+                .starts_with("この曲を始めるときに V31 をこのキットにし")
+        );
+        // 流している所は説明の終わりに
+        let playing = ConfigInfo {
+            kit: Some(KitInfo {
+                status: Some(
+                    "選曲で流れる所（小節 49〜56）を V31 のドラムで流しています。".to_owned(),
+                ),
+                ..kit_info(12)
+            }),
+            ..info(&c)
+        };
+        let list = rows(Page::Quick, &playing);
+        assert!(
+            list[find(&list, ItemId::SongKit)].desc.ends_with(
+                "戻します。\n選曲で流れる所（小節 49〜56）を V31 のドラムで流しています。"
+            )
+        );
+        // カーソルを置くと、その行にいると分かる
+        let mut v = ConfigView::panel(Page::Quick);
+        v.sync(&list);
+        assert_ne!(v.focused(), Some(ItemId::SongKit));
+        for _ in 0..list.len() {
+            if v.focused() == Some(ItemId::SongKit) {
+                break;
+            }
+            v.input(ConfigInput::Down, &list);
+            v.sync(&list);
+        }
+        assert_eq!(v.focused(), Some(ItemId::SongKit));
         // 曲を選んでいなければ出さない（BOX など）
         let no_song = ConfigInfo {
             song: false,

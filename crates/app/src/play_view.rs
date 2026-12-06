@@ -22,7 +22,8 @@ use crate::gfx::{Canvas, Gfx, Glyphs, Opt, Src, Tex, fit_scale, src};
 use crate::kind_look::{KindLook, kind_chips};
 use crate::lag_view::HitErrorBar;
 use crate::lane_layout::{
-    ALL_LANES, EXTRA_CHIP_W, ExtraPlace, LANES, LANES_LEFT, LANES_W, LEFT_BASS_W, Lane, Layout,
+    ALL_LANES, EXTRA_CHIP_W, ExtraPad, ExtraPlace, LANES, LANES_LEFT, LANES_W, LEFT_BASS_W, Lane,
+    Layout,
 };
 use crate::movie::Movies;
 use crate::rim_look::{CHIP_H, CHIP_W, PAD_SIZE, RimLook, rim_chips, rim_ring};
@@ -125,7 +126,7 @@ const PADS: [(f32, f32); LANES] = [
     (96.0, 192.0), // LP
     (288.0, 0.0),  // RD
     (96.0, 192.0), // LBD（LP のペダルの絵）
-    (288.0, 0.0),  // 追加レーン（RD のシンバルの絵を銀色に）
+    (288.0, 0.0),  // 追加レーン（RD のシンバルの絵を銀色に。太鼓にしたら HT の絵）
     (288.0, 0.0),
 ];
 /// パッドを描く順（上流 `CActPerfDrumsPad.n描画順`。足した左バスドラムは LP の次）
@@ -196,8 +197,6 @@ const PIECES: [(f32, f32); LANES] = [
     (EXTRA_CHIP_SX, 46.0),
 ];
 
-/// 判定の文字の縦の段（上流 `n文字の縦表示位置`、`ELane` の順）
-const JUDGE_ROW: [i32; LANES] = [-1, 1, 1, 2, 0, 0, 1, -1, 2, 1, 2, 2, 0];
 /// 描く音符: レーン、y、濃さ、スネアのどこで叩く音符か、特殊な音の音符なら [`kind_chips`] の絵の段の上、
 /// 特殊な音の追加レーンに出す音符ならそのレーン
 type ShownChip = (DrumLane, f32, f32, Stroke, Option<f32>, Option<Lane>);
@@ -808,8 +807,10 @@ pub struct Looks {
     pub tempo_cues: bool,
     /// レーンの並び（特殊な音の追加レーンは曲で決まるので、[`PlayView::new`] で足す）
     pub layout: Layout,
-    /// 特殊な音の追加レーンの置き場所
-    pub extra_place: ExtraPlace,
+    /// 特殊な音の追加レーン 1 本目・2 本目を差し込む所
+    pub extra_places: [ExtraPlace; 2],
+    /// 特殊な音の追加レーン 1 本目・2 本目のパッドの絵
+    pub extra_pads: [ExtraPad; 2],
     /// 追加レーンを足して広がったレーンを、左バスドラムのレーンを足したときの幅に縮めて描く
     pub extra_fit: bool,
     pub hho: HhoLook,
@@ -871,7 +872,8 @@ impl Looks {
             hit_error: v.flag(s::HIT_ERROR_BAR),
             tempo_cues: v.flag(s::TEMPO_CUES),
             layout: Layout::from_settings(v),
-            extra_place: v.extra_lane_place(),
+            extra_places: v.extra_lane_places(),
+            extra_pads: v.extra_lane_pads(),
             extra_fit: v.choice(crate::settings::EXTRA_LANE_WIDTH) == 0,
             hho: match v.choice(s::HHO_GRAPHICS) {
                 1 => HhoLook::NoCircle,
@@ -994,7 +996,7 @@ impl PlayView {
         // 特殊な音の追加レーンは、この曲で出す種類があるものだけ足す
         looks.layout = looks
             .layout
-            .with_extra_lanes(play.extra_lanes.used(), looks.extra_place);
+            .with_extra_lanes(play.extra_lanes.used(), looks.extra_places);
         if looks.extra_fit {
             looks.layout = looks.layout.fit(LANES_W + LEFT_BASS_W);
         }
@@ -2263,12 +2265,19 @@ impl PlayView {
                 continue;
             }
             let x = self.looks.layout.pad[l.i()];
-            let (sx, sy) = PADS[l.i()];
+            let (sx, sy) = match l {
+                Lane::EX1 | Lane::EX2
+                    if self.looks.extra_pads[l.i() - Lane::EX1.i()] == ExtraPad::Drum =>
+                {
+                    PADS[Lane::HT.i()]
+                }
+                _ => PADS[l.i()],
+            };
             let st = self.pads[l.i()];
             let y = if self.looks.reverse { 70.0 } else { 570.0 } + st.dip as f32;
             let s = src(sx, sy, 96.0, 96.0);
             if l.is_extra() {
-                // 追加レーンのパッドは銀色のシンバル
+                // 追加レーンのパッドは銀色のシンバルか太鼓
                 if let Some(t) = lane_tex(g, l, "Graphics/7_pads.png") {
                     c.part(&t, x, y, s);
                 }
@@ -2533,10 +2542,10 @@ impl PlayView {
                 continue;
             }
             let (lx, lw) = self.looks.layout.judge[i];
-            let row = JUDGE_ROW[i];
+            let row = self.looks.layout.judge_row[i];
             let mut xc = lx + lw / 2;
-            if ALL_LANES[i].is_extra() {
-                // 追加レーンは端にあるので、判定の文字がレーンの外（左のスコアの欄・右の進み具合）に出ないよう内側へ寄せる
+            if self.looks.layout.extra.iter().any(|&e| e) {
+                // 追加レーンを足したら、端のレーンの判定の文字がレーンの外（左のスコアの欄・右の進み具合）に出ないよう内側へ寄せる
                 let left = LANES_LEFT as i32 + JUDGE_HALF_W;
                 let right = (LANES_LEFT + self.looks.layout.width()) as i32 - JUDGE_HALF_W;
                 xc = xc.clamp(left, right.max(left));

@@ -584,21 +584,77 @@ const fn sound_kind(key: &'static str, name: Tr, auto: bool, desc: Tr) -> Def {
     }
 }
 
-/// 特殊な音の追加レーンの置き場所（[`crate::lane_layout::ExtraPlace`]）
-pub const EXTRA_LANE_PLACE: &str = "extra_lane_place";
+/// 特殊な音の追加レーン 1 本目・2 本目を差し込む所（[`crate::lane_layout::EXTRA_PLACES`] の添字）
+pub const EXTRA_LANE_PLACES: [&str; 2] = ["extra_lane1_place", "extra_lane2_place"];
+/// 特殊な音の追加レーン 1 本目・2 本目のパッドの絵（[`crate::lane_layout::ExtraPad`]）
+pub const EXTRA_LANE_PADS: [&str; 2] = ["extra_lane1_pad", "extra_lane2_pad"];
+
+/// 追加レーンを差し込む所の選択肢（並びは [`crate::lane_layout::EXTRA_PLACES`] と同じ）
+const EXTRA_PLACE_CHOICES: &[Choice] = choices![
+    "left" => tr("Left Edge", "左の端"),
+    "lc" => tr("Right of LC", "LC の右"),
+    "hh" => tr("Right of HH", "HH の右"),
+    "lp" => tr("Right of LP", "LP の右"),
+    "sd" => tr("Right of SD", "SD の右"),
+    "ht" => tr("Right of HT", "HT の右"),
+    "bd" => tr("Right of BD", "BD の右"),
+    "lt" => tr("Right of LT", "LT の右"),
+    "ft" => tr("Right of FT", "FT の右"),
+    "cy" => tr("Right of CY", "CY の右"),
+    "rd" => tr("Right of RD", "RD の右"),
+    "right" => tr("Right Edge", "右の端"),
+];
+
+/// 追加レーンのパッドの絵の選択肢（並びは [`crate::lane_layout::ExtraPad`] と同じ）
+const EXTRA_PAD_CHOICES: &[Choice] = choices![
+    "cymbal" => tr("Cymbal", "シンバル"),
+    "drum" => tr("Drum", "太鼓"),
+];
+
+/// 追加レーン `i`（0 が 1 本目）を差し込む所の設定
+const fn extra_lane_place(i: usize, name: Tr, desc: Tr, default: usize) -> Def {
+    Def {
+        key: EXTRA_LANE_PLACES[i],
+        group: Group::Pads,
+        section: SOUND_KIND_SECTION,
+        name,
+        kind: Kind::Choice {
+            choices: EXTRA_PLACE_CHOICES,
+            default,
+        },
+        desc,
+        in_play: false,
+    }
+}
+
+/// 追加レーン `i` のパッドの絵の設定
+const fn extra_lane_pad(i: usize, name: Tr, desc: Tr) -> Def {
+    Def {
+        key: EXTRA_LANE_PADS[i],
+        group: Group::Pads,
+        section: SOUND_KIND_SECTION,
+        name,
+        kind: Kind::Choice {
+            choices: EXTRA_PAD_CHOICES,
+            default: 0,
+        },
+        desc,
+        in_play: false,
+    }
+}
 /// 特殊な音の追加レーンを足して広がったレーンを、細くして元の幅に収めるか
 pub const EXTRA_LANE_WIDTH: &str = "extra_lane_width";
 /// 譜面が決めた追加レーン（`#EXLANE1`・`#EXLANE2`）を使う
 pub const CHART_EXTRA_LANES: &str = "chart_extra_lanes";
 
 const CYMBAL_KIND_DESC: Tr = tr(
-    "Notes whose sound is named like this (they sit in the CY, LC or RD lane).\nPlay: hit them on a pad assigned to this sound in Input, or on the pad of their lane. Extra Lane 1 or 2: show them in an extra lane at the edge of the screen. Auto: they play by themselves and don't count.",
-    "音の名前でこの音と分かった音符です（CY・LC・RD などのレーンにあります）。\n叩く: 入力でこの音に割り当てたパッドか、置かれたレーンのパッドで叩きます。追加レーン 1・2: 画面の端の追加レーンに出します。自動: 音だけ鳴らし、判定に入れません。",
+    "Notes whose sound is named like this (they sit in the CY, LC or RD lane).\nPlay: hit them on a pad assigned to this sound in Input, or on the pad of their lane. Extra Lane 1 or 2: show them in an extra lane of their own. Auto: they play by themselves and don't count.",
+    "音の名前でこの音と分かった音符です（CY・LC・RD などのレーンにあります）。\n叩く: 入力でこの音に割り当てたパッドか、置かれたレーンのパッドで叩きます。追加レーン 1・2: 足したレーン（追加レーン）に出します。自動: 音だけ鳴らし、判定に入れません。",
 );
 
 const AUTO_KIND_DESC: Tr = tr(
-    "Notes whose sound is named like this (authors put them in a nearby lane, like HT or SD).\nAuto: they play by themselves and don't count toward your score. Play: hit them like any note in their lane, or on a pad assigned to this sound. Extra Lane 1 or 2: show them in an extra lane at the edge of the screen.",
-    "音の名前でこの音と分かった音符です（作者が HT や SD など近いレーンに置いています）。\n自動: 音だけ鳴らし、判定やスコアに入れません。叩く: 置かれたレーンの音符として、またはこの音に割り当てたパッドで叩きます。追加レーン 1・2: 画面の端の追加レーンに出します。",
+    "Notes whose sound is named like this (authors put them in a nearby lane, like HT or SD).\nAuto: they play by themselves and don't count toward your score. Play: hit them like any note in their lane, or on a pad assigned to this sound. Extra Lane 1 or 2: show them in an extra lane of their own.",
+    "音の名前でこの音と分かった音符です（作者が HT や SD など近いレーンに置いています）。\n自動: 音だけ鳴らし、判定やスコアに入れません。叩く: 置かれたレーンの音符として、またはこの音に割り当てたパッドで叩きます。追加レーン 1・2: 足したレーン（追加レーン）に出します。",
 );
 
 /// 音量と鳴らすもの（上流の ChipVolume、AutoVolume、BGM Sound、BGMAdjust、Metronome）
@@ -1349,24 +1405,40 @@ pub const ALL: &[Def] = &[
         true,
         AUTO_KIND_DESC,
     ),
-    Def {
-        key: EXTRA_LANE_PLACE,
-        group: Group::Pads,
-        section: SOUND_KIND_SECTION,
-        name: tr("Extra Lane Position", "追加レーンの場所"),
-        kind: Kind::Choice {
-            choices: choices![
-                "right" => tr("Both on the Right", "右に 2 本"),
-                "split" => tr("Left and Right", "左と右に 1 本ずつ"),
-            ],
-            default: 1,
-        },
-        desc: tr(
-            "Where the extra lanes go. Both on the Right: to the right of the cymbals. Left and Right: Extra Lane 1 to the left of the left cymbal, Extra Lane 2 to the right of the cymbals.",
-            "追加レーンを出す場所です。右に 2 本: シンバルの右に並べます。左と右に 1 本ずつ: 追加レーン 1 を左シンバルの左に、追加レーン 2 をシンバルの右に出します。",
+    extra_lane_place(
+        0,
+        tr("Extra Lane 1 Position", "追加レーン 1 の場所"),
+        tr(
+            "Where Extra Lane 1 goes: at the left or right edge, or just right of a lane. Put it where its pad is on your kit.",
+            "追加レーン 1 を出す場所です。左の端か右の端、または選んだレーンのすぐ右に出します。叩くパッドの場所に合わせられます。",
         ),
-        in_play: false,
-    },
+        0,
+    ),
+    extra_lane_pad(
+        0,
+        tr("Extra Lane 1 Pad", "追加レーン 1 のパッド"),
+        tr(
+            "The pad drawn under Extra Lane 1. Pick Drum for drum sounds. It doesn't change how notes are judged.",
+            "追加レーン 1 の下に出すパッドの絵です。太鼓の音を出すなら太鼓にします。判定は変わりません。",
+        ),
+    ),
+    extra_lane_place(
+        1,
+        tr("Extra Lane 2 Position", "追加レーン 2 の場所"),
+        tr(
+            "Where Extra Lane 2 goes: at the left or right edge, or just right of a lane. If both lanes are in the same place, Extra Lane 1 is on the left.",
+            "追加レーン 2 を出す場所です。左の端か右の端、または選んだレーンのすぐ右に出します。1 と同じ場所なら 1 の右に出します。",
+        ),
+        11,
+    ),
+    extra_lane_pad(
+        1,
+        tr("Extra Lane 2 Pad", "追加レーン 2 のパッド"),
+        tr(
+            "The pad drawn under Extra Lane 2. Pick Drum for drum sounds. It doesn't change how notes are judged.",
+            "追加レーン 2 の下に出すパッドの絵です。太鼓の音を出すなら太鼓にします。判定は変わりません。",
+        ),
+    ),
     Def {
         key: EXTRA_LANE_WIDTH,
         group: Group::Pads,
@@ -1860,12 +1932,17 @@ impl Values {
         KindPlaces(SoundKind::ALL.map(|k| self.kind_place(k)))
     }
 
-    /// 特殊な音の追加レーンの置き場所
-    pub fn extra_lane_place(&self) -> crate::lane_layout::ExtraPlace {
-        match self.choice(EXTRA_LANE_PLACE) {
-            0 => crate::lane_layout::ExtraPlace::Right,
-            _ => crate::lane_layout::ExtraPlace::Split,
-        }
+    /// 特殊な音の追加レーン 1 本目・2 本目を差し込む所
+    pub fn extra_lane_places(&self) -> [crate::lane_layout::ExtraPlace; 2] {
+        EXTRA_LANE_PLACES.map(|k| crate::lane_layout::ExtraPlace::from_index(self.choice(k)))
+    }
+
+    /// 特殊な音の追加レーン 1 本目・2 本目のパッドの絵
+    pub fn extra_lane_pads(&self) -> [crate::lane_layout::ExtraPad; 2] {
+        EXTRA_LANE_PADS.map(|k| match self.choice(k) {
+            1 => crate::lane_layout::ExtraPad::Drum,
+            _ => crate::lane_layout::ExtraPad::Cymbal,
+        })
     }
 }
 

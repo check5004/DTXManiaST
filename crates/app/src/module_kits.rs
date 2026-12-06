@@ -3,8 +3,9 @@
 //! - 曲を始めるとき（読み込みの画面）に、その曲に決めたキットへ音源を切り替える
 //! - 選曲に戻るとき・アプリを終えるときに、切り替える前のキットに戻す。書き戻しの記録
 //!   （[`crate::module_link`]）を使うので、落ちても次に起動したときに戻る
-//! - キットを選んでいるあいだは、選んでいるキットに音源を切り替え、鳴る音が変わったころに
-//!   試しのフレーズ（[`crate::kit_phrase`]）を音源で鳴らす。次を選ぶと途中でやめる
+//! - キットを選んでいるあいだは、選んでいるキットに音源を切り替え、鳴る音が変わったころから
+//!   曲の見せ場のドラム（[`crate::kit_demo`]。BGM はアプリが流し、ここはくり返しの頭の時刻に合わせて
+//!   ノートを送る）か、試しのフレーズ（[`crate::kit_phrase`]）を音源で鳴らす。次を選ぶと途中でやめる
 //! - キットの名前は音源から読み、設定のフォルダの `v51_kits.toml` など（機種ごと）に覚えておく
 //! - 曲ごとのキットは機種ごとに残す（V71 のキット 12 と V51 のキット 12 は別の音なので）
 //! - 機種の名前の MIDI ポートがあり、Identity Request に返事をした機種を「つないでいる」とする。
@@ -14,7 +15,7 @@
 //! 用があるときだけ開き、しばらく用が無ければ閉じる（測る道具と取り合わないように）。
 //! 測定（V51、2026-11-28、issue #113）: キットを書いてから鳴る音が変わるまで 0.2〜0.5 秒より長い、RQ1 の往復は 72 ms。
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
@@ -24,14 +25,16 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use drum_module::vseries::{self, Model};
+use dtx::DrumLane;
 use midir::MidiOutput;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
+use crate::kit_demo::{self, Score};
 use crate::kit_phrase;
 use crate::midi;
 use crate::module_link::{ModuleLink, Restored, port_model};
-use crate::time::host_us;
+use crate::time::{host_us, us_to_instant};
 
 /// キットを書いてから、鳴る音が変わりきるまで待つ時間（測定では 0.5 秒でもまだ小さく鳴った）
 pub const SETTLE: Duration = Duration::from_millis(1000);
@@ -52,6 +55,10 @@ const REASON: &str = "kit for a song";
 const EXACT: Duration = Duration::from_millis(20);
 /// 送ったノートが音源から返ってくる（Soft Thru が ON のとき）とみなす長さ
 const ECHO_WINDOW_US: i64 = 80_000;
+/// 音源がノートを受けてから鳴るまで（測定では 3.1 ms）。BGM とそろうよう、これだけ早く送る
+const MODULE_DELAY: Duration = Duration::from_millis(3);
+/// 曲の見せ場を流しているあいだ、送るものが無いときに待つ長さ（次の回の頭の知らせで起きる）
+const DEMO_IDLE: Duration = Duration::from_millis(500);
 
 /// 今の様子（画面のスレッドが読む）
 #[derive(Debug, Clone, Default)]
@@ -91,12 +98,30 @@ impl State {
     }
 }
 
+/// キットを選んでいるあいだ、切り替えたあとに音源で鳴らすもの
+pub enum Sample {
+    /// 鳴らさない
+    Silent,
+    /// 試しのフレーズ（8 ビートとタム回し）
+    Phrase,
+    /// 曲の見せ場のドラム。BGM はアプリが流し、くり返しの頭の時刻を [`Kits::demo_loop`] で知らせる。
+    /// `user` はこの音源の入力の割り当て（レーンごとのノート番号。[`kit_demo::pads`]）
+    Demo {
+        score: Arc<Score>,
+        user: Arc<BTreeMap<DrumLane, Vec<u8>>>,
+    },
+}
+
 enum Cmd {
     /// 曲のためにキットを切り替える（None なら前のキットに戻す）。すぐに
     Apply(Option<u16>),
     /// 選んでいるキットにする（None なら前のキットに戻す）。選ぶのが止まってから。
-    /// `play` なら、鳴る音が変わったころに試しのフレーズを鳴らす
-    Audition { kit: Option<u16>, play: bool },
+    /// 鳴る音が変わったころから `sample` を鳴らす
+    Audition { kit: Option<u16>, sample: Sample },
+    /// 曲の見せ場の BGM の、くり返しの回の頭が鳴るホスト時刻（マイクロ秒）
+    Loop(i64),
+    /// 曲の見せ場のドラムをやめる（キットはそのまま）
+    StopDemo,
     /// 機種の名前のポートがある。音源を確かめ（ほかの機種とつないでいたら、つなぎ直す）、
     /// 読めていないキットの名前を読む
     Detect(Model),
@@ -170,19 +195,29 @@ impl Kits {
         self.send(Cmd::Apply(kit));
     }
 
-    /// 選んだキット `kit` にして、試しのフレーズを鳴らす（None なら前のキットで鳴らす）
-    pub fn audition(&self, kit: Option<u16>) {
+    /// 選んだキット `kit` にして、`sample` を鳴らす（None なら前のキットで鳴らす）
+    pub fn audition_with(&self, kit: Option<u16>, sample: Sample) {
         self.state().busy = true;
-        self.send(Cmd::Audition { kit, play: true });
+        self.send(Cmd::Audition { kit, sample });
     }
 
-    /// 選び終えた。前のキットに戻し、鳴らしているフレーズもやめる
+    /// 選び終えた。前のキットに戻し、鳴らしているものもやめる
     pub fn end_audition(&self) {
         self.state().busy = true;
         self.send(Cmd::Audition {
             kit: None,
-            play: false,
+            sample: Sample::Silent,
         });
+    }
+
+    /// 曲の見せ場の BGM の、くり返しの回の頭が鳴るホスト時刻（マイクロ秒）を知らせる
+    pub fn demo_loop(&self, host_us: i64) {
+        self.send(Cmd::Loop(host_us));
+    }
+
+    /// 曲の見せ場のドラムをやめる（キットはそのまま。選び終えたら [`Kits::end_audition`] で戻す）
+    pub fn stop_demo(&self) {
+        self.send(Cmd::StopDemo);
     }
 
     /// つないでいる音源を確かめ直す（簡易設定を開いたとき・MIDI の機器が変わったときに呼ぶ）。
@@ -246,29 +281,54 @@ pub fn label(kit: u16, name: &str) -> String {
     }
 }
 
+/// 切り替えたあとに鳴らすもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Then {
+    Nothing,
+    Phrase,
+    /// 曲の見せ場（頼みの中身は Worker の demo に置く）
+    Demo,
+}
+
 /// 切り替えの頼み
 #[derive(Debug, Clone, Copy)]
 struct Want {
     kit: Option<u16>,
     /// この時刻になったら行う
     at: Instant,
-    /// 切り替えたら試しのフレーズを鳴らす
-    play: bool,
+    then: Then,
 }
 
-/// 鳴らしている試しのフレーズ
+/// 鳴らしているもの（試しのフレーズか、曲の見せ場のドラム）
+#[derive(Default)]
 struct Playing {
-    start: Instant,
-    events: Vec<kit_phrase::Event>,
-    /// 次に送るもの
-    next: usize,
+    /// これから送るもの（時刻の順）
+    queue: VecDeque<(Instant, [u8; 3])>,
+    /// 1 つでも送った
+    sent: bool,
+    /// 途中でやめたときに送るもの（受けたハイハットのペダルの位置を戻す）
+    reset: Option<[u8; 3]>,
 }
 
 impl Playing {
     /// 次に送る時刻（送り終えたら None）
     fn due(&self) -> Option<Instant> {
-        self.events.get(self.next).map(|e| self.start + e.at)
+        self.queue.front().map(|e| e.0)
     }
+}
+
+/// 曲の見せ場のドラム
+struct DemoRun {
+    score: Arc<Score>,
+    user: Arc<BTreeMap<DrumLane, Vec<u8>>>,
+    /// 今のキットで送るもの（くり返し 1 回分）と、やめたときに送るもの。キットを切り替えて読むまで None
+    events: Option<(Vec<kit_phrase::Event>, [u8; 3])>,
+    /// ドラムを戻してよい時刻（キットを切り替えて、鳴る音が変わったころ）
+    resume: Instant,
+    /// 知らせてもらったくり返しの回の頭（古い順、新しい 3 つ）
+    starts: VecDeque<Instant>,
+    /// 送る予定に入れた、いちばん新しい回の頭
+    queued: Option<Instant>,
 }
 
 struct Worker {
@@ -283,6 +343,8 @@ struct Worker {
     names_at: Option<Instant>,
     quiet: bool,
     playing: Option<Playing>,
+    /// 曲の見せ場のドラム
+    demo: Option<DemoRun>,
     /// 見つからなかったことをログに書いた（続けて書かない）
     missing_logged: bool,
 }
@@ -298,6 +360,7 @@ impl Worker {
             names_at,
             quiet: false,
             playing: None,
+            demo: None,
             missing_logged: false,
         }
     }
@@ -330,7 +393,7 @@ impl Worker {
         self.stop_phrase();
         // 終えるときは、選んでいたキットも曲のキットも前のキットに戻す
         if self.state().switched {
-            self.switch(None, false);
+            self.switch(None, Then::Nothing);
         }
     }
 
@@ -339,23 +402,68 @@ impl Worker {
         match cmd {
             Cmd::Apply(kit) => {
                 self.stop_phrase();
+                self.demo = None;
                 self.want = Some(Want {
                     kit,
                     at: now,
-                    play: false,
+                    then: Then::Nothing,
                 });
             }
-            Cmd::Audition { kit, play } => {
+            Cmd::Audition { kit, sample } => {
                 self.stop_phrase();
+                let then = match sample {
+                    Sample::Silent => {
+                        self.demo = None;
+                        Then::Nothing
+                    }
+                    Sample::Phrase => {
+                        self.demo = None;
+                        Then::Phrase
+                    }
+                    Sample::Demo { score, user } => {
+                        // 同じ曲なら、知らせてもらったくり返しの頭は残す（BGM は流れたまま）
+                        let starts = self
+                            .demo
+                            .take()
+                            .filter(|d| Arc::ptr_eq(&d.score, &score))
+                            .map(|d| d.starts)
+                            .unwrap_or_default();
+                        self.demo = Some(DemoRun {
+                            score,
+                            user,
+                            events: None,
+                            resume: now,
+                            starts,
+                            queued: None,
+                        });
+                        Then::Demo
+                    }
+                };
                 self.want = Some(Want {
                     kit,
                     at: now + AUDITION_DELAY,
-                    play,
+                    then,
                 });
+            }
+            Cmd::Loop(host_us) => {
+                if let Some(d) = &mut self.demo {
+                    d.starts.push_back(us_to_instant(host_us));
+                    while d.starts.len() > 3 {
+                        d.starts.pop_front();
+                    }
+                    self.queue_demo();
+                }
+            }
+            Cmd::StopDemo => {
+                if self.demo.is_some() {
+                    self.stop_phrase();
+                    self.demo = None;
+                }
             }
             Cmd::Detect(port) => self.detect(port),
             Cmd::Gone => {
                 self.stop_phrase();
+                self.demo = None;
                 self.link = None;
                 self.names.clear();
                 let mut st = self.state();
@@ -367,6 +475,7 @@ impl Worker {
                 self.quiet = on;
                 if on {
                     self.stop_phrase();
+                    self.demo = None;
                 }
             }
         }
@@ -379,8 +488,9 @@ impl Worker {
         if let Some(w) = self.want {
             return until(w.at);
         }
-        if let Some(t) = self.playing.as_ref().and_then(Playing::due) {
-            return until(t);
+        if let Some(p) = &self.playing {
+            // 見せ場のドラムを送り終えても、次の回の知らせを待つ（名前は読まない）
+            return p.due().map_or(DEMO_IDLE, until);
         }
         if !self.quiet {
             if !self.names.is_empty() {
@@ -401,7 +511,7 @@ impl Worker {
         let now = Instant::now();
         if let Some(w) = self.want.filter(|w| w.at <= now) {
             self.want = None;
-            self.switch(w.kit, w.play);
+            self.switch(w.kit, w.then);
             return;
         }
         if self.want.is_some() {
@@ -481,13 +591,14 @@ impl Worker {
         self.link = None;
         self.names.clear();
         self.playing = None;
+        self.demo = None;
         let mut st = self.state();
         st.reading = None;
         st.busy = false;
     }
 
-    /// キット `kit` にする（None なら前のキットに戻す）。`play` なら、そのあと試しのフレーズを鳴らす
-    fn switch(&mut self, kit: Option<u16>, play: bool) {
+    /// キット `kit` にする（None なら前のキットに戻す）。そのあと `then` を鳴らす
+    fn switch(&mut self, kit: Option<u16>, then: Then) {
         let Some(link) = self.link() else {
             self.state().busy = false;
             return;
@@ -514,8 +625,10 @@ impl Worker {
                         _ => Instant::now(),
                     }
                 };
-                if play && let Some(kit) = now {
-                    self.prepare_phrase(kit, start);
+                match (then, now) {
+                    (Then::Phrase, Some(kit)) => self.prepare_phrase(kit, start),
+                    (Then::Demo, Some(kit)) => self.prepare_demo(kit, start),
+                    _ => {}
                 }
             }
             Err(e) => self.lost(&e),
@@ -529,13 +642,76 @@ impl Worker {
         };
         match link.read(vseries::kit_midi(kit)) {
             Ok(midi) => {
+                let events = kit_phrase::events(&midi);
                 self.playing = Some(Playing {
-                    start,
-                    events: kit_phrase::events(&midi),
-                    next: 0,
+                    queue: events.iter().map(|e| (start + e.at, e.bytes)).collect(),
+                    sent: false,
+                    reset: kit_phrase::stop(&events),
                 });
             }
             Err(e) => self.lost(&e),
+        }
+    }
+
+    /// キット `kit` のノート番号を読み、曲の見せ場のドラムを `start` から（次の小節の頭から）送る用意をする
+    fn prepare_demo(&mut self, kit: u16, start: Instant) {
+        if self.demo.is_none() {
+            return;
+        }
+        let Some(link) = self.link() else {
+            return;
+        };
+        match link.read(vseries::kit_midi(kit)) {
+            Ok(midi) => {
+                let Some(d) = &mut self.demo else {
+                    return;
+                };
+                let pads = kit_demo::pads(&midi, &d.user);
+                d.events = Some((kit_demo::events(&d.score, &pads), kit_demo::reset(&pads)));
+                d.resume = start;
+                d.queued = None;
+                self.queue_demo();
+            }
+            Err(e) => self.lost(&e),
+        }
+    }
+
+    /// 曲の見せ場の、知らせてもらったくり返しの回のうち、まだ予定に入れていない回のドラムを入れる。
+    /// 戻してよい時刻より前の回は、そのあとの小節の頭から
+    fn queue_demo(&mut self) {
+        let Some(d) = &mut self.demo else {
+            return;
+        };
+        let Some((events, reset)) = &d.events else {
+            return;
+        };
+        let p = self.playing.get_or_insert_with(Playing::default);
+        p.reset = Some(*reset);
+        for &s in &d.starts {
+            if d.queued.is_some_and(|q| s <= q) {
+                continue;
+            }
+            d.queued = Some(s);
+            let from = if s >= d.resume {
+                Duration::ZERO
+            } else {
+                let late = d.resume - s;
+                let bar = d
+                    .score
+                    .bars_ms
+                    .iter()
+                    .map(|&ms| Duration::from_secs_f64(ms.max(0.0) / 1000.0))
+                    .find(|&b| b >= late);
+                match bar {
+                    Some(b) => b,
+                    // この回はもう戻せる小節が無い
+                    None => continue,
+                }
+            };
+            for e in kit_demo::events_from(events, from) {
+                let at = (s + e.at).checked_sub(MODULE_DELAY).unwrap_or(s + e.at);
+                p.queue.push_back((at, e.bytes));
+            }
         }
     }
 
@@ -552,35 +728,41 @@ impl Worker {
             return;
         };
         let mut failed = None;
-        while let Some(t) = p.due()
+        while let Some(&(t, bytes)) = p.queue.front()
             && t <= now
         {
-            let e = p.events[p.next];
-            if let Err(err) = link.send(&e.bytes) {
+            if let Err(err) = link.send(&bytes) {
                 failed = Some(err);
                 break;
             }
-            if let Some((ch, note)) = e.note() {
+            p.sent = true;
+            if let Some((ch, note)) = kit_phrase::note_on(&bytes) {
                 remember_sent(ch, note, host_us());
             }
-            p.next += 1;
+            p.queue.pop_front();
         }
         if let Some(e) = failed {
             self.lost(&e);
-        } else if p.due().is_some() {
+        } else if p.due().is_some() || self.demo.is_some() {
+            // 見せ場は次の回の知らせを待つ
             self.playing = Some(p);
         }
     }
 
-    /// 鳴らしているフレーズをやめる（途中なら、受けたハイハットのペダルの位置を戻す）
+    /// 鳴らしているもの（フレーズか見せ場のドラム）をやめる（途中なら、受けたハイハットのペダルの位置を戻す）
     fn stop_phrase(&mut self) {
+        if let Some(d) = &mut self.demo {
+            // 見せ場は、キットを読み直すまで送らない
+            d.events = None;
+            d.queued = None;
+        }
         let Some(p) = self.playing.take() else {
             return;
         };
-        if p.next == 0 || p.due().is_none() {
+        if !p.sent || (p.due().is_none() && self.demo.is_none()) {
             return;
         }
-        if let (Some(bytes), Some(link)) = (kit_phrase::stop(&p.events), self.link.as_mut())
+        if let (Some(bytes), Some(link)) = (p.reset, self.link.as_mut())
             && let Err(e) = link.send(&bytes)
         {
             self.lost(&e);
@@ -925,6 +1107,57 @@ mod tests {
         assert!(!is_echo(&[0x99, 121, 0], t + 3_000));
         assert!(!is_echo(&[0x99, 121, 100], t + ECHO_WINDOW_US + 1));
         assert!(!is_echo(&[0xB9, 4, 127], t));
+    }
+
+    #[test]
+    fn the_demo_drums_come_back_at_the_next_bar() {
+        let mut w = Worker::new(Arc::new(Mutex::new(State::default())), None);
+        let ms = Duration::from_millis;
+        // 2 小節（4 秒）のくり返し。拍ごとに 1 打
+        let events: Vec<kit_phrase::Event> = (0..4)
+            .map(|i| kit_phrase::Event {
+                at: ms(i * 1000),
+                bytes: [0x99, 36 + i as u8, 100],
+            })
+            .collect();
+        let score = Arc::new(Score {
+            len_ms: 4000.0,
+            hits: Vec::new(),
+            bars_ms: vec![0.0, 2000.0],
+        });
+        let t0 = Instant::now();
+        w.demo = Some(DemoRun {
+            score,
+            user: Arc::new(BTreeMap::new()),
+            events: Some((events, [0xB9, 121, 0])),
+            // キットを替えて、鳴る音が変わるのは 1 回目の 0.5 秒目
+            resume: t0 + ms(500),
+            starts: VecDeque::from([t0, t0 + ms(4000)]),
+            queued: None,
+        });
+        w.queue_demo();
+        // 1 回目は次の小節の頭（2 秒目）から、2 回目は頭から。音源の遅れの分だけ早く送る
+        let at = |w: &Worker| -> Vec<Duration> {
+            w.playing
+                .as_ref()
+                .unwrap()
+                .queue
+                .iter()
+                .map(|(t, _)| *t - t0)
+                .collect()
+        };
+        let want: Vec<Duration> = [2000, 3000, 4000, 5000, 6000, 7000]
+            .iter()
+            .map(|&t| ms(t) - MODULE_DELAY)
+            .collect();
+        assert_eq!(at(&w), want);
+        // 同じ回は二度入れない。次の回の知らせで足す
+        w.queue_demo();
+        assert_eq!(at(&w).len(), 6);
+        w.demo.as_mut().unwrap().starts.push_back(t0 + ms(8000));
+        w.queue_demo();
+        assert_eq!(at(&w).len(), 10);
+        assert_eq!(w.playing.as_ref().unwrap().reset, Some([0xB9, 121, 0]));
     }
 
     #[test]

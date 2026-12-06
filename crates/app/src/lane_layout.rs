@@ -3,8 +3,8 @@
 //! 上流は種類ごとの表（`nチャンネルtoX座標B` など）と、既定の表からずらす決まりで書いているので、
 //! ここでは並び 4 つ × RD の位置 2 つの結果を表にした。
 //! 左バスドラムのレーン（このアプリだけのもの）を足すときは、LP のすぐ右に LP と同じ幅で入れ、右の側をずらす。
-//! 特殊な音（スプラッシュ・カウベルなど）の追加レーン（このアプリだけのもの、2 本まで）は、右の端に並べるか、
-//! 1 本目を左の端・2 本目を右の端に置く（[`ExtraPlace`]）。
+//! 特殊な音（スプラッシュ・カウベルなど）の追加レーン（このアプリだけのもの、2 本まで）は、1 本ずつ
+//! 左の端・右の端・選んだレーンのすぐ右のどこかに差し込み、右の側をずらす（[`ExtraPlace`]）。
 
 use dtx::DrumLane;
 
@@ -64,14 +64,51 @@ impl Lane {
     }
 }
 
-/// 特殊な音の追加レーンの置き場所
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// 特殊な音の追加レーンを差し込む所
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtraPlace {
-    /// 2 本とも右の端（CY・RD の右）に並べる
-    Right,
-    /// 1 本目を左の端（LC の左）、2 本目を右の端に
+    /// 左の端（LC の左）
+    LeftEdge,
+    /// このレーンのすぐ右（LP の右は、足した左バスドラムのレーンのさらに右）
+    After(Lane),
+    /// 右の端
+    RightEdge,
+}
+
+/// 設定の選択肢の並び（左の端、上流の 10 レーンそれぞれの右、右の端。レーンは並び A の順）
+pub const EXTRA_PLACES: [ExtraPlace; 12] = [
+    ExtraPlace::LeftEdge,
+    ExtraPlace::After(Lane::LC),
+    ExtraPlace::After(Lane::HH),
+    ExtraPlace::After(Lane::LP),
+    ExtraPlace::After(Lane::SD),
+    ExtraPlace::After(Lane::HT),
+    ExtraPlace::After(Lane::BD),
+    ExtraPlace::After(Lane::LT),
+    ExtraPlace::After(Lane::FT),
+    ExtraPlace::After(Lane::CY),
+    ExtraPlace::After(Lane::RD),
+    ExtraPlace::RightEdge,
+];
+
+impl ExtraPlace {
+    /// 設定の値（[`EXTRA_PLACES`] の添字）から
+    pub fn from_index(i: usize) -> Self {
+        EXTRA_PLACES
+            .get(i)
+            .copied()
+            .unwrap_or(ExtraPlace::RightEdge)
+    }
+}
+
+/// 追加レーンの下に出すパッドの絵
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExtraPad {
+    /// 銀色のシンバル（RD のパッドの絵）
     #[default]
-    Split,
+    Cymbal,
+    /// 銀色の太鼓（ハイタムのパッドの絵）
+    Drum,
 }
 
 /// レーンの並び（上流 `eLaneType.Drums`）
@@ -231,6 +268,9 @@ const JUDGE_XW: [[(i32, i32); 10]; 4] = [
     ],
 ];
 
+/// 判定の文字の縦の段（上流 `n文字の縦表示位置`、`Lane` の順。足したレーンは差し込んだ所で決め直す）
+const JUDGE_ROW: [i32; LANES] = [-1, 1, 1, 2, 0, 0, 1, -1, 2, 1, 2, 2, 0];
+
 /// HH オープンのチップの x（並びによらない。上流 `nチャンネルtoX座標` の HHO）
 const HHO_CHIP_X: f32 = 373.0;
 /// チップの絵を描くときに x から左へ戻す幅（play_view はチップを x − 5 に描く）
@@ -281,11 +321,13 @@ pub struct Layout {
     pub fire: [f32; LANES],
     /// 判定の文字の x と幅
     pub judge: [(i32, i32); LANES],
+    /// 判定の文字の縦の段（隣のレーンと違う段にして、文字が重ならないように）
+    pub judge_row: [i32; LANES],
     /// LP の右に左バスドラムのレーンを足した
     pub left_bass_lane: bool,
     /// 足した特殊な音の追加レーン（1 本目、2 本目）
     pub extra: [bool; 2],
-    /// HH オープンのチップの x（左の端に追加レーンを足したらそのぶん右）
+    /// HH オープンのチップの x（HH より左に追加レーンを足したらそのぶん右）
     hho_chip: f32,
     /// 横に縮めて描く倍率（[`Layout::fit`]。縮めないなら 1）
     pub squeeze: f32,
@@ -307,6 +349,7 @@ impl Layout {
             pad: with_left_bass(PAD_X[t]),
             fire: with_left_bass(FIRE_X[t]),
             judge: with_left_bass(JUDGE_XW[t]),
+            judge_row: JUDGE_ROW,
             left_bass_lane: false,
             extra: [false; 2],
             hho_chip: HHO_CHIP_X,
@@ -365,26 +408,25 @@ impl Layout {
         self
     }
 
-    /// 特殊な音の追加レーンを足す（`lanes` は 1 本目と 2 本目を足すか）。左バスドラムのレーンを足してから呼ぶ。
-    /// 左の端に足すなら、ほかのレーンを [`EXTRA_W`] だけ右へずらす
-    pub fn with_extra_lanes(mut self, lanes: [bool; 2], place: ExtraPlace) -> Self {
+    /// 特殊な音の追加レーンを足す（`lanes` は 1 本目と 2 本目を足すか、`places` はそれぞれを差し込む所）。
+    /// 左バスドラムのレーンを足してから呼ぶ。差し込んだ所より右のレーンを [`EXTRA_W`] だけ右へずらす。
+    /// 2 本を同じ所に差し込むなら 1 本目が左
+    pub fn with_extra_lanes(mut self, lanes: [bool; 2], places: [ExtraPlace; 2]) -> Self {
         for (i, &add) in lanes.iter().enumerate() {
             if !add || self.extra[i] {
                 continue;
             }
             let lane = Lane::extra(i).i();
-            let x = if i == 0 && place == ExtraPlace::Split {
-                // 左の端：ほかのレーンを右へずらして、空いた所に置く
-                for j in 0..LANES {
-                    if self.shows_index(j) {
-                        self.shift(j, EXTRA_W);
-                    }
-                }
+            let x = self.insert_x(i, places);
+            let hh = Lane::HH.i();
+            if self.panel[hh] >= x - 0.5 {
                 self.hho_chip += EXTRA_W;
-                LANES_LEFT
-            } else {
-                LANES_LEFT + self.width()
-            };
+            }
+            for j in 0..LANES {
+                if self.shows_index(j) && self.panel[j] >= x - 0.5 {
+                    self.shift(j, EXTRA_W);
+                }
+            }
             self.panel[lane] = x;
             self.flush[lane] = x + (EXTRA_W - 48.0) / 2.0;
             self.chip[lane] = x + (EXTRA_W - EXTRA_CHIP_W) / 2.0 + CHIP_LEFT;
@@ -392,8 +434,53 @@ impl Layout {
             self.fire[lane] = x + EXTRA_W / 2.0 - 320.0;
             self.judge[lane] = (x as i32 + 3, EXTRA_W as i32 - 5);
             self.extra[i] = true;
+            self.judge_row[lane] = self.free_judge_row(lane);
         }
         self
+    }
+
+    /// 追加レーン `i` を差し込む x（ずらす前の、差し込む所の左の線）
+    fn insert_x(&self, i: usize, places: [ExtraPlace; 2]) -> f32 {
+        // 2 本目を 1 本目と同じ所に差し込むなら、1 本目のすぐ右
+        let after_first = i == 1 && self.extra[0] && places[0] == places[1];
+        let base = match places[i] {
+            _ if after_first => Lane::EX1,
+            ExtraPlace::LeftEdge => return LANES_LEFT,
+            ExtraPlace::RightEdge => return LANES_LEFT + self.width(),
+            ExtraPlace::After(Lane::LP) if self.left_bass_lane => Lane::LBD,
+            ExtraPlace::After(l) => l,
+        };
+        let from = self.panel[base.i()];
+        ALL_LANES
+            .into_iter()
+            .filter(|&l| l != base && self.shows(l) && self.panel[l.i()] > from + 0.5)
+            .map(|l| self.panel[l.i()])
+            .min_by(f32::total_cmp)
+            .unwrap_or(LANES_LEFT + self.width())
+    }
+
+    /// 足したレーン `lane` の判定の文字の段: 左右の隣のレーンと違う段（もとの段を先に試す）
+    fn free_judge_row(&self, lane: usize) -> i32 {
+        let x = self.panel[lane];
+        let shown = ALL_LANES
+            .into_iter()
+            .filter(|&l| l.i() != lane && self.shows(l));
+        let left = shown
+            .clone()
+            .filter(|l| self.panel[l.i()] < x)
+            .max_by(|a, b| self.panel[a.i()].total_cmp(&self.panel[b.i()]));
+        let right = shown
+            .filter(|l| self.panel[l.i()] > x)
+            .min_by(|a, b| self.panel[a.i()].total_cmp(&self.panel[b.i()]));
+        let taken: Vec<i32> = [left, right]
+            .into_iter()
+            .flatten()
+            .map(|l| self.judge_row[l.i()])
+            .collect();
+        [JUDGE_ROW[lane], 0, 2, 1, -1]
+            .into_iter()
+            .find(|r| !taken.contains(r))
+            .unwrap_or(JUDGE_ROW[lane])
     }
 
     /// レーン全体を、画面での幅が `max_w` を超えないよう横に縮めて描く（追加レーンを足しても右の列を動かさない）。
@@ -491,29 +578,35 @@ mod tests {
         72.0, 49.0, 57.0, 69.0, 49.0, 49.0, 54.0, 70.0, 51.0, 38.0, 51.0, 51.0, 51.0,
     ];
 
-    /// 追加レーンの足し方（足さない、1 本目だけ、2 本目だけ、2 本）× 置き場所
-    fn extra_ways() -> Vec<([bool; 2], ExtraPlace)> {
-        let mut v = vec![([false, false], ExtraPlace::Right)];
+    /// 追加レーンの足し方（足さない、1 本目だけ、2 本目だけ、2 本）× 差し込む所（1 本目と 2 本目のすべての組）
+    fn extra_ways() -> Vec<([bool; 2], [ExtraPlace; 2])> {
+        let mut v = vec![(
+            [false, false],
+            [ExtraPlace::LeftEdge, ExtraPlace::RightEdge],
+        )];
         for lanes in [[true, false], [false, true], [true, true]] {
-            for place in [ExtraPlace::Right, ExtraPlace::Split] {
-                v.push((lanes, place));
+            for a in EXTRA_PLACES {
+                for b in EXTRA_PLACES {
+                    v.push((lanes, [a, b]));
+                }
             }
         }
         v
     }
 
     /// 並び 4 つ × RD の位置 2 つ × 左バスドラムのレーンの有無 × 追加レーンの足し方
-    fn all() -> Vec<(LaneType, RdPosition, Layout)> {
+    fn all() -> Vec<(LaneType, RdPosition, [ExtraPlace; 2], Layout)> {
         let mut v = Vec::new();
         for t in [LaneType::A, LaneType::B, LaneType::C, LaneType::D] {
             for rd in [RdPosition::Right, RdPosition::LeftOfCy] {
-                for (lanes, place) in extra_ways() {
+                for (lanes, places) in extra_ways() {
                     let l = Layout::new(t, rd);
-                    v.push((t, rd, l.with_extra_lanes(lanes, place)));
+                    v.push((t, rd, places, l.with_extra_lanes(lanes, places)));
                     v.push((
                         t,
                         rd,
-                        l.with_left_bass_lane().with_extra_lanes(lanes, place),
+                        places,
+                        l.with_left_bass_lane().with_extra_lanes(lanes, places),
                     ));
                 }
             }
@@ -534,7 +627,7 @@ mod tests {
             RdPosition::Right => [CY, RD],
             RdPosition::LeftOfCy => [RD, CY],
         };
-        for (t, rd, l) in all() {
+        for (t, rd, places, l) in all() {
             let mut want = match t {
                 LaneType::A => vec![LC, HH, LP, SD, HT, BD, LT, FT],
                 LaneType::B => vec![LC, HH, SD, LP, BD, HT, LT, FT],
@@ -547,25 +640,52 @@ mod tests {
                 let lp = want.iter().position(|&x| x == LP).unwrap();
                 want.insert(lp + 1, LBD);
             }
-            // 追加レーンは右の端（左右に分けるなら 1 本目は左の端）
-            let split = l.hho_chip > HHO_CHIP_X;
-            if l.extra[0] {
-                if split {
-                    want.insert(0, EX1);
-                } else {
-                    want.push(EX1);
+            // 追加レーンは差し込んだ所（LP の右は左バスドラムのさらに右、同じ所なら 1 本目が左）
+            for i in 0..2 {
+                if !l.extra[i] {
+                    continue;
+                }
+                let at = match places[i] {
+                    _ if i == 1 && l.extra[0] && places[0] == places[1] => {
+                        want.iter().position(|&x| x == EX1).unwrap() + 1
+                    }
+                    ExtraPlace::LeftEdge => 0,
+                    ExtraPlace::RightEdge => want.len(),
+                    ExtraPlace::After(LP) if l.left_bass_lane => {
+                        want.iter().position(|&x| x == LBD).unwrap() + 1
+                    }
+                    ExtraPlace::After(x) => want.iter().position(|&y| y == x).unwrap() + 1,
+                };
+                want.insert(at, Lane::extra(i));
+            }
+            assert_eq!(order(&l), want, "{t:?} {rd:?} {places:?}");
+            // HH オープンのチップは HH のレーンに
+            let hh = Lane::HH.i();
+            assert_eq!(l.hho_chip - HHO_CHIP_X, l.chip[hh] - CHIP_X[0][hh]);
+        }
+    }
+
+    #[test]
+    fn neighbours_show_judgements_on_different_rows() {
+        for (t, rd, places, l) in all() {
+            let lanes = order(&l);
+            for w in lanes.windows(2) {
+                if w.iter().any(|x| x.is_extra()) {
+                    assert_ne!(
+                        l.judge_row[w[0].i()],
+                        l.judge_row[w[1].i()],
+                        "{t:?} {rd:?} {places:?} {:?}→{:?}",
+                        w[0],
+                        w[1]
+                    );
                 }
             }
-            if l.extra[1] {
-                want.push(EX2);
-            }
-            assert_eq!(order(&l), want, "{t:?} {rd:?}");
         }
     }
 
     #[test]
     fn panels_sit_side_by_side() {
-        for (t, rd, l) in all() {
+        for (t, rd, _, l) in all() {
             let lanes = order(&l);
             for w in lanes.windows(2) {
                 let end = l.panel[w[0].i()] + PANEL_W[w[0].i()];
@@ -584,7 +704,7 @@ mod tests {
 
     #[test]
     fn every_part_of_a_lane_sits_on_its_panel() {
-        for (t, rd, l) in all() {
+        for (t, rd, _, l) in all() {
             for lane in ALL_LANES.into_iter().filter(|&x| l.shows(x)) {
                 let i = lane.i();
                 let (left, right) = (l.panel[i] - 4.0, l.panel[i] + PANEL_W[i] + 4.0);
@@ -622,5 +742,22 @@ mod tests {
         assert!(l.left_bass_lane && l.shows(Lane::LBD));
         assert_eq!(l.width(), 559.0 + LEFT_BASS_W);
         assert_eq!(l.chip[Lane::LBD.i()], 527.0 + LEFT_BASS_W);
+        // 追加レーンの既定は、1 本目が左の端、2 本目が右の端で、パッドはどちらもシンバル
+        let v = s::Values::default();
+        assert_eq!(
+            v.extra_lane_places(),
+            [ExtraPlace::LeftEdge, ExtraPlace::RightEdge]
+        );
+        assert_eq!(v.extra_lane_pads(), [ExtraPad::Cymbal; 2]);
+        // 選んだ所に差し込む（FT の右に太鼓）
+        let mut v = s::Values::default();
+        v.set_raw(s::EXTRA_LANE_PLACES[1], 8);
+        v.set_raw(s::EXTRA_LANE_PADS[1], 1);
+        assert_eq!(v.extra_lane_places()[1], ExtraPlace::After(Lane::FT));
+        assert_eq!(v.extra_lane_pads()[1], ExtraPad::Drum);
+        let l = Layout::default().with_extra_lanes([false, true], v.extra_lane_places());
+        assert_eq!(l.panel[Lane::EX2.i()], 745.0);
+        assert_eq!(l.panel[Lane::CY.i()], 745.0 + EXTRA_W);
+        assert_eq!(l.panel[Lane::FT.i()], 691.0);
     }
 }
