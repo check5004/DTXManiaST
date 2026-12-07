@@ -317,6 +317,25 @@ pub const HH_PEDAL_NOTE: Field = Field::unsigned(off(0, 0x00, 0x5C));
 /// 工場出荷の設定で Hi-Hat Pedal CC になっている CC（Foot Controller）。0 で開き、127 で閉じる
 pub const HH_PEDAL_CC: u8 = 4;
 
+/// [KitMidi] を読んだ塊から、音の単位ごとに送るノート番号（OFF のものは除く）。
+/// ハイハットは開いたとき・閉じたとき・ペダルのノートを、どれもハイハットのヘッドの単位にする
+/// （閉じたときのリムの位置は番地表で確かめていないので入れない）
+pub fn unit_notes(midi: &[u8]) -> Vec<(Unit, u8)> {
+    let extra = [
+        (Unit::HiHatHead, HH_CLOSE_NOTE),
+        (Unit::HiHatHead, HH_PEDAL_NOTE),
+    ];
+    Unit::ALL
+        .into_iter()
+        .map(|u| (u, u.note_field()))
+        .chain(extra)
+        .filter_map(|(u, f)| {
+            let note = f.read(midi)?;
+            (0..NOTE_OFF).contains(&note).then_some((u, note as u8))
+        })
+        .collect()
+}
+
 /// レイヤー
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Layer {
@@ -531,6 +550,35 @@ mod tests {
         assert_eq!(
             HH_PEDAL_NOTE.offset + 4,
             Unit::Crash1Head.note_field().offset
+        );
+    }
+
+    #[test]
+    fn notes_of_each_unit() {
+        let mut block = vec![0u8; kit_midi(1).size as usize];
+        let put = |b: &mut Vec<u8>, f: Field, v: i32| {
+            let at = f.offset as usize;
+            b[at..at + 4].copy_from_slice(&f.encode(v));
+        };
+        for u in Unit::ALL {
+            put(&mut block, u.note_field(), NOTE_OFF);
+        }
+        put(&mut block, HH_CLOSE_NOTE, 42);
+        put(&mut block, HH_PEDAL_NOTE, 44);
+        put(&mut block, Unit::HiHatHead.note_field(), 46);
+        put(&mut block, Unit::Aux1Head.note_field(), 52);
+        put(&mut block, Unit::RideHead.note_field(), 51);
+        let mut got = unit_notes(&block);
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                (Unit::HiHatHead, 42),
+                (Unit::HiHatHead, 44),
+                (Unit::HiHatHead, 46),
+                (Unit::RideHead, 51),
+                (Unit::Aux1Head, 52),
+            ]
         );
     }
 
