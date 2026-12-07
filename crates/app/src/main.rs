@@ -89,6 +89,7 @@ mod text;
 mod time;
 mod title_view;
 mod today;
+mod touch;
 mod ui;
 mod update;
 mod update_view;
@@ -789,6 +790,10 @@ fn apply_volumes(config: &Config) {
     for (bus, key) in audio::Bus::ALL.into_iter().zip(settings::VOLUMES) {
         audio::set_bus_volume(bus, config.settings.number(key) as u8);
     }
+    touch::set(
+        config.settings.hit_dynamics(),
+        config.settings.dynamics_by_touch(),
+    );
 }
 
 /// 2 回叩きと見なす間（上流と同じ 0.5 秒）
@@ -804,6 +809,7 @@ impl App {
         let midi = open_midi(&config);
         // 最初の音（タイトルの音）から設定の音量で鳴らす
         apply_volumes(&config);
+        touch::seed(&config.usual_velocities());
         let mut pending = None;
         // 引数がフォルダなら曲のフォルダに足し、譜面ならすぐ遊ぶ
         if let Some(p) = arg {
@@ -2327,6 +2333,10 @@ impl App {
         let session = self
             .history
             .save(p, Some(play_score(&finish, cleared)), end_ms);
+        // 叩いて分かったいつもの強さを、次にアプリを開いたときのために残す
+        if self.config.set_usual_velocities(&touch::learned()) {
+            self.config.save();
+        }
         // 選曲に戻ったら、ランキングに今回のプレイを出す
         self.ranking.set_latest(session);
         let stats = self.history.chart_stats();
@@ -3545,7 +3555,9 @@ impl App {
             ItemId::SongKit => self.set_song_kit(v),
             ItemId::Table(key) => {
                 self.config.settings.set_raw(key, v);
-                if settings::VOLUMES.contains(&key) {
+                if settings::VOLUMES.contains(&key)
+                    || [settings::HIT_DYNAMICS, settings::CHART_DYNAMICS].contains(&key)
+                {
                     apply_volumes(&self.config);
                 }
                 if key == settings::SMALL_UPDATES {

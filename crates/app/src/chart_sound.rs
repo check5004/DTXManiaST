@@ -86,6 +86,9 @@ pub struct ChartSounds {
     hidden: Vec<LaneSound>,
     /// 音ごとの音量と左右（どちらも既定なら入れない）
     mix: HashMap<u16, (f32, f32)>,
+    /// ドラムの音で、同じ音のファイルを大きい音量でも登録しているもの（ゴーストなど）の、そのいちばん大きい音量。
+    /// 強さが届く機器で叩いたときは、こちらの大きさにして強弱は叩いた強さに任せる（[`Self::hit_gain_pan`]）
+    full: HashMap<u16, f32>,
 }
 
 impl ChartSounds {
@@ -111,6 +114,7 @@ impl ChartSounds {
             empty_hits: tempo.empty_hit_sounds(chart),
             hidden: tempo.hidden_sounds(chart),
             mix,
+            full: full_volumes(chart),
         };
         sounds.auto = tempo
             .auto_sounds(chart)
@@ -200,6 +204,16 @@ impl ChartSounds {
         self.mix.get(&wav).copied().unwrap_or((1.0, 0.0))
     }
 
+    /// 叩いた音 `wav` の音量と左右。`by_touch`（強さが届く機器で、譜面の強弱を叩いた強さに任せる）なら、
+    /// 同じ音のファイルを小さい音量で登録した音（ゴーストなど）も、そのファイルのいちばん大きい音量にする
+    pub fn hit_gain_pan(&self, wav: u16, by_touch: bool) -> (f32, f32) {
+        let (gain, pan) = self.gain_pan(wav);
+        match self.full.get(&wav) {
+            Some(&full) if by_touch => (full, pan),
+            _ => (gain, pan),
+        }
+    }
+
     /// 曲の時刻 `ms` にレーン `lane` を音符の無い所で叩いたときの音。空打ちの音（0xB1〜）を決めてあればそれ
     pub fn empty_hit(&self, lane: DrumLane, ms: f64) -> Option<u16> {
         self.empty_hits
@@ -218,6 +232,43 @@ impl ChartSounds {
             .min_by(|a, b| (a.ms - ms).abs().total_cmp(&(b.ms - ms).abs()))
             .map(|s| (s.ms, s.wav))
     }
+}
+
+/// 叩いた音になりうるチャンネル（ドラムのレーン、見えない音符 0x31〜0x3C、空打ちの音 0xB1〜0xBE）
+fn hit_channel(c: u8) -> bool {
+    DrumLane::from_channel(c).is_some() || matches!(c, 0x31..=0x3C | 0xB1..=0xBE)
+}
+
+/// 叩いた音になりうる音のうち、同じ音のファイルをもっと大きい音量でも登録しているものの、そのいちばん大きい音量（0〜1）。
+/// 譜面の作者は、ゴーストや弱い打ちを、同じファイルを小さい `#VOLUME` で登録し直して書く（手元の 335 譜面の 74 %）
+fn full_volumes(chart: &Chart) -> HashMap<u16, f32> {
+    let mut wavs: Vec<u16> = chart
+        .chips
+        .iter()
+        .filter(|c| hit_channel(c.channel))
+        .map(|c| c.value)
+        .collect();
+    wavs.sort_unstable();
+    wavs.dedup();
+    // ファイルの名前（大文字小文字と区切りの違いは同じとみなす） → いちばん大きい音量
+    let file = |w: u16| {
+        chart
+            .wav(w)
+            .map(|f| f.trim().replace('\\', "/").to_lowercase())
+    };
+    let mut loudest: HashMap<String, u8> = HashMap::new();
+    for &w in &wavs {
+        if let Some(f) = file(w) {
+            let v = loudest.entry(f).or_insert(0);
+            *v = (*v).max(chart.wav_volume(w));
+        }
+    }
+    wavs.into_iter()
+        .filter_map(|w| {
+            let full = *loudest.get(&file(w)?)?;
+            (full > chart.wav_volume(w)).then_some((w, f32::from(full) / 100.0))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -263,6 +314,23 @@ mod tests {
             ]
         );
         assert_eq!(s.gain_pan(9), (1.0, 0.0));
+    }
+
+    #[test]
+    fn quieter_copies_of_a_drum_sound_get_its_full_volume_by_touch() {
+        // スネアを 100 と 40（ゴースト）で登録、ハイハットは 70 だけ、BGM の同じファイルは数えない
+        let s = sounds(
+            "#BPM 120\n#WAV02: sounds/snare.wav\n#WAV0C: Sounds\\Snare.WAV\n#VOLUME0C 40\n#WAV03: hh.wav\n#VOLUME03 70\n\
+             #WAV04: kick.wav\n#VOLUME04 50\n#WAV05: kick.wav\n#VOLUME05 30\n\
+             #00112: 020C\n#00111: 03\n#00101: 05\n#00113: 0400\n",
+        );
+        assert_eq!(s.hit_gain_pan(0x0C, false), (0.4, 0.0));
+        assert_eq!(s.hit_gain_pan(0x0C, true), (1.0, 0.0));
+        assert_eq!(s.hit_gain_pan(2, true), (1.0, 0.0));
+        // ほかに登録の無い音は、譜面の音量のまま
+        assert_eq!(s.hit_gain_pan(3, true), (0.7, 0.0));
+        // BGM のチャンネルでだけ使う大きさは数えない
+        assert_eq!(s.hit_gain_pan(4, true), (0.5, 0.0));
     }
 
     #[test]

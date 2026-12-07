@@ -1,6 +1,7 @@
 //! 設定。OS の設定のフォルダ（Windows は %APPDATA%\DTXManiaST）の config.toml に置く。
 //! 読めないときは既定の値で始め、ファイルは壊さない（書くのは値を変えたときだけ）。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use dtx::DrumLane;
@@ -182,6 +183,9 @@ pub struct MidiDevice {
     /// 出発点から変えた割り当て（順に重ねる）
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<PadNote>,
+    /// パッドごとのいつもの強さ（パッドの名前 → 強さ）。叩いて覚え、叩いた音の大きさの基準にする（[`crate::touch`]）
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub usual_velocity: BTreeMap<String, u8>,
 }
 
 /// キーボードの割り当て 1 つ（キー → レーン）
@@ -319,6 +323,35 @@ impl Config {
         self.show_lag_time = nx.show_lag_time.unwrap_or(0);
         self.show_lag_time_color = u8::from(nx.lag_color_swapped);
         self.show_lag_hit_count = nx.show_lag_hit_count;
+    }
+
+    /// 機器ごとのいつもの強さ（機器の名前 → パッドの名前 → 強さ。[`crate::touch`]）
+    pub fn usual_velocities(&self) -> BTreeMap<String, BTreeMap<String, u8>> {
+        self.midi_devices
+            .iter()
+            .filter(|d| !d.usual_velocity.is_empty())
+            .map(|d| (d.name.clone(), d.usual_velocity.clone()))
+            .collect()
+    }
+
+    /// 叩いて分かったいつもの強さ `learned` を、機器の設定に残す（設定に無い機器は残さない）。変わったら true
+    pub fn set_usual_velocities(
+        &mut self,
+        learned: &BTreeMap<String, BTreeMap<String, u8>>,
+    ) -> bool {
+        let mut changed = false;
+        for d in &mut self.midi_devices {
+            let Some(pads) = learned.get(&d.name) else {
+                continue;
+            };
+            for (pad, &v) in pads {
+                if d.usual_velocity.get(pad) != Some(&v) {
+                    d.usual_velocity.insert(pad.clone(), v);
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 
     /// 全体の音量（%）。ファイルに 100 より大きく書いてあれば 100
