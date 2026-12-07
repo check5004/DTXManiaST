@@ -148,11 +148,10 @@ impl Units {
         match self {
             Self::Bytes => (bytes.iter().map(|&b| u16::from(b)).collect(), &[]),
             Self::Utf16Le | Self::Utf16Be => {
-                let chunks = bytes.chunks_exact(2);
-                let rest = chunks.remainder();
-                let units = chunks
-                    .map(|c| {
-                        let pair = [c[0], c[1]];
+                let (pairs, rest) = bytes.as_chunks::<2>();
+                let units = pairs
+                    .iter()
+                    .map(|&pair| {
                         if self == Self::Utf16Le {
                             u16::from_le_bytes(pair)
                         } else {
