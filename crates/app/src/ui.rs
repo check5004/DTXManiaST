@@ -497,7 +497,7 @@ fn play_info(ui: &mut egui::Ui, o: &PlayOverlay<'_>, s: f32) {
     let play = o.play;
     let small = |t: String| RichText::new(t).size(11.0 * s);
     match &play.audio {
-        Some(a) => ui.label(small(tf!("Audio: {}", "音: {}", a.device_name))),
+        Some(a) => ui.label(small(tf!("Audio: {}", "音: {}", a.device_name()))),
         None => ui.label(small(
             t(
                 "Audio: no output (clock uses system time)",

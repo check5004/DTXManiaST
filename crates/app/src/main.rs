@@ -57,6 +57,7 @@ mod module_link;
 mod module_probe;
 mod movie;
 mod nx_import;
+mod output;
 mod pad_guard;
 mod perf;
 mod play_view;
@@ -689,6 +690,8 @@ const MIN_LOADING: Duration = Duration::from_millis(1500);
 
 /// 演奏中の知らせを出しておく時間
 const TOAST_FOR: Duration = Duration::from_millis(1500);
+/// 音の出力の知らせを出す長さ（読む文が長いので長め）
+const OUTPUT_TOAST_FOR: Duration = Duration::from_secs(5);
 /// 曲を追加した（できなかった）知らせを出しておく時間
 const ADD_TOAST_FOR: Duration = Duration::from_secs(5);
 /// 譜面の音を切っているときに、演奏の始めに知らせを出しておく時間
@@ -823,6 +826,8 @@ impl App {
         }
         let egui_ctx = egui::Context::default();
         let gfx = Gfx::new(&egui_ctx);
+        // 画面の音を開く前に、出口の出し方を決めておく
+        output::set_output(output_want(&config));
         let mut sfx = Sfx::new();
         sfx.load();
         let ports = midi.as_ref().map_or(&[][..], |m| m.ports.as_slice());
@@ -1043,6 +1048,8 @@ impl App {
             return;
         }
         self.monitors_checked = Instant::now();
+        // 音を出す機器も（設定の画面の選択肢。別のスレッドで調べる）
+        output::refresh_devices();
         if let Some(w) = &self.window {
             self.monitor_list = window_mode::monitors(w);
         }
@@ -1245,6 +1252,7 @@ impl App {
         self.import.backup = None;
         i18n::set_lang(self.config.lang());
         apply_volumes(&self.config);
+        self.apply_output();
         self.updater.set_mode(self.config.update_mode());
         self.updater
             .set_small(self.config.settings.flag(settings::SMALL_UPDATES));
@@ -3531,6 +3539,43 @@ impl App {
         self.quick_input(input);
     }
 
+    /// 設定の音の出し方と機器を出口に渡す（開いている出口と違えば開き直す）
+    fn apply_output(&mut self) {
+        output::set_output(output_want(&self.config));
+        self.sfx.check_output();
+    }
+
+    /// 出口で起きたこと（機器が外れた、切り替えた、Bluetooth）を知らせる。
+    /// タイトルと読み込みの画面では知らせを出さないので、出せる画面まで取っておく
+    fn output_events(&mut self) {
+        if matches!(self.screen, Screen::Title | Screen::Loading(_)) {
+            return;
+        }
+        for e in output::take_events() {
+            let text = match e {
+                output::Event::Switched(name) => {
+                    tf!("Sound output: {name}", "音の出力を {name} に切り替えました")
+                }
+                output::Event::Back(name) => {
+                    tf!("Sound is back: {name}", "音の出力が戻りました（{name}）")
+                }
+                output::Event::Lost => t(
+                    "No sound output found. Sound will return when one is connected.",
+                    "音を出す機器が見つかりません。つなぐと音が戻ります。",
+                )
+                .to_owned(),
+                output::Event::Bluetooth(name) => tf!(
+                    "{name} is Bluetooth, so sounds come out late. Wired headphones or speakers are better for hit sounds.",
+                    "{name} は Bluetooth なので、音が遅れて鳴ります。叩いた音をパソコンで鳴らすなら、有線のイヤホンやスピーカーがおすすめです。"
+                ),
+            };
+            match self.screen {
+                Screen::Config(..) => self.config_toast(text),
+                _ => self.toast_for(text, OUTPUT_TOAST_FOR),
+            }
+        }
+    }
+
     /// 設定の画面で値を決めた（ON / OFF は 1 と 0、選択肢は何番目か）
     fn config_set(&mut self, id: ItemId, v: i64) {
         match id {
@@ -3561,6 +3606,9 @@ impl App {
                 if settings::VOLUMES.contains(&key) {
                     apply_volumes(&self.config);
                 }
+                if key == settings::AUDIO_OUTPUT || key == settings::AUDIO_BUFFER {
+                    self.apply_output();
+                }
                 if key == settings::SMALL_UPDATES {
                     self.updater
                         .set_small(self.config.settings.flag(settings::SMALL_UPDATES));
@@ -3570,6 +3618,12 @@ impl App {
             ItemId::Practice(d) => {
                 config_view::set_drill(d, &mut self.config, v);
                 self.config.save();
+            }
+            ItemId::AudioDevice => {
+                if config_view::set_audio_device(&mut self.config, &output::devices(), v) {
+                    self.config.save();
+                    self.apply_output();
+                }
             }
             ItemId::Monitor => {
                 // 窓はこのあとのフレームで移す（apply_window_settings）
@@ -5018,6 +5072,8 @@ impl App {
         if matches!(self.screen, Screen::Config(..)) {
             self.refresh_monitors(false);
         }
+        self.sfx.check_output();
+        self.output_events();
         let (Some(window), Some(state)) = (self.window.clone(), &mut self.egui_state) else {
             return;
         };
@@ -5421,6 +5477,15 @@ fn play_pos(play: &Play) -> PlayPos {
         at_ms: play.now_ms(),
         end_ms: play.end_ms,
         metronome: play.metronome(),
+    }
+}
+
+/// 設定の音の出し方と機器（[`output::Want`]）
+fn output_want(config: &Config) -> output::Want {
+    output::Want {
+        mode: config.settings.audio_output(),
+        buffer_ms: config.settings.audio_buffer_ms(),
+        device: config.audio_device.as_ref().map(|d| d.id.clone()),
     }
 }
 

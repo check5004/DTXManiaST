@@ -336,6 +336,8 @@ pub enum ItemId {
     ApplyAdvice,
     /// 全画面とボーダーレスを出すモニター（0 は窓のあるモニター、1 からはつながっているモニターの並び）
     Monitor,
+    /// 音を出す機器（0 は既定の機器、1 からは [`crate::output::devices`] の並び）
+    AudioDevice,
     /// 他の DTXMania から引き継ぐ（どの DTXMania からの一覧へ）
     Import,
     /// 引き継ぐ前の設定に戻す
@@ -1229,6 +1231,67 @@ pub fn set_monitor(c: &mut Config, monitors: &[MonitorInfo], v: i64) -> bool {
     true
 }
 
+/// 音を出す機器の行。選択肢は「既定」、見つかった機器、選んだ機器が外れていればその印
+fn audio_device_row(c: &Config, devices: &crate::output::Devices) -> Row {
+    let default = match &devices.default {
+        Some(name) => tf!("Default ({name})", "既定（{name}）"),
+        None => t("Default", "既定").to_owned(),
+    };
+    let mut labels: Vec<Cow<'static, str>> = vec![default.into()];
+    labels.extend(devices.list.iter().map(|d| Cow::Owned(d.name.clone())));
+    let at = match &c.audio_device {
+        None => 0,
+        Some(pick) => match devices.list.iter().position(|d| d.id == pick.id) {
+            Some(i) => i + 1,
+            None => {
+                // まだ調べていなければ名前だけ（調べ終えるまで「未接続」と出さない）
+                let name = &pick.name;
+                labels.push(if devices.list.is_empty() {
+                    name.clone().into()
+                } else {
+                    tf!("{name} (not connected)", "{name}（未接続）").into()
+                });
+                labels.len() - 1
+            }
+        },
+    };
+    row(
+        ItemId::AudioDevice,
+        t("Output Device", "出力デバイス"),
+        labels[at].to_string(),
+        t(
+            "Where the game's sound comes out. Default uses the device picked in your computer's sound settings and follows it when that changes.\nIf the chosen device is unplugged, the default device is used until it's back.",
+            "ゲームの音を出す機器です。「既定」は、パソコンのサウンドの設定で選んでいる機器を使い、そちらを変えるとついていきます。\n選んだ機器を外したときは、つなぎ直すまで既定の機器で鳴らします。",
+        )
+        .to_owned(),
+        Ctl::Choice {
+            labels,
+            at,
+            default: Some(0),
+        },
+    )
+}
+
+/// 一覧の「出力デバイス」の値（[`audio_device_row`] の何番目か）を設定にする。外れている前の選びはそのまま（変えたら true）
+pub fn set_audio_device(c: &mut Config, devices: &crate::output::Devices, v: i64) -> bool {
+    let pick = match v {
+        0 => None,
+        v if v >= 1 && v as usize <= devices.list.len() => {
+            let d = &devices.list[v as usize - 1];
+            Some(crate::config::AudioDevicePick {
+                id: d.id.clone(),
+                name: d.name.clone(),
+            })
+        }
+        _ => return false,
+    };
+    if c.audio_device == pick {
+        return false;
+    }
+    c.audio_device = pick;
+    true
+}
+
 /// 補正とおすすめ
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimingInfo {
@@ -1851,6 +1914,9 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at(t("Playback", "鳴らす音"))
                 .push(value_row(Setting::HitSound, c));
             s.table(Group::Sound, v);
+            // 出力の小見出しの先頭に、音を出す機器（つないでいる機器で選択肢が変わるので表に無い）
+            s.at(settings::OUTPUT_SECTION.get())
+                .insert(0, audio_device_row(c, &crate::output::devices()));
         }
         Page::Mixer => s.at("").extend(volume_rows(c)),
         Page::SongSounds => {
@@ -4281,6 +4347,14 @@ fn draw_preview(
             preview_mixer(c, g, cfg, at.map(|i| i + 1), (x, y, w, h));
         }
         Some(ItemId::Mixer) => preview_mixer(c, g, cfg, None, (x, y, w, h)),
+        Some(ItemId::Table(key))
+            if key == settings::AUDIO_OUTPUT || key == settings::AUDIO_BUFFER =>
+        {
+            preview_output(c, g, crate::output::output_state(), (x, y, w, h));
+        }
+        Some(ItemId::AudioDevice) => {
+            preview_output(c, g, crate::output::output_state(), (x, y, w, h));
+        }
         Some(
             ItemId::Device(i)
             | ItemId::DeviceState(i)
@@ -4338,6 +4412,181 @@ fn draw_preview(
             preview_auto(c, g, cfg, (x, y, w, h));
         }
         _ => ui::pad_roles(c, g, x, y, w, h),
+    }
+}
+
+/// いま開いている音の出口（機器、出し方、音が鳴るまでの遅れ）
+fn preview_output(
+    c: &Canvas,
+    g: &mut Gfx,
+    state: Option<crate::output::OutputState>,
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
+    use crate::output::{Fallback, OutputMode};
+    preview_box(c, (x, y, w, h));
+    let (left, inner) = (x + 14.0, w - 28.0);
+    let cap = ui::plain(13.0, ui::MUTED);
+    ui::text(
+        c,
+        g,
+        t("Now Playing Through", "いまの出力"),
+        left,
+        y + 12.0,
+        &cap,
+        inner,
+    );
+    let Some(s) = state else {
+        ui::paragraph(
+            c,
+            g,
+            t(
+                "No sound device is open.",
+                "音の出力の機器を開けていません。",
+            ),
+            left,
+            y + 40.0,
+            inner,
+            22.0,
+            y + h - 8.0,
+            &ui::plain(15.0, ui::DIM),
+        );
+        return;
+    };
+    let device = if s.lost {
+        t("No device found", "機器が見つかりません")
+    } else {
+        &s.device
+    };
+    ui::text(
+        c,
+        g,
+        device,
+        left,
+        y + 34.0,
+        &ui::bold(20.0, Color32::WHITE),
+        inner,
+    );
+    let mode = match s.mode {
+        OutputMode::Standard => t("Standard", "標準"),
+        OutputMode::LowLatency => t("Low Latency", "低遅延"),
+    };
+    if !s.lost {
+        ui::text(
+            c,
+            g,
+            &format!("{mode}・{}", s.format),
+            left,
+            y + 64.0,
+            &ui::plain(15.0, ui::DIM),
+            inner,
+        );
+    }
+    let label = ui::plain(15.0, ui::DIM);
+    let delay = s.latency.map(|l| l.latency_ms);
+    // 色の目安は FPS と遅延の表示の「出力」と同じ（15 / 30 ms）
+    let color = match delay {
+        Some(ms) if ms < 15.0 => ui::STRONG,
+        Some(ms) if ms < 30.0 => ui::YELLOW,
+        Some(_) => ui::ORANGE,
+        None => ui::DIM,
+    };
+    ui::text(
+        c,
+        g,
+        t("Delay Until Sound", "音が鳴るまで"),
+        left,
+        y + 98.0,
+        &label,
+        inner,
+    );
+    ui::text_right(
+        c,
+        g,
+        &delay.map_or_else(|| "-".to_owned(), |ms| format!("{ms:.1} ms")),
+        x + w - 14.0,
+        y + 92.0,
+        &ui::bold(24.0, color),
+        inner / 2.0,
+    );
+    let fallback = match &s.fallback {
+        Some(Fallback::Busy) => Some(t(
+            "Another app is using this device on its own, so Standard is used.",
+            "ほかのアプリがこの機器を独り占めしているので、標準で鳴らしています。",
+        )),
+        Some(Fallback::NotAllowed) => Some(t(
+            "Windows doesn't allow apps exclusive control of this device, so Standard is used. Turn it on in the device's Advanced tab under Sound settings.",
+            "Windows の設定で、この機器の独り占めが許可されていないので、標準で鳴らしています（サウンドの設定 ＞ 機器のプロパティ ＞ 詳細設定で許可できます）。",
+        )),
+        Some(Fallback::Unsupported) => Some(t(
+            "This device doesn't support Low Latency, so Standard is used.",
+            "この機器は低遅延に対応していないので、標準で鳴らしています。",
+        )),
+        Some(Fallback::NoSupport | Fallback::Failed(_)) => Some(t(
+            "Couldn't open Low Latency, so Standard is used.",
+            "低遅延で開けなかったので、標準で鳴らしています。",
+        )),
+        None => None,
+    };
+    let notes: Vec<&str> = [
+        s.lost.then(|| {
+            t(
+                "No sound output was found. Sound will return when one is connected.",
+                "音を出す機器が見つかりません。つなぐと音が戻ります。",
+            )
+        }),
+        s.missing.then(|| {
+            t(
+                "The chosen device isn't connected, so the default device is used.",
+                "選んだ機器がつながっていないので、既定の機器で鳴らしています。",
+            )
+        }),
+        fallback,
+        s.bluetooth.then(|| {
+            t(
+                "Bluetooth devices often add another 0.1–0.3 seconds on top of this. For hit sounds, wired headphones or speakers are better.",
+                "Bluetooth の機器は、この数字に加えて 0.1〜0.3 秒ほど遅れて聞こえることがよくあります。叩いた音をパソコンで鳴らすなら、有線のイヤホンやスピーカーがおすすめです。",
+            )
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    match notes.is_empty() {
+        false => {
+            ui::paragraph(
+                c,
+                g,
+                &notes.join("\n"),
+                left,
+                y + 134.0,
+                inner,
+                20.0,
+                y + h - 6.0,
+                &ui::plain(14.0, ui::ORANGE),
+            );
+        }
+        true => {
+            if let Some(l) = s.latency {
+                ui::text(
+                    c,
+                    g,
+                    t("Buffer", "バッファ"),
+                    left,
+                    y + 134.0,
+                    &label,
+                    inner,
+                );
+                ui::text_right(
+                    c,
+                    g,
+                    &format!("{:.1} ms", l.buffer_ms),
+                    x + w - 14.0,
+                    y + 134.0,
+                    &ui::plain(15.0, ui::DIM),
+                    inner / 2.0,
+                );
+            }
+        }
     }
 }
 
@@ -5367,6 +5616,57 @@ mod tests {
     }
 
     #[test]
+    fn audio_device_row_lists_devices_and_keeps_a_missing_pick() {
+        use crate::output::{DeviceInfo, Devices};
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        let mut c = Config::default();
+        let devices = Devices {
+            list: vec![
+                DeviceInfo {
+                    id: "wasapi:a".into(),
+                    name: "スピーカー (X3)".into(),
+                    bluetooth: false,
+                },
+                DeviceInfo {
+                    id: "wasapi:b".into(),
+                    name: "ヘッドホン (BT)".into(),
+                    bluetooth: true,
+                },
+            ],
+            default: Some("スピーカー (X3)".into()),
+        };
+        let r = audio_device_row(&c, &devices);
+        assert_eq!(r.value, "既定（スピーカー (X3)）");
+        assert!(!r.changed());
+        // 2 つ目を選ぶ
+        assert!(set_audio_device(&mut c, &devices, 2));
+        assert!(!set_audio_device(&mut c, &devices, 2));
+        assert_eq!(c.audio_device.as_ref().unwrap().id, "wasapi:b");
+        let r = audio_device_row(&c, &devices);
+        assert_eq!(r.value, "ヘッドホン (BT)");
+        assert!(r.changed());
+        // 外れたら印の選択肢を足して、選びは消さない
+        let gone = Devices {
+            list: devices.list[..1].to_vec(),
+            default: devices.default.clone(),
+        };
+        let r = audio_device_row(&c, &gone);
+        assert_eq!(r.value, "ヘッドホン (BT)（未接続）");
+        assert_eq!(r.options().unwrap().1, Some(2));
+        assert!(!set_audio_device(&mut c, &gone, 2));
+        assert_eq!(c.audio_device.as_ref().unwrap().id, "wasapi:b");
+        // まだ調べていなければ「未接続」と出さない
+        let r = audio_device_row(&c, &Devices::default());
+        assert_eq!(r.value, "ヘッドホン (BT)");
+        // 既定に戻す
+        assert!(set_audio_device(&mut c, &devices, 0));
+        assert_eq!(c.audio_device, None);
+        // 音の分類の出力の小見出しにある
+        let rows = rows(Page::Cat(Cat::Sound), &info(&c));
+        assert!(rows.iter().any(|r| r.id == Some(ItemId::AudioDevice)));
+    }
+
+    #[test]
     fn monitor_row_follows_display_mode_and_lists_the_screens() {
         let _ja = i18n::scoped(i18n::Lang::Ja);
         let mut c = Config::default();
@@ -5481,7 +5781,7 @@ mod tests {
         let mut c = Config::default();
         c.settings.set_raw(settings::RISKY, 0);
         let info = info(&c);
-        for d in settings::ALL {
+        for d in settings::ALL.iter().filter(|d| settings::available(d)) {
             let found: Vec<Row> = CATS
                 .iter()
                 .filter(|cat| **cat != Cat::Fav)

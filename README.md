@@ -141,6 +141,7 @@ Your drum hits are timestamped the moment they arrive and compared with where th
 - **Hit error bar.** While you play, a small bar under the score shows each hit as early or late. It never covers the lanes.
 - **Offsets.** One offset for your whole setup (for audio and MIDI latency), plus one per song for charts whose music is a little off.
 - **Suggested offset.** The result screen works out an offset from your recent plays. Hit FT twice and confirm with CY (or press <kbd>O</kbd>) to use it.
+- **Low Latency sound (Windows).** Config → Sound → Audio Output → Low Latency lets the game take over your speakers or headphones so hit sounds come out sooner. Other apps can't play sound while the game is open. You can also choose the Output Device, and if it's unplugged the game switches to another and comes back when it's reconnected.
 - <kbd>F9</kbd> shows the frame rate and how long it takes from a hit to its sound.
 
 ## Practice the parts you miss
@@ -281,7 +282,11 @@ No. DTXManiaST is drums only. For guitar and bass, play DTXManiaNX.
 <details>
 <summary><b>Does it support ASIO or exclusive mode?</b></summary>
 
-Not yet. On Windows, sound goes through WASAPI shared mode, so it may reach you a little later than with ASIO. You can line up the music and your hits with the offsets in Config → Timing.
+Exclusive mode, yes, on Windows. It's called Low Latency in the game: Config → Sound → Audio Output → Low Latency. Normally Windows mixes the sound of every app before it reaches your speakers, which adds a little delay. In Low Latency the game takes over the device and skips that step, so hit sounds come out sooner. While the game is open, other apps such as your browser or voice chat can't play sound on that device. If the sound crackles, make Buffer Size longer. If Low Latency can't be used, for example because another app already has the device, the game plays in Standard and says why next to the setting.
+
+This only matters when the game plays your hit sounds. If you play with your drum module's own sounds, Standard is fine, and judgements work the same either way. You can still line up the music and your hits with the offsets in Config → Timing.
+
+ASIO isn't supported yet.
 </details>
 
 <details>

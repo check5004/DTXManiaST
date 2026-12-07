@@ -186,15 +186,20 @@ struct SectionLoop {
     starts: Vec<f64>,
 }
 
+/// 画面の音の出力を開いて鳴らし始める
+fn open_out() -> Option<AudioOut> {
+    match AudioOut::open(0.0).and_then(|o| o.start().map(|_| o)) {
+        Ok(o) => Some(o),
+        Err(e) => {
+            log::warn!("no sound for menus: {e:#}");
+            None
+        }
+    }
+}
+
 impl Sfx {
     pub fn new() -> Self {
-        let out = match AudioOut::open(0.0).and_then(|o| o.start().map(|_| o)) {
-            Ok(o) => Some(o),
-            Err(e) => {
-                log::warn!("no sound for menus: {e:#}");
-                None
-            }
-        };
+        let out = open_out();
         let (jobs, rx) = channel::<(PathBuf, u32)>();
         let (tx, done) = channel();
         std::thread::spawn(move || {
@@ -216,6 +221,19 @@ impl Sfx {
             section: None,
             looping: None,
         }
+    }
+
+    /// 出口を開き直してサンプリング周波数が変わっていたら、こちらも開き直して効果音を読み直す。鳴らしていた音は止まる
+    pub fn check_output(&mut self) {
+        if !self.out.as_ref().is_some_and(AudioOut::stale) {
+            return;
+        }
+        self.section = None;
+        self.preview = None;
+        // 先に閉じる（ほかに使っていなければ出口も閉じ、新しい出し方で開き直す）
+        self.out = None;
+        self.out = open_out();
+        self.load();
     }
 
     /// スキンの効果音を読む
