@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use dtx::{DrumLane, SoundKind};
+use dtx::{DrumLane, KindSet, SoundKind};
 
 use crate::sound_kinds::{KindPlace, KindPlaces};
 use engine::judge::{BdGroup, CyGroup, FtGroup, HhGroup, HitWindows, LaneGroups};
@@ -601,6 +601,55 @@ const fn sound_kind(key: &'static str, name: Tr, auto: bool, desc: Tr) -> Def {
             default: if auto { SOUND_KIND_AUTO } else { 0 },
         },
         desc,
+        in_play: false,
+    }
+}
+
+/// 特殊な音を叩いたときに鳴らす音のキー（[`SoundKind::ALL`] の並び）。0 が電子ドラム、1 が譜面の音
+pub const KIND_SOUND_KEYS: [&str; 7] = [
+    "kind_sound_splash",
+    "kind_sound_china",
+    "kind_sound_cowbell",
+    "kind_sound_clap",
+    "kind_sound_tambourine",
+    "kind_sound_shaker",
+    "kind_sound_percussion",
+];
+
+/// 特殊な音の種類 `kind` を叩いたときに鳴らす音のキー
+pub fn kind_sound_key(kind: SoundKind) -> &'static str {
+    let i = SoundKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+    KIND_SOUND_KEYS[i]
+}
+
+const KIND_SOUND_SECTION: Tr = tr("Special Hit Sounds", "特殊な音を叩いたときの音");
+
+/// 特殊な音を叩いたときの音の小見出し
+pub fn kind_sound_section() -> &'static str {
+    KIND_SOUND_SECTION.get()
+}
+
+/// 特殊な音を叩いたときの音の選択肢
+const KIND_SOUND_CHOICES: &[Choice] = choices![
+    "module" => tr("Drum Module", "電子ドラム"),
+    "chart" => tr("Chart", "譜面の音"),
+];
+
+/// 特殊な音を叩いたときの音。既定は電子ドラム
+const fn kind_sound(key: &'static str, name: Tr) -> Def {
+    Def {
+        key,
+        group: Group::Pads,
+        section: KIND_SOUND_SECTION,
+        name,
+        kind: Kind::Choice {
+            choices: KIND_SOUND_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "The sound when you hit this kind of note.\nDrum Module: your drum module's own sound.\nChart: the app plays the chart's sound. Turn that pad down on your module.\nWith Hit Sounds ON, the chart's sound plays either way.",
+            "この音の音符を叩いたときの音です。\n電子ドラム: 電子ドラムの音のままです。\n譜面の音: アプリが譜面の音を鳴らします。電子ドラムのそのパッドの音量は本体で下げてください。\n「叩いた音」が ON なら、どちらでも譜面の音が鳴ります。",
+        ),
         in_play: false,
     }
 }
@@ -1515,6 +1564,16 @@ pub const ALL: &[Def] = &[
         ),
         in_play: false,
     },
+    kind_sound("kind_sound_splash", tr("Splash", "スプラッシュ")),
+    kind_sound("kind_sound_china", tr("China", "チャイナ")),
+    kind_sound("kind_sound_cowbell", tr("Cowbell", "カウベル")),
+    kind_sound("kind_sound_clap", tr("Clap", "クラップ")),
+    kind_sound("kind_sound_tambourine", tr("Tambourine", "タンバリン")),
+    kind_sound("kind_sound_shaker", tr("Shaker", "シェイカー")),
+    kind_sound(
+        "kind_sound_percussion",
+        tr("Other Percussion", "そのほかの打楽器"),
+    ),
     volume(
         AUTO_VOLUME,
         tr("BGM Volume", "BGM の音量"),
@@ -1974,6 +2033,14 @@ impl Values {
     /// 特殊な音の種類 `kind` の扱いを決める
     pub fn set_kind_place(&mut self, kind: SoundKind, place: KindPlace) {
         self.set_raw(sound_kind_key(kind), place.index() as i64);
+    }
+
+    /// 叩いたら譜面の音を鳴らす特殊な音の種類（特殊な音を叩いたときの音で「譜面の音」にしたもの）
+    pub fn chart_sound_kinds(&self) -> KindSet {
+        SoundKind::ALL
+            .into_iter()
+            .filter(|&k| self.choice(kind_sound_key(k)) == 1)
+            .fold(KindSet::EMPTY, |s, k| s.union(KindSet::one(k)))
     }
 
     /// 特殊な音の種類ごとの扱い（全部の曲の設定）

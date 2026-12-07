@@ -1138,6 +1138,8 @@ pub struct ConfigInfo<'a> {
     pub import: Option<ImportInfo<'a>>,
     /// 曲ごとの音源のキット（簡易設定だけ。対応している音源をつないでいなければ None）
     pub kit: Option<KitInfo>,
+    /// つないでいる、パッドの音を消せる音源の機種の名前（`V51`。つないでいなければ None）
+    pub module: Option<String>,
     /// 更新のようす（「アップデートを確認」の行）
     pub update: update::View,
     /// 叩いて確かめているところか、その結果（設定の画面だけ）
@@ -1843,7 +1845,18 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at(t("Note Hiding", "音符を隠す"));
             s.table(Group::View, v);
         }
-        Page::Cat(Cat::Pads) => s.table(Group::Pads, v),
+        Page::Cat(Cat::Pads) => {
+            s.table(Group::Pads, v);
+            // 特殊な音を叩いたときの音は、つないでいる音源ならアプリがパッドの音を消す
+            if let Some(m) = &info.module {
+                for r in s.at(settings::kind_sound_section()) {
+                    r.desc = tf!(
+                        "The sound when you hit this kind of note.\nDrum Module: your {m}'s own sound.\nChart: the app plays the chart's sound and mutes that pad on your {m} just around these notes, then turns it back.\nWith Hit Sounds ON, the chart's sound plays either way.",
+                        "この音の音符を叩いたときの音です。\n電子ドラム: {m} の音のままです。\n譜面の音: アプリが譜面の音を鳴らし、{m} のそのパッドの音をこの音符の前後だけ消します（終わったら戻します）。\n「叩いた音」が ON なら、どちらでも譜面の音が鳴ります。"
+                    );
+                }
+            }
+        }
         Page::Cat(Cat::Timing) => {
             let r = s.at("");
             r.push(value_row(Setting::InputAdjust, c));
@@ -5235,6 +5248,7 @@ mod tests {
             monitors: &[],
             import: None,
             kit: None,
+            module: None,
             update: update::View::default(),
             check: None,
         }
@@ -5891,6 +5905,41 @@ mod tests {
         assert_eq!(
             v.input(ConfigInput::Decide, &list).action,
             Some(ConfigAction::Set(hit, 0))
+        );
+    }
+
+    #[test]
+    fn special_hit_sounds_name_the_connected_module() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let mut config = Config::default();
+        config
+            .settings
+            .set_raw(settings::kind_sound_key(SoundKind::China), 1);
+        assert_eq!(
+            config.settings.chart_sound_kinds(),
+            KindSet::one(SoundKind::China)
+        );
+        let china = ItemId::Table(settings::kind_sound_key(SoundKind::China));
+        let plain = rows(Page::Cat(Cat::Pads), &info(&config));
+        let i = find(&plain, china);
+        assert_eq!(plain[i].value, "譜面の音");
+        assert!(plain[i].desc.contains("本体で下げてください"));
+        assert!(!plain[i].desc.contains("V51"));
+        // 見出しは種類の行の上
+        let head = plain[..i]
+            .iter()
+            .rposition(|r| r.ctl == Ctl::Heading)
+            .unwrap();
+        assert_eq!(plain[head].name, "特殊な音を叩いたときの音");
+        let with = ConfigInfo {
+            module: Some("V51".to_owned()),
+            ..info(&config)
+        };
+        let rows = rows(Page::Cat(Cat::Pads), &with);
+        assert!(
+            rows[find(&rows, china)]
+                .desc
+                .contains("V51 のそのパッドの音")
         );
     }
 
