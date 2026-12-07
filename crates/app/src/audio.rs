@@ -872,9 +872,27 @@ impl AudioOut {
     /// 曲の時刻 `song_ms` に鳴らし、止めるときの目印 `tag`（ビットの組。0 は止めない）を付ける。
     /// `stop` で、まだ鳴り始めていなければ取りやめ、鳴っていれば止める（メトロノーム）
     pub fn play_at_tagged(&mut self, sound: &Sound, song_ms: f64, gain: f32, tag: u8, bus: Bus) {
+        self.play_at_with(sound, song_ms, gain, tag, bus, false);
+    }
+
+    /// [`AudioOut::play_at_tagged`] と同じで、頭に短いフェードをかける（曲の途中を切り出した音を鳴らし始めるとき）
+    pub fn play_at_fading_in(&mut self, sound: &Sound, song_ms: f64, gain: f32, tag: u8, bus: Bus) {
+        self.play_at_with(sound, song_ms, gain, tag, bus, true);
+    }
+
+    fn play_at_with(
+        &mut self,
+        sound: &Sound,
+        song_ms: f64,
+        gain: f32,
+        tag: u8,
+        bus: Bus,
+        fade_in: bool,
+    ) {
         let frame = self.frame_at(song_ms).max(0.0) as u64;
         let mut v = Voice::whole(sound.clone(), frame, gain, bus);
         v.tag = tag;
+        v.fade_in = fade_in;
         let _ = self.tx.push(Command::At(v));
     }
 
