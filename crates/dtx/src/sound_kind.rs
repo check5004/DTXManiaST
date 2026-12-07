@@ -2,7 +2,7 @@
 //!
 //! DTX のドラムのレーンは 12 本だけで、スプラッシュやクラップのレーンは無い（上流 DTXManiaNX にも仕組みは無い）。
 //! 譜面の作者はそうした音を近いレーンに置く（スプラッシュやチャイナはシンバルのレーン、クラップはスネアのレーンなど）。
-//! そこでスネアのリム（[`crate::is_rim_sound_name`]）と同じく、音のファイル名と `#WAVzz` の行の注釈
+//! そこで音のファイル名と `#WAVzz` の行の注釈
 //! （DTXCreator が書く音の名前）から見当をつける。名前で分からない音（`cymbal2.wav` など）は `None` で、
 //! 今までどおりレーンの普通の音符として扱う。
 
@@ -282,7 +282,7 @@ pub fn sound_kind_of_name(name: &str) -> Option<SoundKind> {
 /// DTXCreator のひな形の見出しが、入れた音と関係なくそのまま残っている譜面がある。ユーザーの曲では、
 /// 同じ `LC Splash Cymbal` がスナップ（HT）や左のシンバル（LC）の音にも付いていた（2026-12-02）。
 /// 番号付きのフォルダの 24 曲では、ペダルハイハットの音に `SE1 Hand Clap`、クラッシュの音に `SE4 Tambourine`、
-/// 普通のスネアの音に `SE1 Side Stick` と付いていた（2026-12-03）ので、種類やリムの手がかりにしない
+/// 普通のスネアの音に `SE1 Side Stick` と付いていた（2026-12-03）ので、種類の手がかりにしない
 pub(crate) fn heading_comment(comment: &str) -> bool {
     let mut words = comment
         .trim()

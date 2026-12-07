@@ -1164,6 +1164,7 @@ version = "0.20.0"
 dependencies = [
  "dtx",
  "i18n",
+ "rustfft",
 ]
 
 [[package]]

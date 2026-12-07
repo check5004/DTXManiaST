@@ -98,7 +98,15 @@ pub fn prepare(path: &Path, preview: Option<&Path>, rate: u32, opts: &Options) -
     let tempo = TempoMap::build(&chart);
     let notes = tempo.drum_notes(&chart);
     let kinds = chart.sound_kinds(&notes);
-    let rims = chart.rim_wavs(&notes);
+    let dir = path.parent().unwrap_or(Path::new("."));
+    // 響きがクロススティックのスネアの音（音源のリムで叩く）
+    let rims = crate::game::cross_stick_wavs(
+        &chart,
+        &crate::game::snare_sound_counts(&notes, &kinds),
+        &HashMap::new(),
+        None,
+        dir,
+    );
     // 自動で鳴らす音符はアプリが鳴らし、ほかは音源で叩く
     let (auto_notes, played): (Vec<_>, Vec<_>) = notes.into_iter().partition(|n| {
         opts.auto_lanes.contains(&n.lane)
@@ -113,7 +121,6 @@ pub fn prepare(path: &Path, preview: Option<&Path>, rate: u32, opts: &Options) -
     chart_sounds.add_auto_notes(auto_notes.iter().map(|n| (n.ms, n.wav, n.lane)));
     chart_sounds.mute_hats();
     let voices = chart_sounds.auto;
-    let dir = path.parent().unwrap_or(Path::new("."));
     let sounds = load_wavs(&chart, voices.iter().map(|v| v.wav), dir, rate);
     let bar_ms: Vec<f64> = (0..=tempo.measure_count())
         .map(|m| tempo.measure_start_ms(m))

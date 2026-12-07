@@ -10,6 +10,8 @@ rust-version.workspace = true
 [dependencies]
 dtx = { path = "../dtx" }
 i18n = { path = "../i18n" }
+# スネアのレーンの音の響きを測る（クロススティックの見分け）
+rustfft = "6"
 
 [lints]
 workspace = true

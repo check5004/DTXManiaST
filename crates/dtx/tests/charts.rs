@@ -19,10 +19,6 @@ struct Expected {
     /// 空打ちの音と見えない音符（省略できる）
     empty_hits: Option<Vec<ExpectedLaneSound>>,
     hidden: Option<Vec<ExpectedLaneSound>>,
-    /// スネアの音符の音のうち、リムの音らしいもの（省略できる）
-    rim_wavs: Option<Vec<String>>,
-    /// リムの音の名前から分かる種類（`CrossStick`・`Rimshot`・`Rim`）を `#WAVzz` の番号ごとに（省略できる）
-    rim_names: Option<BTreeMap<String, String>>,
     /// ドラムのレーンに無い音（スプラッシュ・クラップなど）の音符の、音の番号とレーンの組ごとの種類（省略できる）
     sound_kinds: Option<Vec<ExpectedKind>>,
     /// 譜面が決めた特殊な音の追加レーン（1 本目・2 本目の種類。省略できる）
@@ -172,12 +168,6 @@ fn shared_test_charts() {
                 .collect();
             assert_eq!(got, want, "{name}: {what}");
         }
-        if let Some(want) = &expected.rim_wavs {
-            let mut got: Vec<u16> = chart.rim_wavs(&notes).into_iter().collect();
-            got.sort_unstable();
-            let want: Vec<u16> = want.iter().map(|w| wav(w)).collect();
-            assert_eq!(got, want, "{name}: rim wavs");
-        }
         if let Some(want) = &expected.sound_kinds {
             let mut got: Vec<(u16, &str, &str)> = chart
                 .sound_kinds(&notes)
@@ -198,16 +188,6 @@ fn shared_test_charts() {
                 let got: Vec<&str> = got.kinds(i).iter().map(|k| k.key()).collect();
                 assert_eq!(got, *kinds, "{name}: extra lane {}", i + 1);
             }
-        }
-        if let Some(want) = &expected.rim_names {
-            let got: BTreeMap<u16, String> = chart
-                .rim_names(&notes)
-                .into_iter()
-                .map(|(w, n)| (w, format!("{n:?}")))
-                .collect();
-            let want: BTreeMap<u16, String> =
-                want.iter().map(|(w, n)| (wav(w), n.clone())).collect();
-            assert_eq!(got, want, "{name}: rim names");
         }
         checked += 1;
     }

@@ -9,6 +9,7 @@
 //! - [`practice`] は練習の区間を周回ぶん並べ、セットごとに苦手の拍を数えて次の一手を決める
 //! - [`practice_way`] は曲の練習のやり方（パート練習・お手本と交互・積み上げなど）の決まり
 //! - [`stroke`] はスネアのヘッドとリムの打ち分けを見る
+//! - [`snare_tone`] はスネアのレーンの音の響きを測り、クロススティックの音を見分ける
 //! - [`drill`] は基礎練習の型を譜面にし、段ごとの出来と手ごとのずれをまとめる
 //! - [`accent`] は叩く強さを、まわりのふつうの音と比べてアクセントが出たかを見る
 
@@ -22,6 +23,7 @@ pub mod judge;
 pub mod lag;
 pub mod practice;
 pub mod practice_way;
+pub mod snare_tone;
 pub mod stroke;
 
 pub use dtx::DrumLane;

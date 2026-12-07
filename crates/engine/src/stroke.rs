@@ -1,8 +1,9 @@
 //! スネアの打ち分け（ヘッド・リムショット・クロススティック）。
 //!
-//! 譜面のスネアの音符は、リムの音らしい音（[`dtx::Chart::rim_names`]）ならリムの音符、ほかは普通の音符とする。
-//! リムの音符は、名前の手がかりと音そのもの（[`snare_body_db`]）でリムショットかクロススティックに分ける
-//! （[`Stroke::of_rim`]）。分けない設定では、どちらも「リム」（どちらで叩いても合っている）にまとめる。
+//! 譜面のスネアの音符は、音の響きがクロススティックの音（[`crate::snare_tone`]。名前は見ない）なら
+//! クロススティックの音符、ほかは普通の音符とする。リムショットは強く叩いたスネアと響きで分けられないので、
+//! 譜面の音符としては出さない（普通の音符をリムショットで叩くのは合っている）。
+//! 分けない設定では、クロススティックの音符を「リム」（リムショットでもクロススティックでも合っている）にする。
 //! 叩いた所は電子ドラムが送るノート番号の叩き方（[`Articulation`]）で分かる。決まりは次のとおり。
 //!
 //! | 譜面の音符 | ヘッド | リム（リムショット） | クロススティック |
@@ -13,11 +14,10 @@
 //! | リム（分けない） | 違う（リムで叩く） | 合っている | 合っている |
 //!
 //! 普通の音符をリムショット（ヘッドとリムを同時に）で叩くのは、アクセントでよくやるので合っているとする。
+//! リムショットの音符は今の譜面からは作らないが、叩いた所の種類（[`Stroke::of_hit`]）として使う。
 //! 電子ドラムでクロススティックを出さない人（XStick を使わない設定など）のために、
 //! クロススティックの音符をリムで叩いても合っているとする設定がある（[`SnareRule::cross_rim_ok`]）。
 //! 判定（PERFECT など）は変えない。違う所を叩いたことを知らせ、結果で数えるだけに使う。
-
-use dtx::RimName;
 
 use crate::input::Articulation;
 
@@ -51,26 +51,13 @@ impl Default for SnareRule {
     }
 }
 
-/// 音の胴鳴りの目安（[`snare_body_db`]）がこれより下なら、「コッ」と鳴るだけのクロススティック
-pub const CROSS_STICK_BELOW_DB: f32 = -3.0;
-/// 音の胴鳴りの目安がこれ以上なら、スネアの響きが強いリムショット
-pub const RIMSHOT_FROM_DB: f32 = 1.8;
-
 impl Stroke {
-    /// リムの音符の種類。名前の手がかり `name` と、音の胴鳴りの目安 `body_db`（読めなければ `None`）から。
-    /// 名前がクロススティックならクロススティック。名前がリムショットなら、音がはっきり「コッ」でなければリムショット。
-    /// 名前がリムだけなら、音がスネアらしく響けばリムショット。決まらなければクロススティック
-    /// （DTX のリムの音はほとんどクロススティックで、本物のリムショットは普通の音符で書かれることが多い）
-    pub fn of_rim(name: RimName, body_db: Option<f32>, rule: SnareRule) -> Self {
-        if !rule.split {
-            return Self::Rim;
-        }
-        match (name, body_db) {
-            (RimName::CrossStick, _) => Self::CrossStick,
-            (RimName::Rimshot, Some(db)) if db < CROSS_STICK_BELOW_DB => Self::CrossStick,
-            (RimName::Rimshot, _) => Self::Rimshot,
-            (RimName::Rim, Some(db)) if db >= RIMSHOT_FROM_DB => Self::Rimshot,
-            (RimName::Rim, _) => Self::CrossStick,
+    /// 響きがクロススティックの音の音符の種類（分けない設定ならリム）
+    pub fn of_cross_stick(rule: SnareRule) -> Self {
+        if rule.split {
+            Self::CrossStick
+        } else {
+            Self::Rim
         }
     }
 
@@ -108,63 +95,6 @@ impl Stroke {
             Some(_) => Self::of_hit(hit),
         }
     }
-}
-
-/// 音の胴鳴りの目安（デシベル）。一番大きい所から 60 ミリ秒の、スネアの胴鳴り（120〜300 Hz）の強さと、
-/// 「コッ」という所（300〜700・700〜1,500・1,500〜3,000 Hz のうち一番強い帯）の強さの比。
-/// クロススティックは胴鳴りが弱く（マイナス）、リムショットはスネアと同じく胴鳴りが強い（プラス）。
-/// フリーのドラム音源 36 音で、[`CROSS_STICK_BELOW_DB`] より下と [`RIMSHOT_FROM_DB`] 以上で 30 音が分かれ、
-/// 逆の側に出た音は無かった。`mono` は 1 チャンネルの音、`rate` はその 1 秒の数。短すぎるか無音なら `None`
-pub fn snare_body_db(mono: &[f32], rate: u32) -> Option<f32> {
-    let rate_f = rate as f32;
-    // 5 ミリ秒ごとの強さで、一番大きい所を探す
-    let step = (rate / 200).max(1) as usize;
-    let peak = mono
-        .chunks(step)
-        .enumerate()
-        .map(|(i, c)| (i, c.iter().map(|v| v * v).sum::<f32>()))
-        .max_by(|a, b| a.1.total_cmp(&b.1))?
-        .0;
-    let start = peak * step;
-    let n = ((rate_f * 0.06) as usize).min(mono.len() - start);
-    if n < (rate / 50) as usize {
-        return None;
-    }
-    let part = &mono[start..start + n];
-    // ハン窓をかけ、要る周波数だけ DFT で強さを出す
-    let windowed: Vec<f32> = part
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let w = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (n - 1) as f32).cos();
-            v * w
-        })
-        .collect();
-    let bin_hz = rate_f / n as f32;
-    let band = |lo: f32, hi: f32| -> f32 {
-        let first = (lo / bin_hz).ceil() as usize;
-        let last = (hi / bin_hz).ceil() as usize;
-        (first..last)
-            .map(|k| {
-                let w = std::f32::consts::TAU * k as f32 / n as f32;
-                let (mut re, mut im) = (0.0f32, 0.0f32);
-                for (i, v) in windowed.iter().enumerate() {
-                    let (s, c) = (w * i as f32).sin_cos();
-                    re += v * c;
-                    im -= v * s;
-                }
-                re * re + im * im
-            })
-            .sum()
-    };
-    let body = band(120.0, 300.0);
-    let click = band(300.0, 700.0)
-        .max(band(700.0, 1500.0))
-        .max(band(1500.0, 3000.0));
-    if body + click <= f32::EPSILON {
-        return None;
-    }
-    Some(10.0 * ((body + 1e-12) / (click + 1e-12)).log10())
 }
 
 /// 1 種類の音符を電子ドラムで叩いた数（キーボードと自動は数えない）と、そのうち合っていた数
@@ -225,26 +155,13 @@ mod tests {
     };
 
     #[test]
-    fn rim_notes_are_told_apart_by_name_then_sound() {
-        use RimName as N;
-        let of = |name, db| Stroke::of_rim(name, db, SPLIT);
-        assert_eq!(of(N::CrossStick, Some(8.0)), Stroke::CrossStick);
-        assert_eq!(of(N::Rimshot, None), Stroke::Rimshot);
-        assert_eq!(of(N::Rimshot, Some(-1.0)), Stroke::Rimshot);
-        // rimshot という名前でも「コッ」と鳴るだけならクロススティック（ドラムマシンの Rim Shot）
-        assert_eq!(of(N::Rimshot, Some(-6.0)), Stroke::CrossStick);
-        assert_eq!(of(N::Rim, Some(4.0)), Stroke::Rimshot);
-        assert_eq!(of(N::Rim, Some(RIMSHOT_FROM_DB)), Stroke::Rimshot);
-        // 決まらなければクロススティック
-        assert_eq!(of(N::Rim, Some(0.0)), Stroke::CrossStick);
-        assert_eq!(of(N::Rim, None), Stroke::CrossStick);
-        // 分けない設定
+    fn cross_stick_sounds_are_rim_notes_when_not_split() {
+        assert_eq!(Stroke::of_cross_stick(SPLIT), Stroke::CrossStick);
         let one = SnareRule {
             split: false,
             ..SPLIT
         };
-        assert_eq!(Stroke::of_rim(N::CrossStick, None, one), Stroke::Rim);
-        assert_eq!(Stroke::of_rim(N::Rimshot, None, one), Stroke::Rim);
+        assert_eq!(Stroke::of_cross_stick(one), Stroke::Rim);
     }
 
     #[test]
@@ -306,39 +223,5 @@ mod tests {
         assert_eq!(t.rimshot_missed, vec![8]);
         assert!(t.rim_missed.is_empty() && t.any());
         assert!(!StrokeTally::default().any());
-    }
-
-    /// 減っていく正弦波（`hz` の高さ、`decay_ms` で 1/e）
-    fn ping(hz: f32, decay_ms: f32, rate: u32) -> Vec<f32> {
-        (0..rate / 4)
-            .map(|i| {
-                let t = i as f32 / rate as f32;
-                (std::f32::consts::TAU * hz * t).sin() * (-t * 1000.0 / decay_ms).exp()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn body_db_tells_a_snare_ring_from_a_click() {
-        let rate = 44_100;
-        // 胴鳴り（200 Hz）が強い音はプラス、「コッ」（1 kHz）だけの音はマイナス
-        let snare: Vec<f32> = ping(200.0, 80.0, rate)
-            .iter()
-            .zip(ping(1000.0, 20.0, rate))
-            .map(|(a, b)| a + 0.3 * b)
-            .collect();
-        let click: Vec<f32> = ping(1000.0, 20.0, rate)
-            .iter()
-            .zip(ping(200.0, 30.0, rate))
-            .map(|(a, b)| a + 0.1 * b)
-            .collect();
-        let s = snare_body_db(&snare, rate).unwrap();
-        let c = snare_body_db(&click, rate).unwrap();
-        assert!(s > RIMSHOT_FROM_DB, "{s}");
-        assert!(c < CROSS_STICK_BELOW_DB, "{c}");
-        // 無音や短すぎる音は分からない
-        assert_eq!(snare_body_db(&[0.0; 4000], rate), None);
-        assert_eq!(snare_body_db(&[0.5; 100], rate), None);
-        assert_eq!(snare_body_db(&[], rate), None);
     }
 }

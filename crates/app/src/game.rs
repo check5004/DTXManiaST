@@ -473,7 +473,7 @@ pub struct Play {
     pub song_offset_ms: f64,
     /// 叩いたときに譜面の音を鳴らすか（モジュールの音を使うなら切る）
     pub drum_sounds: bool,
-    /// スネアの音符の音のうち、リムの音らしいものと、その種類（リムショットかクロススティック。
+    /// スネアの音符の音のうち、響きがクロススティックの音と、その音符の種類（クロススティック。
     /// 分けない設定ならリム）。その音のスネアの音符がリムの音符
     rim_strokes: HashMap<u16, Stroke>,
     /// スネアの打ち分けの決まり
@@ -784,12 +784,8 @@ impl Play {
         // 普通の演奏は、曲を始める前に特殊な音の扱いを選び直せるよう、分ける前の音符を取っておく
         let plain = practice.is_none() && drill.is_none();
         let all_notes = (plain && !all_kinds.is_empty()).then(|| notes.clone());
-        let rim_strokes = rim_strokes(
-            &chart,
-            &notes,
-            path.parent().unwrap_or(Path::new(".")),
-            rules.snare,
-        );
+        // スネアのレーンの音ごとの音符の数（クロススティックの見分けで、ふつうのスネアを決めるのに使う）
+        let snare_counts = snare_sound_counts(&notes, &all_kinds);
         let KindSplit {
             auto_notes: auto_kind_notes,
             notes,
@@ -888,6 +884,14 @@ impl Play {
             }
             None => HashMap::new(),
         };
+        let rim_strokes = rim_strokes(
+            &chart,
+            &snare_counts,
+            &sounds,
+            audio.as_ref().map(AudioOut::rate),
+            path.parent().unwrap_or(Path::new(".")),
+            rules.snare,
+        );
         let mut section_audio = Vec::new();
         // 練習でなければ、自動で鳴らす音（BGM・効果音など）は時刻が近づいたものから出力に渡す（`lay_auto`）。
         // 練習は区間の自動で鳴らす音を 1 本にまとめ、周の速度に伸ばして鳴らす（めぐるやり方は所ごとに）
@@ -2128,7 +2132,7 @@ impl Play {
         out
     }
 
-    /// スネアのリムの音符か（音がリムの音らしい）
+    /// スネアのリムの音符か（音の響きがクロススティック）
     pub fn is_rim_note(&self, note: &dtx::DrumNote) -> bool {
         self.is_rim(note.lane, note.wav)
     }
@@ -2956,44 +2960,96 @@ fn unix_now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// スネアのリムの音符の音ごとの種類。名前でクロススティックと分からない音は、音を読んで胴鳴りの目安で分ける
-/// （[`Stroke::of_rim`]）。読めない音は名前だけで決める
+/// スネアのレーンの音ごとの音符の数（特殊な音の音符は除く）。音の番号の順
+pub(crate) fn snare_sound_counts(
+    notes: &[dtx::DrumNote],
+    kinds: &HashMap<(u16, DrumLane), SoundKind>,
+) -> Vec<(u16, usize)> {
+    let mut counts = std::collections::BTreeMap::new();
+    for n in notes {
+        if n.lane == DrumLane::SD && !kinds.contains_key(&(n.wav, n.lane)) {
+            *counts.entry(n.wav).or_insert(0) += 1;
+        }
+    }
+    counts.into_iter().collect()
+}
+
+/// スネアの音符のうち、響きがクロススティックの音と、その音符の種類（分けない設定ならリム）
 fn rim_strokes(
     chart: &Chart,
-    notes: &[dtx::DrumNote],
+    counts: &[(u16, usize)],
+    sounds: &HashMap<u16, Sound>,
+    rate: Option<u32>,
     dir: &Path,
     rule: SnareRule,
 ) -> HashMap<u16, Stroke> {
-    chart
-        .rim_names(notes)
+    let stroke = Stroke::of_cross_stick(rule);
+    cross_stick_wavs(chart, counts, sounds, rate, dir)
         .into_iter()
-        .map(|(wav, name)| {
-            let body = (rule.split && name != dtx::RimName::CrossStick)
-                .then(|| rim_body_db(chart, wav, dir))
-                .flatten();
-            let stroke = Stroke::of_rim(name, body, rule);
-            log::info!(
-                "rim sound {}: {name:?}, body {body:?} dB -> {stroke:?}",
-                chart.wav(wav).unwrap_or("?")
-            );
-            (wav, stroke)
-        })
+        .map(|w| (w, stroke))
         .collect()
 }
 
-/// `#WAVzz` の音の胴鳴りの目安（[`engine::stroke::snare_body_db`]）
-fn rim_body_db(chart: &Chart, wav: u16, dir: &Path) -> Option<f32> {
-    const RATE: u32 = 44_100;
-    let path = dir.join(chart.wav(wav)?.replace('\\', "/"));
-    let sound = load_sound(&path, RATE).ok()?;
-    let mono: Vec<f32> = sound
+/// スネアの音符の音のうち、響きがクロススティックのもの。
+/// 名前は見ず、それぞれの音をその曲のふつうのスネアと響きで比べて決める（[`engine::snare_tone`]）。
+/// `counts` はスネアのレーンの音ごとの音符の数（[`snare_sound_counts`]）。音は読んだ音 `sounds`（1 秒 `rate`）を使い、
+/// 無ければ（音を出さないときなど）ファイルから読む。読めない音はクロススティックにしない
+pub(crate) fn cross_stick_wavs(
+    chart: &Chart,
+    counts: &[(u16, usize)],
+    sounds: &HashMap<u16, Sound>,
+    rate: Option<u32>,
+    dir: &Path,
+) -> std::collections::HashSet<u16> {
+    use engine::snare_tone::{SnareTone, cross_sticks};
+    if counts.len() < 2 {
+        return Default::default();
+    }
+    let tones: Vec<(u16, usize, Option<SnareTone>)> = counts
+        .iter()
+        .map(|&(wav, n)| {
+            let tone = match (sounds.get(&wav), rate) {
+                (Some(s), Some(rate)) => SnareTone::measure(&mono(s), rate),
+                _ => snare_tone_from_file(chart, wav, dir),
+            };
+            log::info!(
+                "snare sound {} ({n} notes): {tone:?}",
+                chart.wav(wav).unwrap_or("?")
+            );
+            (wav, n, tone)
+        })
+        .collect();
+    let crosses = cross_sticks(&tones);
+    for &wav in &crosses {
+        log::info!(
+            "snare sound {} sounds like a cross stick",
+            chart.wav(wav).unwrap_or("?")
+        );
+    }
+    crosses
+}
+
+/// ステレオの音の左右を混ぜた 1 チャンネル
+fn mono(sound: &Sound) -> Vec<f32> {
+    sound
         .samples()
         .as_chunks::<2>()
         .0
         .iter()
         .map(|[l, r]| (l + r) * 0.5)
-        .collect();
-    engine::stroke::snare_body_db(&mono, RATE)
+        .collect()
+}
+
+/// `#WAVzz` の音をファイルから読んで、響きを測る
+fn snare_tone_from_file(
+    chart: &Chart,
+    wav: u16,
+    dir: &Path,
+) -> Option<engine::snare_tone::SnareTone> {
+    const RATE: u32 = 44_100;
+    let path = dir.join(chart.wav(wav)?.replace('\\', "/"));
+    let sound = load_sound(&path, RATE).ok()?;
+    engine::snare_tone::SnareTone::measure(&mono(&sound), RATE)
 }
 
 /// お手本の音（作った音）の番号
