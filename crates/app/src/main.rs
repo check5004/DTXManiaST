@@ -534,6 +534,8 @@ struct App {
     song_kinds: Vec<sound_kinds::KindCount>,
     /// 選んでいる曲の特殊な音の扱いが、全部の曲の設定と違えば（この曲だけの扱いか、譜面の追加レーン）その扱い
     song_places: Option<sound_kinds::KindPlaces>,
+    /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている
+    song_quiet: bool,
     /// 最後に LC を叩いた時刻（間違えて始めた曲から 2 回で戻る）
     last_lc_us: Option<i64>,
     /// 場面（画面と、重ねている練習メニュー・板）が変わった直後は、パッドと Esc を少しのあいだ受け付けない
@@ -862,6 +864,7 @@ impl App {
             last_hh_us: None,
             song_kinds: Vec::new(),
             song_places: None,
+            song_quiet: false,
             last_lc_us: None,
             gate: InputGate::new(Instant::now()),
             guard: PadGuard::default(),
@@ -1767,20 +1770,26 @@ impl App {
     }
 
     /// 読み込みの画面を開く。`practice` があれば区間の練習。
-    /// 練習でなければ特殊な音を数え、`ask_kinds` で設定が聞くなら扱いを選ぶ板を出す（もう一度では聞かない）
+    /// 練習でなければ特殊な音を数え、`ask_kinds` で、全体の設定が聞き、この曲を「次から聞かずに」にしていなければ、
+    /// 扱いを選ぶ板を出す（もう一度では聞かない）
     fn open_loading(&mut self, path: PathBuf, practice: Option<PracticeOptions>, ask_kinds: bool) {
         // やり直しなどで途中の曲を捨てるときも、そこまでの記録は残す
         self.save_unfinished();
         // 選曲で HH を叩いていた続きで、特殊な音の板を開き直さないように
         self.last_hh_us = None;
-        let kinds = practice.is_none().then(|| loading::KindAsk {
-            ask: ask_kinds && self.config.settings.flag(settings::ASK_SOUND_KINDS),
-            global: self.config.settings.kind_places(),
-            song: self.history.song_sound_kinds(&path),
-            use_chart: self.config.settings.flag(settings::CHART_EXTRA_LANES),
-            look: kind_look::KindLook::from_choice(
-                self.config.settings.choice(settings::SPECIAL_NOTES),
-            ),
+        let kinds = practice.is_none().then(|| {
+            let asks = self.config.settings.flag(settings::ASK_SOUND_KINDS);
+            let quiet = self.history.song_sound_kinds_quiet(&path);
+            loading::KindAsk {
+                ask: ask_kinds && asks && !quiet,
+                dont_ask: asks.then_some(quiet),
+                global: self.config.settings.kind_places(),
+                song: self.history.song_sound_kinds(&path),
+                use_chart: self.config.settings.flag(settings::CHART_EXTRA_LANES),
+                look: kind_look::KindLook::from_choice(
+                    self.config.settings.choice(settings::SPECIAL_NOTES),
+                ),
+            }
         });
         let label = self.songs.chart_label(&path);
         // 音が無いときも、読み込みの画面が一瞬で消えないように少しは出す
@@ -3129,6 +3138,7 @@ impl App {
         info.song = self.songs.selected_chart().is_some();
         info.song_kinds = &self.song_kinds;
         info.song_places = self.song_places;
+        info.song_quiet = self.song_quiet;
         info.timing = self.timing.as_ref().map(SongTiming::info);
         if let Screen::Play(p, _) = &self.screen {
             info.play = Some(play_pos(p));
@@ -3252,6 +3262,9 @@ impl App {
             let places = self.song_kind_places(p, lanes);
             (places != self.config.settings.kind_places()).then_some(places)
         });
+        self.song_quiet = chart
+            .as_deref()
+            .is_some_and(|p| self.history.song_sound_kinds_quiet(p));
         // 起動したあとで音源をつないでいれば、ここで見つけてキットの名前を読む
         self.kits.check();
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Quick)));
@@ -4471,7 +4484,7 @@ impl App {
         }
     }
 
-    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いを設定に残す（ほかの曲でも使う）
+    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いを、この曲（難易度すべて）か全部の曲の設定に残す
     fn board_input(&mut self, input: BoardInput) {
         let Screen::Loading(l) = &mut self.screen else {
             return;
@@ -4481,20 +4494,29 @@ impl App {
             Some(BoardResult::Changed) => self.sfx.play(Se::Change),
             Some(BoardResult::Start(choice)) => {
                 self.sfx.play(Se::Decide);
-                // 「この曲だけ」なら曲の記録に、そうでなければ全部の曲の設定に残す（曲だけの扱いは消す）
                 let path = l.path().to_owned();
-                if choice.this_song {
-                    self.history.set_song_sound_kinds(&path, &choice.kinds);
-                } else {
-                    self.history.set_song_sound_kinds(&path, &[]);
+                let charts = self.songs.song_charts(&path);
+                // 「この曲だけ」なら曲の記録に（ほかの難易度で選んだ種類は残す）、そうでなければ
+                // 全部の曲の設定に残す（曲だけの扱いは消す）
+                for chart in &charts {
+                    let kinds = if choice.this_song {
+                        let old = self.history.song_sound_kinds(chart);
+                        sound_kinds::merge_song_places(&old, &choice.kinds)
+                    } else {
+                        Vec::new()
+                    };
+                    self.history.set_song_sound_kinds(chart, &kinds);
+                }
+                if !choice.this_song {
                     for &(kind, place) in &choice.kinds {
                         self.config.settings.set_kind_place(kind, place);
                     }
+                    self.config.save();
                 }
-                self.config
-                    .settings
-                    .set_raw(settings::ASK_SOUND_KINDS, i64::from(choice.ask));
-                self.config.save();
+                // 「この曲は次から聞かずに」はこの曲だけ（決めていない曲は今までどおり聞く）
+                if let Some(quiet) = choice.dont_ask {
+                    self.history.set_song_sound_kinds_quiet(&charts, quiet);
+                }
                 self.track_scene();
             }
             None => {}
@@ -5302,6 +5324,7 @@ impl App {
                     info.song = self.songs.selected_chart().is_some();
                     info.song_kinds = &self.song_kinds;
                     info.song_places = self.song_places;
+                    info.song_quiet = self.song_quiet;
                     info.timing = self.timing.as_ref().map(SongTiming::info);
                     info.kit = kit_info;
                     let rows = config_view::rows(q.page(), &info);
@@ -5452,6 +5475,7 @@ fn config_info<'a>(
         check: None,
         song_kinds: &[],
         song_places: None,
+        song_quiet: false,
     }
 }
 

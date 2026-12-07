@@ -535,8 +535,13 @@ const fn priority(key: &'static str, name: Tr, desc: Tr) -> Def {
     }
 }
 
-/// 特殊な音（ドラムのレーンに無い音。スプラッシュ・チャイナ・クラップなど）を曲を始める前に聞く
-pub const ASK_SOUND_KINDS: &str = "ask_sound_kinds";
+/// 特殊な音（ドラムのレーンに無い音。スプラッシュ・チャイナ・クラップなど）を曲を始める前に聞く。
+/// 板で「この曲は次から聞かずに」にした曲は、ON でも聞かない（曲ごとの記録）
+pub const ASK_SOUND_KINDS: &str = "ask_special_sounds";
+
+/// 0.20 までの「曲を始める前に聞く」のキー。板の「次からは聞かずに」が全部の曲について書いていたので、
+/// 曲ごとに変えたときに読まずに消し、どの曲も一度は聞き直す（[`Values::upgrade`]）
+const OLD_ASK_SOUND_KINDS: &str = "ask_sound_kinds";
 
 /// 特殊な音の種類ごとの扱いのキー（[`SoundKind::ALL`] の並び）
 pub const SOUND_KIND_KEYS: [&str; 7] = [
@@ -1363,8 +1368,8 @@ pub const ALL: &[Def] = &[
         name: tr("Ask Before Playing", "曲を始める前に聞く"),
         kind: Kind::Toggle { default: true },
         desc: tr(
-            "Songs can have sounds the drum lanes don't have, like splash, china or clap. When ON, you choose below how to handle them each time such a song starts.\nWhen OFF, songs start with the settings below. Hit HH twice on the loading screen to choose again.",
-            "スプラッシュ・チャイナ・クラップなど、ドラムのレーンに無い音がある曲を始めるとき、下の扱いをその場で選びます。\nOFF にすると聞かずに下の設定で始めます。読み込みの画面で HH を 2 回叩くと選び直せます。",
+            "Songs can have sounds the drum lanes don't have, like splash, china or clap. When ON, such a song asks how to handle them before it starts, until you choose \"Don't Ask Again for This Song\" for it.\nWhen OFF, no song asks. Hit HH twice on the loading screen to choose again.",
+            "スプラッシュ・チャイナ・クラップなど、ドラムのレーンに無い音がある曲を始めるとき、扱いをその場で選びます。「この曲は次から聞かずに始める」にした曲は聞きません。\nOFF にすると、どの曲も聞かずに始めます。読み込みの画面で HH を 2 回叩くと選び直せます。",
         ),
         in_play: false,
     },
@@ -1810,6 +1815,9 @@ impl Values {
             self.set_vsync(if on { Vsync::On } else { Vsync::Off });
             changed = true;
         }
+        if self.0.remove(OLD_ASK_SOUND_KINDS).is_some() {
+            changed = true;
+        }
         changed
     }
 
@@ -2140,6 +2148,12 @@ mod tests {
         assert!(text.contains("display_mode = \"fullscreen\""), "{text}");
         // 2 回目は何もしない
         assert!(!v.upgrade());
+
+        // 前の「曲を始める前に聞く」は読まずに消し、どの曲も聞き直す
+        let mut ask: Values = toml::from_str("ask_sound_kinds = false\n").unwrap();
+        assert!(ask.upgrade());
+        assert!(ask.flag(ASK_SOUND_KINDS));
+        assert!(ask.is_empty());
 
         let mut off: Values = toml::from_str("fullscreen = false\n").unwrap();
         assert!(off.upgrade());
