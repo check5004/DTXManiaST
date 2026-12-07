@@ -77,8 +77,10 @@ fn measure(path: &Path) -> Option<RideTone> {
         .ok()?;
     let mono: Vec<f32> = sound
         .samples()
-        .chunks_exact(2)
-        .map(|lr| (lr[0] + lr[1]) * 0.5)
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[l, r]| (l + r) * 0.5)
         .collect();
     RideTone::measure(&mono, RATE)
 }
