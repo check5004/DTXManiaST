@@ -1148,6 +1148,8 @@ pub struct ConfigInfo<'a> {
     pub song_places: Option<crate::sound_kinds::KindPlaces>,
     /// 選んでいる譜面にシンバルのチョークがある（簡易設定だけ）
     pub song_chokes: bool,
+    /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている（読み込みの画面の板で決めたもの）
+    pub song_quiet: bool,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1879,10 +1881,16 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             }
             let mut ask = table_row(settings::def(settings::ASK_SOUND_KINDS), &c.settings);
             ask.desc = t(
-                "Choose how to handle special sounds before such a song starts. When OFF, hit HH twice on the loading screen to choose.",
-                "特殊な音がある曲を始める前に、扱いを選ぶ板を出します。OFF でも、読み込みの画面で HH を 2 回叩くと選べます。",
+                "Choose how to handle special sounds before such a song starts. Songs set to Don't Ask Again skip it. Hit HH twice on the loading screen to choose anyway.",
+                "特殊な音がある曲を始める前に、扱いを選ぶ板を出します。「次から聞かずに始める」にした曲には出しません。どちらでも、読み込みの画面で HH を 2 回叩くと選べます。",
             )
             .to_owned();
+            if info.song_quiet && c.settings.flag(settings::ASK_SOUND_KINDS) {
+                ask.desc += t(
+                    "\nThis song is set to start without asking.",
+                    "\nこの曲は聞かずに始めます。",
+                );
+            }
             r.push(ask);
         }
         Page::Cat(Cat::Input) => {
@@ -5172,6 +5180,7 @@ mod tests {
             song_kinds: &[],
             song_places: None,
             song_chokes: false,
+            song_quiet: false,
             kinds: BTreeMap::new(),
             all_kinds: Vec::new(),
             extras: Default::default(),
@@ -5785,6 +5794,18 @@ mod tests {
         assert_eq!(list[i].value, "チャイナ 追加レーン 1・クラップ 自動");
         let page = rows(Page::SongSounds, &with_own);
         assert!(page[0].desc.contains("曲ごとの扱い（追加レーン 1）"));
+        // 「次から聞かずに始める」にした曲は、聞く行の説明でそう知らせる
+        let ask_desc = |quiet: bool| {
+            let i = ConfigInfo {
+                song: true,
+                song_kinds: &kinds,
+                song_quiet: quiet,
+                ..info(&c)
+            };
+            rows(Page::SongSounds, &i).last().unwrap().desc.clone()
+        };
+        assert!(ask_desc(true).ends_with("この曲は聞かずに始めます。"));
+        assert!(!ask_desc(false).contains("この曲は聞かずに"));
         assert_eq!(
             page_title(Page::SongSounds, &with_kinds),
             "この曲の特殊な音"

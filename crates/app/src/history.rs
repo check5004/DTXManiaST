@@ -305,6 +305,33 @@ impl History {
         }
     }
 
+    /// この曲を、特殊な音の扱いを聞かずに始める曲にしているか（記録が読めなければ聞く）
+    pub fn song_sound_kinds_quiet(&self, path: &Path) -> bool {
+        let Some(records) = self.records.as_ref() else {
+            return false;
+        };
+        records
+            .song_sound_kinds_quiet(&path.to_string_lossy())
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .unwrap_or(false)
+    }
+
+    /// 曲の譜面 `charts`（難易度すべて）を、特殊な音の扱いを聞かずに始める曲にする（`quiet` が false なら聞く曲に戻す）
+    pub fn set_song_sound_kinds_quiet(&mut self, charts: &[PathBuf], quiet: bool) {
+        let Some(records) = self.records.as_mut() else {
+            log::warn!("records are off: whether to ask for this song is not kept");
+            return;
+        };
+        let paths: Vec<String> = charts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        if let Err(e) = records.set_song_sound_kinds_quiet(&refs, quiet, unix_now()) {
+            log::warn!("cannot save whether to ask for this song: {e}");
+        }
+    }
+
     /// 補正のおすすめ。`charts` はこの曲の譜面（難易度すべて）、`global_now` と `song_now` は今の補正。
     /// 記録が読めなければ、記録の無いときと同じ（何もすすめない）
     pub fn lag_advice(&self, charts: &[PathBuf], global_now: f64, song_now: f64) -> Advice {
