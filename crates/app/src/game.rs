@@ -3585,18 +3585,92 @@ mod tests {
         }
     }
 
+    /// 1 チャンネル 16 ビット 44.1 kHz の WAV ファイルを書く
+    fn write_wav(path: &Path, samples: &[f32]) {
+        let rate = 44_100u32;
+        let data: Vec<u8> = samples
+            .iter()
+            .flat_map(|v| ((v.clamp(-1.0, 1.0) * 32000.0) as i16).to_le_bytes())
+            .collect();
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        b.extend_from_slice(&data);
+        std::fs::write(path, b).unwrap();
+    }
+
+    /// 減っていく正弦波を足した音（`(高さ Hz, 1/e になるミリ秒, 大きさ)` の組）に、減っていく雑音を `hiss` だけ足す
+    fn struck(parts: &[(f32, f32, f32)], hiss: f32) -> Vec<f32> {
+        let mut seed = 7u32;
+        (0..44_100 * 3 / 10)
+            .map(|i| {
+                let t = i as f32 / 44_100.0;
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                let tone: f32 = parts
+                    .iter()
+                    .map(|&(hz, ms, g)| {
+                        g * (std::f32::consts::TAU * hz * t).sin() * (-t * 1000.0 / ms).exp()
+                    })
+                    .sum();
+                0.5 * (tone + hiss * noise * (-t * 1000.0 / 50.0).exp())
+            })
+            .collect()
+    }
+
+    /// 音のファイルを置いたフォルダに譜面を書いて読む
+    fn load_with_sounds(
+        name: &str,
+        text: &str,
+        sounds: &[(&str, Vec<f32>)],
+        rules: &Rules,
+    ) -> Play {
+        let dir = std::env::temp_dir().join(format!("nxt-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, samples) in sounds {
+            write_wav(&dir.join(file), samples);
+        }
+        let path = dir.join("chart.dtx");
+        std::fs::write(&path, text).unwrap();
+        let play = Play::load(&path, 0.0, false, rules);
+        std::fs::remove_dir_all(&dir).unwrap();
+        play.unwrap()
+    }
+
     #[test]
     fn snare_sounds_and_strokes_follow_where_you_hit() {
-        // BPM 60 で 1 小節 4000ms。スネアは 4000ms（ヘッド 01）、5000ms（クロス 02、37 番）、6000ms（ヘッド 01）、
-        // 7000ms（リムショット 04）、8000ms（リム 03、注釈で見分け、音が読めないのでクロス）
-        let text = "#BPM 60\n#WAV01 snare.ogg\n#WAV02 Rim_37.ogg\n#WAV03 sn.ogg ;Snare Rim\n\
-                    #WAV04 Snare_RimShot.ogg\n#00112: 01020104\n#00212: 03\n";
-        let mut p = load_text("snare-rim", text, &Rules::default());
+        // BPM 60 で 1 小節 4000ms。スネアは 4000ms（ヘッド 01）、5000ms（02、胴の鳴らない「コッ」なのでクロス）、
+        // 6000ms（ヘッド 01）、7000ms（03、名前は Rim_37 だが響きはスネアなのでヘッド）、8000ms（ヘッド 01）
+        let snare = struck(&[(180.0, 60.0, 1.0)], 0.25);
+        let knock = struck(
+            &[(650.0, 25.0, 1.0), (1100.0, 15.0, 0.6), (180.0, 30.0, 0.05)],
+            0.0,
+        );
+        let sounds = [
+            ("snare.wav", snare.clone()),
+            ("sn_b.wav", knock),
+            ("Rim_37.wav", snare),
+        ];
+        let text = "#BPM 60\n#WAV01 snare.wav\n#WAV02 sn_b.wav\n#WAV03 Rim_37.wav ;Snare Rim\n\
+                    #00112: 01020103\n#00212: 01\n";
+        let mut p = load_with_sounds("snare-rim", text, &sounds, &Rules::default());
         assert!(p.has_rim_notes());
         let notes = p.judge.notes().to_vec();
         let strokes: Vec<Stroke> = notes.iter().map(|n| p.note_stroke(n)).collect();
-        use Stroke::{CrossStick as X, Head as H, Rimshot as R};
-        assert_eq!(strokes, [H, X, H, R, X]);
+        use Stroke::{CrossStick as X, Head as H};
+        assert_eq!(strokes, [H, X, H, H, H]);
         use Articulation::*;
         // 音符に合う所で叩いたらその音、違う所なら叩いた所と同じ種類の一番近い音符の音
         assert_eq!(
@@ -3605,29 +3679,24 @@ mod tests {
             2
         );
         assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Head)).0, 1);
-        assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Rim)).0, 4);
+        // リムショットの音符は無いので、リムで叩いたら一番近いヘッドの音
+        assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Rim)).0, 1);
         assert_eq!(p.hit_wav(DrumLane::SD, &notes[2], 6000.0, Some(Rim)).0, 1);
         assert_eq!(
             p.hit_wav(DrumLane::SD, &notes[2], 6000.0, Some(CrossStick)),
             (2, DrumLane::SD)
         );
-        assert_eq!(
-            p.hit_wav(DrumLane::SD, &notes[2], 7900.0, Some(CrossStick)),
-            (3, DrumLane::SD)
-        );
-        assert_eq!(p.hit_wav(DrumLane::SD, &notes[3], 7000.0, Some(Rim)).0, 4);
-        assert_eq!(p.hit_wav(DrumLane::SD, &notes[3], 7000.0, Some(Head)).0, 1);
+        assert_eq!(p.hit_wav(DrumLane::SD, &notes[3], 7000.0, Some(Head)).0, 3);
         assert_eq!(
             p.hit_wav(DrumLane::SD, &notes[3], 7000.0, Some(CrossStick))
                 .0,
-            3
+            2
         );
         // キーボードは譜面の音のまま
         assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, None).0, 2);
         // 空打ちも叩いた所に合わせる
         assert_eq!(p.stray_wav(DrumLane::SD, 5100.0, Some(Head)), Some(1));
         assert_eq!(p.stray_wav(DrumLane::SD, 5900.0, Some(CrossStick)), Some(2));
-        assert_eq!(p.stray_wav(DrumLane::SD, 5900.0, Some(Rim)), Some(4));
 
         // 電子ドラムで叩いた音符だけを種類ごとに数える
         assert_eq!(p.stroke_tally(), None);
@@ -3652,10 +3721,9 @@ mod tests {
         let n = |c: engine::stroke::StrokeCount| (c.hit, c.ok);
         assert_eq!(
             (n(t.head), n(t.rimshot), n(t.cross), n(t.rim)),
-            ((1, 1), (1, 1), (2, 1), (0, 0))
+            ((3, 2), (0, 0), (1, 0), (0, 0))
         );
         assert_eq!(t.cross_missed, vec![1]);
-        assert!(t.rimshot_missed.is_empty());
 
         // クロスはリムでも可の設定なら、クロスの音符をリムで叩いても合っている（音も音符のまま）
         let easy = Rules {
@@ -3665,9 +3733,9 @@ mod tests {
             },
             ..Rules::default()
         };
-        let p = load_text("snare-rim-easy", text, &easy);
+        let p = load_with_sounds("snare-rim-easy", text, &sounds, &easy);
         assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Rim)).0, 2);
-        // 分けない設定なら、リムの音符はどれもリム（リムショットでもクロスでも合っている）
+        // 分けない設定なら、クロスの音符はリム（リムショットでもクロスでも合っている）
         let one = Rules {
             snare: SnareRule {
                 split: false,
@@ -3675,15 +3743,15 @@ mod tests {
             },
             ..Rules::default()
         };
-        let p = load_text("snare-rim-one", text, &one);
+        let p = load_with_sounds("snare-rim-one", text, &sounds, &one);
         let strokes: Vec<Stroke> = notes.iter().map(|n| p.note_stroke(n)).collect();
-        assert_eq!(strokes, [H, Stroke::Rim, H, Stroke::Rim, Stroke::Rim]);
+        assert_eq!(strokes, [H, Stroke::Rim, H, H, H]);
         assert_eq!(p.hit_wav(DrumLane::SD, &notes[1], 5000.0, Some(Rim)).0, 2);
 
-        // リムの音が無い譜面では数えない
+        // 音が読めない譜面や、スネアの音が 1 つだけの譜面では見分けない
         let plain = load_text(
             "snare-plain",
-            "#BPM 60\n#WAV01 snare.ogg\n#00112: 01\n",
+            "#BPM 60\n#WAV01 snare.ogg\n#WAV02 Rim_37.ogg\n#00112: 0102\n",
             &Rules::default(),
         );
         assert!(!plain.has_rim_notes());

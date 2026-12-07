@@ -180,7 +180,7 @@ pub const LANE_TYPE: &str = "lane_type";
 pub const RD_POSITION: &str = "rd_position";
 pub const HHO_GRAPHICS: &str = "hho_graphics";
 pub const LBD_GRAPHICS: &str = "lbd_graphics";
-/// スネアのリムの音符の出し方（リムショットとクロススティックに分けるかも）
+/// クロススティックの音符の出し方（分けないリムの音符にするかも）
 pub const RIM_GRAPHICS: &str = "rim_graphics";
 /// スプラッシュ・チャイナの音符の札（[`crate::sound_kinds`]）
 /// 特殊な音の音符の見た目。キーは札を付けていた頃の名前のまま（そのとき「区別しない」にした人はそのまま）
@@ -373,13 +373,13 @@ const LBD_GRAPHICS_CHOICES: &[Choice] = choices![
     "b" => tr("LP Lane (purple)", "LP のレーン（紫）"),
 ];
 
-/// スネアのリムの音符の出し方（並びは [`crate::rim_look::RimLook`] と同じ）。
-/// 前の 3 つはリムショットとクロススティックに分け、クロススティックの見た目を選ぶ
+/// クロススティックの音符の出し方（並びは [`crate::rim_look::RimLook`] と同じ）。
+/// 前の 3 つはクロススティックの見た目を選ぶ。「両端に印」はリムでも合っているリムの音符にする
 const RIM_GRAPHICS_CHOICES: &[Choice] = choices![
-    "stick" => tr("Split: Stick Across", "2 種に分ける（斜めの棒）"),
-    "hollow" => tr("Split: Outline", "2 種に分ける（縁だけ）"),
-    "white" => tr("Split: White", "2 種に分ける（白）"),
-    "ears" => tr("One Kind: Marks on Ends", "まとめて両端に印"),
+    "stick" => tr("Stick Across", "斜めの棒"),
+    "hollow" => tr("Outline", "縁だけ"),
+    "white" => tr("White", "白"),
+    "ears" => tr("Marks on Ends (Rim OK)", "両端に印（リムでも可）"),
     "off" => tr("OFF", "区別しない"),
 ];
 
@@ -1107,11 +1107,11 @@ pub const ALL: &[Def] = &[
     view_choice(
         RIM_GRAPHICS,
         VIEW_ORDER,
-        tr("Snare Rim Notes", "スネアのリムの音符"),
+        tr("Cross-Stick Notes", "クロススティックの音符"),
         RIM_GRAPHICS_CHOICES,
         tr(
-            "Snare notes whose sound is named like Rim or SideStick are rim notes. \"Split\" tells rimshots (marks on both ends) from cross sticks by the sound's name and tone, and picks the cross-stick look.\n\"One Kind\" treats both alike; OFF makes them look like normal notes.",
-            "音の名前が Rim や SideStick のスネアの音符をリムの音符にします。「2 種に分ける」は、音の名前と響きでリムショット（両端に印）とクロススティックに分け、クロススティックの見た目を選びます。\n「まとめて」は 2 種を同じに扱い、「区別しない」は普通の音符と同じ見た目にします。",
+            "Snare notes whose sound is a dry knock with none of the drum's body, compared with the song's main snare, become cross-stick notes. File names are not used.\nPicks their look. \"Marks on Ends\" also counts rimshots on them as correct; OFF makes them look like normal notes.",
+            "スネアの音のうち、その曲のふつうのスネアと比べて胴が鳴らない「コッ」という音を、クロススティックの音符にします（ファイル名は見ません）。\nその見た目を選びます。「両端に印」はリムショットで叩いても合っているとし、「区別しない」は普通の音符と同じ見た目にします。",
         ),
     ),
     Def {
