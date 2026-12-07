@@ -13,10 +13,12 @@ use std::time::{Duration, Instant};
 
 use dtx::DrumLane;
 use egui::Color32;
+use engine::choke::ChokeResult;
 use engine::judge::{Judgement, Tally};
 use engine::stroke::Stroke;
 use i18n::{t, tf};
 
+use crate::choke_look::{ChokeLook, LINE_ROW, choke_marks};
 use crate::game::{Fx, GaugeRule, Play};
 use crate::gfx::{Canvas, Gfx, Glyphs, Opt, Src, Tex, fit_scale, src};
 use crate::kind_look::{KindLook, kind_chips};
@@ -390,6 +392,12 @@ fn rim_tex(g: &Gfx) -> Option<Tex> {
 pub(crate) fn kind_tex(g: &Gfx) -> Option<Tex> {
     g.skin
         .tex_made("Graphics/7_chips_drums.png", "kind", kind_chips)
+}
+
+/// シンバルのチョークの印の絵（[`choke_marks`]。一度作ったら覚えておく）
+fn choke_tex(g: &Gfx) -> Option<Tex> {
+    g.skin
+        .tex_made("Graphics/7_chips_drums.png", "choke", choke_marks)
 }
 
 /// リムで叩いたときに光らせる、スネアのパッドの黄色い輪（[`rim_ring`]）
@@ -823,6 +831,8 @@ pub struct Looks {
     pub kinds: KindLook,
     /// 自動で鳴らす特殊な音（クラップなど）の音符を薄く流す
     pub auto_sound_notes: bool,
+    /// シンバルのチョークの印の出し方
+    pub choke: ChokeLook,
     /// 譜面の動画を流す（上流 `bAVIEnabled`）
     pub movie: bool,
     /// レーンの板の不透明度（0〜1。上流 `nMovieAlpha` から）
@@ -890,6 +900,7 @@ impl Looks {
             stroke_tags: v.flag(s::STROKE_TAGS),
             kinds: KindLook::from_choice(v.choice(s::SPECIAL_NOTES)),
             auto_sound_notes: v.choice(s::AUTO_SOUND_NOTES) == 1,
+            choke: ChokeLook::from_choice(v.choice(s::CHOKE_GRAPHICS)),
             movie: v.flag(s::AVI),
             lane_alpha: 1.0 - v.number(s::MOVIE_ALPHA) as f32 / 100.0,
         }
@@ -1374,6 +1385,7 @@ impl PlayView {
             crate::tempo_hud::draw_lines(c, play, now_ms, ln);
         }
         self.draw_waiting(c, play, now);
+        self.draw_chokes(c, g, play, now_ms, px_per_ms);
         self.draw_chips(c, g, play, now_ms, px_per_ms, now);
         self.draw_hands(c, g, play, now_ms, px_per_ms);
         self.draw_shutters(c, g);
@@ -1995,6 +2007,85 @@ impl PlayView {
                 y - 32.0,
                 Opt {
                     src: Some(src(sx, 0.0, w, 64.0)),
+                    alpha,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
+    /// シンバルのチョーク（譜面で決めた、叩いたシンバルを握って止める所）の印。止める所に印を出し、線の形なら
+    /// 止めるシンバルの音符から印まで線を伸ばす（音符より下に描く）。握れたら印は消え、握り損ねたら流れていく。
+    /// 自動で止めるものは判定の線で消える。印はレーンの色と形だけで、文字は使わない
+    fn draw_chokes(&self, c: &Canvas, g: &Gfx, play: &Play, now_ms: f64, px_per_ms: f32) {
+        let chokes = play.chokes();
+        if chokes.is_empty() {
+            return;
+        }
+        let Some(t) = choke_tex(g) else {
+            return;
+        };
+        let looks = self.looks;
+        let ahead = |ms: f64| ((ms - now_ms) as f32) * px_per_ms;
+        let notes = chokes.notes();
+        let from = notes.partition_point(|n| n.ms < now_ms - 1000.0);
+        for (i, n) in notes.iter().enumerate().skip(from) {
+            let y = looks.ahead_y(ahead(n.ms));
+            if looks.beyond_edge(y) {
+                break;
+            }
+            if ahead(n.ms) > DRAW_AHEAD_PX + 64.0 {
+                continue;
+            }
+            let gone = match chokes.result(i) {
+                Some(ChokeResult::Made { .. }) => true,
+                Some(ChokeResult::Missed) => false,
+                None => chokes.is_auto(i) && n.ms <= now_ms,
+            };
+            // 止めるのが判定する音符のものだけ（自動で鳴らす特殊な音の音符は流していないことが多い）
+            let Some((from_ms, Some(k))) = play.choke_from(i).map(|f| (f.ms, f.note)) else {
+                continue;
+            };
+            if gone || play.hides_note(k) {
+                continue;
+            }
+            let Some(alpha) = looks.chip_alpha(ahead(n.ms)) else {
+                continue;
+            };
+            let (x, sx, w) = match play.note_extra(k).map(Lane::extra) {
+                Some(e) if looks.layout.shows(e) => {
+                    (looks.layout.chip[e.i()], EXTRA_CHIP_SX, EXTRA_CHIP_W)
+                }
+                _ => {
+                    let (x, sx, w, _) = chip(&looks, n.lane);
+                    (x, sx, w)
+                }
+            };
+            if looks.choke.draws_line() {
+                // 音符がもう判定の線を過ぎていれば、判定の線から（鳴っている間）
+                let start = from_ms.max(now_ms.min(n.ms));
+                let ys = looks.ahead_y(ahead(start));
+                let (top, bottom) = (y.min(ys) + 8.0, y.max(ys) - 8.0);
+                if bottom > top {
+                    c.draw_opt(
+                        &t,
+                        x - 5.0,
+                        top,
+                        Opt {
+                            src: Some(src(sx, LINE_ROW, w, 64.0)),
+                            sy: (bottom - top) / 64.0,
+                            alpha: 0.85 * alpha,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            c.draw_opt(
+                &t,
+                x - 5.0,
+                y - 32.0,
+                Opt {
+                    src: Some(src(sx, looks.choke.mark_row(), w, 64.0)),
                     alpha,
                     ..Default::default()
                 },

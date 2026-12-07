@@ -1146,6 +1146,8 @@ pub struct ConfigInfo<'a> {
     pub song_kinds: &'a [KindCount],
     /// 選んでいる曲の特殊な音の扱いが全部の曲の設定と違えば、その扱い（この曲だけの扱いか、譜面の追加レーン）
     pub song_places: Option<crate::sound_kinds::KindPlaces>,
+    /// 選んでいる譜面にシンバルのチョークがある（簡易設定だけ）
+    pub song_chokes: bool,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1700,6 +1702,10 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                         )
                         .to_owned(),
                     ));
+                }
+                // チョークを書いてある譜面なら、握るか自動で止めるかをここでも変えられる
+                if info.song_chokes {
+                    r.push(table_row(settings::def(settings::CHOKE), v));
                 }
                 if let Some(k) = &info.kit {
                     r.push(kit_row(k));
@@ -5165,6 +5171,7 @@ mod tests {
             config,
             song_kinds: &[],
             song_places: None,
+            song_chokes: false,
             kinds: BTreeMap::new(),
             all_kinds: Vec::new(),
             extras: Default::default(),
@@ -5734,6 +5741,7 @@ mod tests {
             song: true,
             song_kinds: &kinds,
             song_places: None,
+            song_chokes: false,
             ..info(&c)
         };
         let list = rows(Page::Quick, &with_kinds);
@@ -5769,6 +5777,7 @@ mod tests {
             song: true,
             song_kinds: &kinds,
             song_places: Some(own),
+            song_chokes: false,
             ..info(&c)
         };
         let list = rows(Page::Quick, &with_own);

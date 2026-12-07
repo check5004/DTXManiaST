@@ -22,6 +22,7 @@ mod band;
 mod capture;
 mod chart_picture;
 mod chart_sound;
+mod choke_look;
 mod config;
 mod config_view;
 mod credits;
@@ -534,6 +535,8 @@ struct App {
     song_kinds: Vec<sound_kinds::KindCount>,
     /// 選んでいる曲の特殊な音の扱いが、全部の曲の設定と違えば（この曲だけの扱いか、譜面の追加レーン）その扱い
     song_places: Option<sound_kinds::KindPlaces>,
+    /// 簡易設定を開いたとき選んでいた譜面に、シンバルのチョークがある
+    song_chokes: bool,
     /// 最後に LC を叩いた時刻（間違えて始めた曲から 2 回で戻る）
     last_lc_us: Option<i64>,
     /// 場面（画面と、重ねている練習メニュー・板）が変わった直後は、パッドと Esc を少しのあいだ受け付けない
@@ -862,6 +865,7 @@ impl App {
             last_hh_us: None,
             song_kinds: Vec::new(),
             song_places: None,
+            song_chokes: false,
             last_lc_us: None,
             gate: InputGate::new(Instant::now()),
             guard: PadGuard::default(),
@@ -1897,6 +1901,7 @@ impl App {
                 split: rim_look::RimLook::from_choice(v.choice(settings::RIM_GRAPHICS)).splits(),
                 cross_rim_ok: v.flag(settings::CROSS_RIM_OK),
             },
+            choke: game::ChokeMode::from_choice(v.choice(settings::CHOKE)),
         }
     }
 
@@ -3129,6 +3134,7 @@ impl App {
         info.song = self.songs.selected_chart().is_some();
         info.song_kinds = &self.song_kinds;
         info.song_places = self.song_places;
+        info.song_chokes = self.song_chokes;
         info.timing = self.timing.as_ref().map(SongTiming::info);
         if let Screen::Play(p, _) = &self.screen {
             info.play = Some(play_pos(p));
@@ -3252,6 +3258,10 @@ impl App {
             let places = self.song_kind_places(p, lanes);
             (places != self.config.settings.kind_places()).then_some(places)
         });
+        self.song_chokes = chart
+            .as_deref()
+            .and_then(|p| std::fs::read(p).ok())
+            .is_some_and(|b| dtx::load(&b).has_chokes());
         // 起動したあとで音源をつないでいれば、ここで見つけてキットの名前を読む
         self.kits.check();
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Quick)));
@@ -5302,6 +5312,7 @@ impl App {
                     info.song = self.songs.selected_chart().is_some();
                     info.song_kinds = &self.song_kinds;
                     info.song_places = self.song_places;
+                    info.song_chokes = self.song_chokes;
                     info.timing = self.timing.as_ref().map(SongTiming::info);
                     info.kit = kit_info;
                     let rows = config_view::rows(q.page(), &info);
@@ -5452,6 +5463,7 @@ fn config_info<'a>(
         check: None,
         song_kinds: &[],
         song_places: None,
+        song_chokes: false,
     }
 }
 

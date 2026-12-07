@@ -94,6 +94,15 @@ pub fn draw_result(ui: &mut egui::Ui, g: &mut Gfx, o: &Outcome) -> Vec<ResultAct
                     .size(18.0),
                 );
                 ui.label(tf!("Stray hits {}", "空打ち {}", t.stray));
+                // シンバルのチョークは点やコンボに入れず、ここに別に出す（自分で握るチョークがあったときだけ）
+                if o.chokes.total() > 0 {
+                    ui.label(tf!(
+                        "Cymbal chokes {} / {}",
+                        "シンバルのチョーク {} / {}",
+                        o.chokes.made,
+                        o.chokes.total()
+                    ));
+                }
                 ui.add_space(16.0);
                 if let Some(mean) = o.offset_mean_ms {
                     // 1 ページ目の「ずれ」の欄と同じ基準の言い方（ちょうど・早め・遅め、ばらつきの大きさ）
