@@ -15,7 +15,14 @@ import re
 import sys
 
 import numpy as np
-import soundfile as sf
+
+# 音を読むのは soundfile か PyAV（入っている方）
+try:
+    import soundfile as sf
+except ImportError:
+    sf = None
+if sf is None:
+    import av
 
 MAX_SECONDS = 3.0
 
@@ -171,9 +178,26 @@ def load_mono(path):
     if head == b"KWD1":
         x, rate = decode_xa(open(path, "rb").read())
         return x[: int(rate * MAX_SECONDS)], rate
-    info = sf.info(path)
-    x, rate = sf.read(path, frames=int(info.samplerate * MAX_SECONDS), dtype="float32", always_2d=True)
-    return x.mean(axis=1), rate
+    if sf is not None:
+        info = sf.info(path)
+        x, rate = sf.read(path, frames=int(info.samplerate * MAX_SECONDS), dtype="float32", always_2d=True)
+        return x.mean(axis=1), rate
+    with av.open(path) as container:
+        stream = container.streams.audio[0]
+        rate = stream.codec_context.sample_rate
+        resampler = av.AudioResampler(format="fltp", layout=stream.codec_context.layout, rate=rate)
+        parts, total = [], 0
+        for frame in container.decode(stream):
+            for f in resampler.resample(frame):
+                a = f.to_ndarray().astype(np.float32)
+                parts.append(a.mean(axis=0))
+                total += a.shape[1]
+            if total >= rate * MAX_SECONDS:
+                break
+        for f in resampler.resample(None):
+            parts.append(f.to_ndarray().astype(np.float32).mean(axis=0))
+    x = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+    return x[: int(rate * MAX_SECONDS)], rate
 
 
 # ---- 響き（engine::snare_tone と同じ） ----
