@@ -474,6 +474,8 @@ pub const MUTING_LP: &str = "muting_lp";
 pub const CHOKE: &str = "choke";
 /// チョークの印の形（並びは [`crate::choke_look::ChokeLook`] と同じ）
 pub const CHOKE_GRAPHICS: &str = "choke_graphics";
+/// 自分で握ったチョークを拾い、結果の画面から譜面に書けるようにする
+pub const PICK_CHOKES: &str = "pick_chokes";
 
 const CHOKE_CHOICES: &[Choice] = choices![
     "grab" => tr("Grab", "自分で握る"),
@@ -1399,6 +1401,18 @@ pub const ALL: &[Def] = &[
         desc: tr(
             "Some charts mark where to grab a cymbal to stop its sound (a choke).\nGrab: you grab the cymbal edge. It's counted apart from your score. Drum kits that can't send chokes stop the sound for you.\nAuto: the sound always stops by itself. OFF: chokes are ignored.",
             "シンバルを握って音を止める所（チョーク）が書いてある譜面の扱いです。\n自分で握る: ふちを握って止めます。スコアとは別に数えます。チョークを送れない電子ドラムでは自動で止めます。\n自動で止める: いつも自動で止めます。使わない: チョークを無視します。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: PICK_CHOKES,
+        group: Group::Pads,
+        section: tr("Cymbals", "シンバル"),
+        name: tr("Pick Up My Chokes", "自分で握ったチョークを拾う"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "When you grab a cymbal within 4 seconds of hitting it, and the chart has no choke there, the spot is remembered. After the song, the Details page of the result shows them, and you can add them to the chart (FT twice, or C).\nNeeds a drum kit that sends chokes.",
+            "シンバルを叩いて 4 秒以内に握り、譜面にチョークが無い所なら、その所を覚えておきます。曲のあとの結果の 2 ページ目（詳しい結果）に出し、譜面に書き足せます（FT を 2 回か C）。\nチョークを送れる電子ドラムで使えます。",
         ),
         in_play: false,
     },

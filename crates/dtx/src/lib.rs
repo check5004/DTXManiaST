@@ -15,7 +15,10 @@ mod sound_kind;
 mod tempo_cue;
 mod timing;
 
-pub use choke::{CHOKE_LANES, CHOKE_OFFSET, Choke, choke_channel, choke_lane};
+pub use choke::{
+    CHOKE_LANES, CHOKE_OFFSET, Choke, append_chokes, choke_channel, choke_lane, choke_lines,
+    without_choke_lines,
+};
 pub use encoding::{DtxEncoding, decode};
 pub use extra_lane::{EXTRA_LANE_KEYS, EXTRA_LANES, ExtraLanes};
 pub use lane::DrumLane;

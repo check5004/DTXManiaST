@@ -23,6 +23,7 @@ mod capture;
 mod chart_picture;
 mod chart_sound;
 mod choke_look;
+mod choke_pick;
 mod config;
 mod config_view;
 mod credits;
@@ -471,8 +472,10 @@ enum Guarded {
     Practice,
     /// 結果の画面から今のプレイのリプレイ（HH。キーボードは V）
     Replay,
-    /// 結果の画面の補正のおすすめ（FT。キーボードは O）
+    /// 結果の画面の補正のおすすめ（1 ページ目の FT。キーボードは O）
     Advice,
+    /// 結果の画面で、拾ったチョークを譜面に書き足す・元に戻す（2 ページ目の FT。キーボードは C）
+    Chokes,
     /// 基礎練習の画面のやり方（HH。キーボードは Tab）
     DrillWay,
     /// 基礎練習の画面の手順（RD。キーボードは H）
@@ -489,6 +492,7 @@ impl Guarded {
             Guarded::Practice | Guarded::ReplayPractice => t("Practice a Section", "区間練習"),
             Guarded::Replay => t("Replay", "リプレイ"),
             Guarded::Advice => t("Offset", "補正"),
+            Guarded::Chokes => t("Chokes", "チョーク"),
             Guarded::DrillWay => t("Mode", "やり方"),
             Guarded::DrillLead => t("Lead Hand", "手順"),
         }
@@ -1912,6 +1916,7 @@ impl App {
                 cross_rim_ok: v.flag(settings::CROSS_RIM_OK),
             },
             choke: game::ChokeMode::from_choice(v.choice(settings::CHOKE)),
+            pick_chokes: v.flag(settings::PICK_CHOKES),
         }
     }
 
@@ -2159,7 +2164,7 @@ impl App {
                 (
                     self.history
                         .ranking(path, RANKING_LIMIT.max(place.unwrap_or(0))),
-                    std::fs::read(path).ok().map(|b| records::hash_bytes(&b)),
+                    std::fs::read(path).ok().map(|b| records::chart_hash(&b)),
                     self.songs.chart_label(path),
                 )
             }
@@ -3995,6 +4000,7 @@ impl App {
                 KeyCode::KeyR => self.result_action(ui::ResultAction::Retry),
                 KeyCode::KeyP => self.result_action(ui::ResultAction::Practice(None)),
                 KeyCode::KeyO => self.toggle_result_advice(),
+                KeyCode::KeyC => self.toggle_picked_chokes(),
                 KeyCode::KeyV => self.result_replay(),
                 _ => {}
             },
@@ -4322,6 +4328,9 @@ impl App {
                 Some(Guarded::Practice)
             }
             (Screen::Result(..), DrumLane::HH | DrumLane::HHO) => Some(Guarded::Replay),
+            (Screen::Result(_, view), DrumLane::FT) if view.page == Page::Analysis => {
+                Some(Guarded::Chokes)
+            }
             (Screen::Result(..), DrumLane::FT) => Some(Guarded::Advice),
             (Screen::Drills(_), DrumLane::HH | DrumLane::HHO) => Some(Guarded::DrillWay),
             (Screen::Drills(_), DrumLane::RD) => Some(Guarded::DrillLead),
@@ -4365,6 +4374,21 @@ impl App {
                     t("Use the suggested offset?", "おすすめの補正にしますか？")
                 } else {
                     return None;
+                }
+            }
+            (Screen::Result(o, view), Guarded::Chokes) if view.page == Page::Analysis => {
+                let picked = o.picked_chokes.as_ref()?;
+                if picked.written.is_some() {
+                    t(
+                        "Remove the chokes you added to the chart?",
+                        "譜面に書き足したチョークを元に戻しますか？",
+                    )
+                } else {
+                    return Some(tf!(
+                        "Add the {} chokes you played to the chart?",
+                        "拾ったチョーク {} か所を譜面に書き足しますか？",
+                        picked.list.len()
+                    ));
                 }
             }
             (Screen::Drills(m), Guarded::DrillWay) if m.can_change_way() => {
@@ -4422,6 +4446,7 @@ impl App {
             Guarded::Practice => self.result_action(ui::ResultAction::Practice(None)),
             Guarded::Replay => self.result_replay(),
             Guarded::Advice => self.toggle_result_advice(),
+            Guarded::Chokes => self.toggle_picked_chokes(),
             Guarded::DrillWay => self.drills_input(drill_menu::Input::Way),
             Guarded::DrillLead => self.drills_input(drill_menu::Input::Lead),
             Guarded::ReplayPractice => self.replay_input(DrumLane::RD),
@@ -4760,6 +4785,82 @@ impl App {
         }
     }
 
+    /// 結果の画面の 2 ページ目で、自分で握って拾ったチョークを譜面に書き足す。書き足した直後なら元に戻す
+    fn toggle_picked_chokes(&mut self) {
+        let Screen::Result(o, view) = &self.screen else {
+            return;
+        };
+        if view.page != Page::Analysis {
+            return;
+        }
+        let Some(picked) = &o.picked_chokes else {
+            return;
+        };
+        let path = o.path.clone();
+        let written = match &picked.written {
+            Some(w) => match choke_pick::undo(&path, w) {
+                Ok(true) => {
+                    self.sfx.play(Se::Cancel);
+                    self.toast(
+                        t(
+                            "Removed the added chokes.",
+                            "書き足したチョークを元に戻しました。",
+                        )
+                        .to_owned(),
+                    );
+                    None
+                }
+                Ok(false) => {
+                    self.sfx.play(Se::Cancel);
+                    self.toast(
+                        t(
+                            "The chart was changed after adding, so it was left as it is.",
+                            "書き足したあとに譜面が変わっていたので、そのままにしました。",
+                        )
+                        .to_owned(),
+                    );
+                    return;
+                }
+                Err(e) => {
+                    self.toast(tf!(
+                        "Could not change the chart: {e}",
+                        "譜面を書き換えられませんでした: {e}"
+                    ));
+                    return;
+                }
+            },
+            None => {
+                let backups = Config::dir().map_or_else(
+                    || std::env::temp_dir().join("DTXManiaST-chart-backups"),
+                    |d| d.join("chart-backups"),
+                );
+                match choke_pick::write(&path, &picked.list, &backups) {
+                    Ok(w) => {
+                        self.sfx.play(Se::Decide);
+                        self.toast(tf!(
+                            "Added {} chokes to the chart. They're judged from the next play.",
+                            "チョークを {} か所、譜面に書き足しました。次から判定されます。",
+                            picked.list.len()
+                        ));
+                        Some(w)
+                    }
+                    Err(e) => {
+                        self.toast(tf!(
+                            "Could not change the chart: {e}",
+                            "譜面を書き換えられませんでした: {e}"
+                        ));
+                        return;
+                    }
+                }
+            }
+        };
+        if let Screen::Result(o, _) = &mut self.screen
+            && let Some(p) = &mut o.picked_chokes
+        {
+            p.written = written;
+        }
+    }
+
     /// 結果の画面のページを切り替える
     fn turn_result_page(&mut self) {
         if let Screen::Result(_, view) = &mut self.screen {
@@ -4851,6 +4952,10 @@ impl App {
         if self.after_close.is_some() {
             return;
         }
+        if action == ui::ResultAction::Chokes {
+            self.toggle_picked_chokes();
+            return;
+        }
         let Screen::Result(o, _) = &self.screen else {
             return;
         };
@@ -4867,7 +4972,7 @@ impl App {
                     return;
                 }
                 ui::ResultAction::Retry => {}
-                ui::ResultAction::Practice(_) => return,
+                ui::ResultAction::Practice(_) | ui::ResultAction::Chokes => return,
             }
         } else if action == ui::ResultAction::Next {
             return;
@@ -4905,8 +5010,8 @@ impl App {
                 self.sfx.play(Se::Cancel);
                 self.close_then(AfterClose::Select, Duration::ZERO);
             }
-            // 次へは今日のメニューの結果だけ（上で受けている）
-            ui::ResultAction::Next => {}
+            // 次へは今日のメニューの結果だけ、チョークはどの結果でも（上で受けている）
+            ui::ResultAction::Next | ui::ResultAction::Chokes => {}
             // もう一度は特殊な音の扱いを聞かない（読み込みの画面の 1 行から HH 2 回で選び直せる）
             ui::ResultAction::Retry => match options {
                 Some(o) => self.start_practice(path, o),
