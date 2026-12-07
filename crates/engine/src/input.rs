@@ -720,8 +720,18 @@ pub enum InputEvent {
         /// 音源は開いたか閉じたかを決めて送るが、どちらのつもりかはわからないので、判定は HH と HHO の両方で取れる
         half_open: bool,
     },
-    /// シンバルを握って止めた
-    Choke { host_us: i64, pad: Pad },
+    /// シンバルを握って止めた（チョーク）。握り始めたときだけ（面とふちの 2 つのノートから届いても、
+    /// 離すまで 1 回）
+    Choke {
+        host_us: i64,
+        pad: Pad,
+        /// 握ったパッドのレーン（種類と追加レーンのパッドは `None`）
+        lane: Option<DrumLane>,
+        /// ドラムのレーンに無い音の種類のパッド（[`Target::Kinds`]）なら、その種類（ほかは空）
+        kinds: KindSet,
+        /// 特殊な音の追加レーンのパッド（[`Target::Extra`]）なら、そのレーン（0 が 1 本目）
+        extra: Option<u8>,
+    },
     /// ハイハットのペダルが動いた
     HiHatPedal { host_us: i64, value: u8 },
 }
@@ -779,6 +789,8 @@ pub struct Normalizer {
     /// この機器から届いたペダルの値の、いちばん小さい値（開いた所）と大きい値（閉じた所）
     pedal_range: Option<(u8, u8)>,
     last_hit_us: BTreeMap<Pad, i64>,
+    /// いま握っているシンバル（パッドと、種類・追加レーンのパッドならその割り当て）
+    gripped: Vec<(Pad, KindSet, Option<u8>)>,
 }
 
 impl Normalizer {
@@ -788,6 +800,7 @@ impl Normalizer {
             hh_pedal: None,
             pedal_range: None,
             last_hit_us: BTreeMap::new(),
+            gripped: Vec::new(),
         }
     }
 
@@ -830,11 +843,30 @@ impl Normalizer {
                 if !self.profile.choke_by_aftertouch {
                     return None;
                 }
-                let m = self.profile.notes.get(&note)?;
-                let is_cymbal = matches!(m.pad, Pad::Crash1 | Pad::Crash2 | Pad::Ride | Pad::HiHat);
-                (is_cymbal && pressure > 0).then_some(InputEvent::Choke {
+                let m = *self.profile.notes.get(&note)?;
+                // シンバルのパッドと、特殊な音（スプラッシュなど）のパッド
+                let special = !m.kinds.is_empty() || m.extra.is_some();
+                if !special && !matches!(m.pad, Pad::Crash1 | Pad::Crash2 | Pad::Ride | Pad::HiHat)
+                {
+                    return None;
+                }
+                // 握ると 127（デジタルのパッドは握り方で 1〜127）、離すと 0。面とふちのノートの両方に届くので、
+                // 0 から上がったときだけ握ったとする
+                let key = (m.pad, m.kinds, m.extra);
+                if pressure == 0 {
+                    self.gripped.retain(|k| *k != key);
+                    return None;
+                }
+                if self.gripped.contains(&key) {
+                    return None;
+                }
+                self.gripped.push(key);
+                Some(InputEvent::Choke {
                     host_us,
                     pad: m.pad,
+                    lane: if special { None } else { self.lane_for(m) },
+                    kinds: m.kinds,
+                    extra: m.extra,
                 })
             }
             MidiMessage::NoteOn { note, velocity, .. } => {
@@ -1131,15 +1163,26 @@ mod tests {
             note,
             pressure,
         };
-        assert_eq!(
-            n.feed(at(49, 127), 5),
+        let grip = |host_us| {
             Some(InputEvent::Choke {
-                host_us: 5,
-                pad: Pad::Crash1
+                host_us,
+                pad: Pad::Crash1,
+                lane: Some(DrumLane::LC),
+                kinds: KindSet::EMPTY,
+                extra: None,
             })
-        );
+        };
+        assert_eq!(n.feed(at(49, 127), 5), grip(5));
+        // 同じシンバルのふち（55）にも届くが、離すまでは 1 回
+        assert_eq!(n.feed(at(55, 127), 5), None);
         assert_eq!(n.feed(at(49, 0), 6), None);
+        assert_eq!(n.feed(at(55, 0), 6), None);
         assert_eq!(n.feed(at(38, 127), 7), None);
+        // 離したあとは、また握れる。デジタルのパッドは握り方で 1〜127 の間を送り続ける
+        assert_eq!(n.feed(at(55, 40), 8), grip(8));
+        assert_eq!(n.feed(at(55, 90), 9), None);
+        assert_eq!(n.feed(at(55, 0), 10), None);
+        assert_eq!(n.feed(at(49, 127), 11), grip(11));
     }
 
     #[test]

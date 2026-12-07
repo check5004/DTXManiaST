@@ -94,25 +94,38 @@ pub fn decode_song_places(s: &str) -> Vec<(SoundKind, KindPlace)> {
         .collect()
 }
 
-/// この曲で使う扱い。この曲だけの扱い `song` があればそれ（無い種類は全部の曲の設定 `global`）、
-/// 無ければ、譜面が決めた追加レーン `chart` を使う設定（`use_chart`）ならそれ、どちらも無ければ `global`
+/// この曲で使う扱い。種類ごとに、この曲だけの扱い `song` があればそれ、無ければ譜面が決めた追加レーン `chart`
+/// （使う設定 `use_chart` のとき）、どちらも無ければ全部の曲の設定 `global`
 pub fn song_places(
     global: KindPlaces,
     song: &[(SoundKind, KindPlace)],
     chart: Option<ExtraLanes>,
     use_chart: bool,
 ) -> KindPlaces {
-    if !song.is_empty() {
-        let mut out = global;
-        for &(k, p) in song {
-            out.set(k, p);
-        }
-        return out;
-    }
-    match chart {
+    let mut out = match chart {
         Some(c) if use_chart => global.with_chart(&c),
         _ => global,
+    };
+    for &(k, p) in song {
+        out.set(k, p);
     }
+    out
+}
+
+/// 曲の記録に残っている扱い `old` に、選んだ扱い `chosen` を重ねる（同じ種類は `chosen`、ほかは `old` のまま）。
+/// 難易度ごとに種類が違っても、ほかの難易度で選んだ扱いを消さないように
+pub fn merge_song_places(
+    old: &[(SoundKind, KindPlace)],
+    chosen: &[(SoundKind, KindPlace)],
+) -> Vec<(SoundKind, KindPlace)> {
+    let mut out: Vec<_> = old
+        .iter()
+        .copied()
+        .filter(|(k, _)| !chosen.iter().any(|(c, _)| c == k))
+        .collect();
+    out.extend_from_slice(chosen);
+    out.sort_by_key(|&(k, _)| kind_index(k));
+    out
 }
 
 /// 特殊な音の種類ごとの扱い（[`SoundKind::ALL`] の並び）
@@ -386,12 +399,30 @@ mod tests {
         );
         // 使わない設定なら全部の曲の設定
         assert_eq!(song_places(global, &[], Some(chart), false), global);
-        // この曲だけの扱いがいちばん強い（書いていない種類は全部の曲の設定）
+        // この曲だけの扱いがいちばん強い（書いていない種類は譜面、譜面を使わなければ全部の曲の設定）
         let p = song_places(global, &[(Clap, KindPlace::Lane(0))], Some(chart), true);
+        assert_eq!(
+            (p.get(Splash), p.get(China), p.get(Clap)),
+            (KindPlace::Play, KindPlace::Lane(0), KindPlace::Lane(0))
+        );
+        let p = song_places(global, &[(Clap, KindPlace::Lane(0))], Some(chart), false);
         assert_eq!(
             (p.get(Splash), p.get(China), p.get(Clap)),
             (KindPlace::Lane(1), KindPlace::Play, KindPlace::Lane(0))
         );
+    }
+
+    #[test]
+    fn choices_of_one_difficulty_keep_the_others() {
+        use SoundKind::*;
+        // MASTER にだけチャイナがあり、BASIC でスプラッシュを選び直した
+        let old = vec![(Splash, KindPlace::Lane(0)), (China, KindPlace::Lane(1))];
+        let chosen = vec![(Splash, KindPlace::Auto)];
+        assert_eq!(
+            merge_song_places(&old, &chosen),
+            vec![(Splash, KindPlace::Auto), (China, KindPlace::Lane(1))]
+        );
+        assert_eq!(merge_song_places(&[], &chosen), chosen);
     }
 
     #[test]

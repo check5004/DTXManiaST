@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use dtx::{Chart, DrumLane, ExtraLanes, KindSet, SoundKind, TempoGuide, TempoMap};
 use engine::analysis::{NoteResult, Tendency, WeakPhrase, mean_and_sd};
+use engine::choke::{ChokeJudge, ChokeNote, ChokeTally};
 use engine::clock::MidiTimestampMapper;
 use engine::input::{Articulation, InputEvent, MidiMessage, MidiProfile, Normalizer, Pad, Target};
 use engine::judge::{Hit, HitWindows, Judge, JudgeEvent, Judgement, LaneGroups, Tally};
@@ -178,6 +179,65 @@ pub struct Rules {
     pub retake: bool,
     /// スネアの打ち分け（リムの音符をリムショットとクロススティックに分けるかなど）
     pub snare: SnareRule,
+    /// シンバルのチョーク（譜面の止める所）の扱い
+    pub choke: ChokeMode,
+}
+
+/// シンバルのチョーク（譜面で決めた、叩いたシンバルを握って止める所）の扱い（設定「シンバルのチョーク」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChokeMode {
+    /// 自分で握って止める（判定する）。握ったことを送れる機器が無ければ自動で止める
+    #[default]
+    Grab,
+    /// 譜面の時刻で自動で止める（判定しない）
+    Auto,
+    /// 使わない（シンバルは鳴らしきる）
+    Off,
+}
+
+impl ChokeMode {
+    /// 設定「シンバルのチョーク」の選んだ番号から
+    pub fn from_choice(i: usize) -> Self {
+        match i {
+            1 => Self::Auto,
+            2 => Self::Off,
+            _ => Self::Grab,
+        }
+    }
+}
+
+/// チョークで止めるシンバルの音符（同じレーンで、チョークの前にいちばん後に鳴る音符）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChokeFrom {
+    /// 音符の時刻（曲の時刻）
+    pub ms: f64,
+    /// 判定する音符なら、その添字（自動で鳴らす特殊な音の音符なら None）
+    pub note: Option<usize>,
+}
+
+/// チョーク `c` で止めるシンバルの音符。判定する音符 `notes` と自動で鳴らす特殊な音の音符 `auto_notes`
+/// （どちらも時刻の順）のうち、同じレーンでチョークより前のいちばん後のもの
+fn choke_source(
+    notes: &[dtx::DrumNote],
+    auto_notes: &[dtx::DrumNote],
+    c: &ChokeNote,
+) -> Option<ChokeFrom> {
+    let last = |ns: &[dtx::DrumNote]| {
+        let end = ns.partition_point(|n| n.ms < c.ms);
+        ns[..end].iter().rposition(|n| n.lane == c.lane)
+    };
+    let judged = last(notes).map(|i| ChokeFrom {
+        ms: notes[i].ms,
+        note: Some(i),
+    });
+    let auto = last(auto_notes).map(|i| ChokeFrom {
+        ms: auto_notes[i].ms,
+        note: None,
+    });
+    match (judged, auto) {
+        (Some(j), Some(a)) if a.ms > j.ms => Some(a),
+        (j, a) => j.or(a),
+    }
 }
 
 /// 叩いた音の鳴らし方（上流の HH / FT / CY Priority と Muting LP）
@@ -225,6 +285,15 @@ fn grip_tag(pad: Pad) -> u8 {
         Pad::HiHat => HH_TAG,
         _ => 0,
     }
+}
+
+/// レーン `lane` のチョークで止める、叩いた音の目印。叩き分けの寄せ方 `groups` でそのレーンの音符を取れる
+/// シンバルのパッドで叩いた音も止める
+fn choke_tags(lane: DrumLane, groups: &LaneGroups) -> u8 {
+    dtx::CHOKE_LANES
+        .iter()
+        .filter(|&&l| l == lane || groups.accepts(l, lane))
+        .fold(0, |tags, &l| tags | choke_tag(l))
 }
 
 /// ハイハットの音なら [`HH_TAG`]
@@ -332,6 +401,8 @@ pub struct Outcome {
     pub drill: Option<DrillOutcome>,
     /// スネアの打ち分け（譜面にリムの音符があり、電子ドラムで叩いたときだけ）
     pub strokes: Option<StrokeTally>,
+    /// シンバルのチョークの集計（自分で握るチョークが無ければ 0 / 0）
+    pub chokes: ChokeTally,
     /// 記録に残したセッションの番号（普通のプレイなら、結果の画面からリプレイを見られる）
     pub session_id: Option<i64>,
     /// 今日のメニューの 1 つなら、その進み具合（結果の画面で CY で次へ）
@@ -589,16 +660,28 @@ pub struct Play {
     /// 判定を待っている音符（[`Judge::set_retake`]）ごとの、取った打撃の番号と叩き方・ハイハットの開き具合
     /// （決まったときの記録と、取り直されて空打ちになったときの記録に使う）
     held_takes: HashMap<usize, (u64, Option<Articulation>, Option<u8>)>,
+    /// シンバルのチョーク（譜面の止める所）の判定。練習と基礎練習では空
+    chokes: ChokeJudge,
+    /// チョークごとの、止めるシンバルの音符（印の線と、印を出すレーンに使う）
+    choke_from: Vec<Option<ChokeFrom>>,
+    /// シンバルのチョークの扱い
+    choke_mode: ChokeMode,
+    /// つないだ機器のどれかが、シンバルを握ったことを送れる（[`MidiProfile::choke_by_aftertouch`]）
+    grips: bool,
+    /// 自動で止めるチョークのうち、次に出力へ渡すもの（[`Self::lay_auto`]）
+    choke_next: usize,
 }
 
 impl Play {
     /// 譜面を読んで始める。`input_offset_ms` と `drum_sounds` は設定から
     /// MIDI のポートごとの割り当て（ポートの名前と割り当て。[`crate::midi::MidiIn::ports`] と同じ並び）
     pub fn set_inputs(&mut self, inputs: Vec<(String, MidiProfile)>) {
+        self.grips = inputs.iter().any(|(_, p)| p.choke_by_aftertouch);
         self.inputs = inputs
             .into_iter()
             .map(|(name, p)| (name, Normalizer::new(p)))
             .collect();
+        self.refresh_chokes();
     }
 
     /// `rules` は自動で叩くレーンや判定の幅
@@ -837,6 +920,26 @@ impl Play {
         if rules.hit_sounds.muting_lp {
             chart_sounds.mute_hats();
         }
+        // シンバルのチョーク（使わない設定と基礎練習では読まない）。自動で叩くシンバルの音はそこで止める
+        // （練習の区間の音も）。判定するのは普通の演奏だけ
+        let choke_notes: Vec<ChokeNote> = if rules.choke == ChokeMode::Off || drill.is_some() {
+            Vec::new()
+        } else {
+            tempo
+                .chokes(&chart)
+                .into_iter()
+                .map(|c| ChokeNote {
+                    ms: c.ms,
+                    lane: c.lane,
+                })
+                .collect()
+        };
+        chart_sounds.choke(choke_notes.iter().map(|c| (c.ms, c.lane)));
+        let chokes = ChokeJudge::new(if practice.is_none() {
+            choke_notes
+        } else {
+            Vec::new()
+        });
         // メトロノームは演奏中に切り替えられるよう、自動で鳴らす音にまとめず拍の線から鳴らす（`lay_auto`）。
         // 練習は区間の音を周の速度に伸ばしてまとめるので、周ごとに鳴らす（`lay_laps`）
         let lines = beat_lines(&tempo);
@@ -1020,7 +1123,13 @@ impl Play {
             wait: waits.then(WaitClock::default),
             discarded: false,
             held_takes: HashMap::new(),
+            chokes,
+            choke_from: Vec::new(),
+            choke_mode: rules.choke,
+            grips: false,
+            choke_next: 0,
         };
+        play.refresh_chokes();
         play.lay_laps(start_ms);
         play.lay_auto(start_ms);
         Ok(play)
@@ -1239,6 +1348,18 @@ impl Play {
                 let route = (Bus::Song, hat_tag(v.hat));
                 a.play_chip(s, v.ms, v.len_ms, (v.gain, v.pan), route);
             }
+        }
+        // 自動で止めるチョーク: 叩いて鳴っているシンバルの音を、その時刻で止める（自動で叩く音は `ChartSounds::choke`
+        // で止めてある）。叩き分けで同じに扱うシンバルのパッドで叩いた音も止める
+        let groups = self.judge.groups();
+        while let Some(c) = self.chokes.notes().get(self.choke_next) {
+            if c.ms >= until {
+                break;
+            }
+            if self.chokes.is_auto(self.choke_next) {
+                a.stop_at(choke_tags(c.lane, &groups), c.ms);
+            }
+            self.choke_next += 1;
         }
         if !self.metronome {
             return;
@@ -1582,6 +1703,7 @@ impl Play {
             return Some(to);
         }
         self.judge.jump_to(self.judge_ms(to));
+        self.chokes.jump_to(self.judge_ms(to));
         self.held_takes.clear();
         self.move_clock(now, to);
         Some(to)
@@ -1631,6 +1753,7 @@ impl Play {
         // 飛んだ先でまだ鳴っているはずの自動の音（長い BGM など）は途中から鳴らし直し、その先は `lay_auto` に任せる
         self.auto_next = self.chart_sounds.auto.partition_point(|v| v.ms < to);
         self.click_next = self.click_lines.partition_point(|l| l.ms < to);
+        self.choke_next = self.chokes.notes().partition_point(|c| c.ms < to);
         if let Some(a) = self.audio.as_mut() {
             let rate = f64::from(a.rate());
             for v in &self.chart_sounds.auto[..self.auto_next] {
@@ -1702,6 +1825,7 @@ impl Play {
     /// 判定の時刻 `ms` までに来た自動の音符を取り、判定の幅を過ぎた音符を見逃しにする
     fn advance_to(&mut self, ms: f64) {
         let events = self.judge.advance(ms);
+        self.chokes.advance(ms);
         // 基礎練習で叩くのをやめたら、休み（一時停止の板を出す）
         if let Some(d) = self.drill.as_mut()
             && d.check_rest(ms)
@@ -1842,7 +1966,19 @@ impl Play {
                     }
                 }
                 Some(InputEvent::HiHatPedal { value, .. }) => self.hh_pedal = Some(value),
-                Some(InputEvent::Choke { pad, .. }) => chokes.push(pad),
+                Some(InputEvent::Choke {
+                    host_us,
+                    pad,
+                    lane,
+                    kinds,
+                    extra,
+                }) => {
+                    let target = lane
+                        .map(Target::Lane)
+                        .or((!kinds.is_empty()).then_some(Target::Kinds(kinds)))
+                        .or(extra.map(Target::Extra));
+                    chokes.push((pad, target, host_us));
+                }
                 None => {}
             }
         }
@@ -1856,20 +1992,91 @@ impl Play {
                 (hh_pedal, half_open),
             );
         }
-        for pad in chokes {
-            self.choke(pad);
+        for (pad, target, host_us) in chokes {
+            self.choke(pad, target, host_us);
         }
     }
 
-    /// シンバルのパッド `pad` を握った（Roland のチョーク）。そのパッドで叩いて鳴っている音を止める
-    fn choke(&mut self, pad: Pad) {
-        let tag = grip_tag(pad);
-        if tag == 0 || self.paused() {
+    /// シンバルのパッド `pad` を時刻 `at_us`（ホスト時刻）に握った（チョーク）。そのシンバルで叩いて鳴っている音を
+    /// 止め、譜面のチョークに合えば成功にする。`target` は叩いたときと同じパッドの割り当て
+    fn choke(&mut self, pad: Pad, target: Option<Target>, at_us: i64) {
+        if self.paused() {
+            return;
+        }
+        let lane = match target {
+            Some(Target::Lane(lane)) => Some(lane),
+            Some(Target::Kinds(kinds)) => Some(self.kind_lane(kinds)),
+            Some(Target::Extra(i)) => {
+                let kinds = self.extra_lanes.kinds(usize::from(i));
+                (!kinds.is_empty()).then(|| self.kind_lane(kinds))
+            }
+            None => None,
+        };
+        let tag = match lane.map(|l| hat_tag(Hat::of_lane(l)) | choke_tag(l)) {
+            Some(tag) if tag != 0 => tag,
+            _ => grip_tag(pad),
+        };
+        if tag != 0
+            && let Some(a) = self.audio.as_mut()
+        {
+            a.stop_ringing(tag);
+        }
+        // リプレイでは握っても数えない（チョークはどれも自動で止める）
+        if let Some(lane) = lane
+            && self.replay.is_none()
+        {
+            let ms = self.judge_ms(self.song_ms_at(at_us));
+            let groups = self.judge.groups();
+            self.chokes.grip(ms, lane, &groups);
+        }
+    }
+
+    /// シンバルのチョーク（判定と、自動で止めるか）
+    pub fn chokes(&self) -> &ChokeJudge {
+        &self.chokes
+    }
+
+    /// チョーク `i` で止めるシンバルの音符
+    pub fn choke_from(&self, i: usize) -> Option<ChokeFrom> {
+        self.choke_from.get(i).copied().flatten()
+    }
+
+    /// チョークごとに止めるシンバルの音符を探し、判定するか自動で止めるかを決め直す。自動かどうかが変わったら真。
+    /// 自分で握る設定でも、握ったことを送れる機器が無いとき・自動で叩くレーン・止める音符が無いとき・リプレイは自動
+    fn find_choke_sources(&mut self) -> bool {
+        if self.chokes.is_empty() {
+            return false;
+        }
+        let notes = self.judge.notes();
+        let from: Vec<Option<ChokeFrom>> = self
+            .chokes
+            .notes()
+            .iter()
+            .map(|c| choke_source(notes, &self.auto_sound_notes, c))
+            .collect();
+        let grab = self.choke_mode == ChokeMode::Grab && self.grips && self.replay.is_none();
+        let judge = &self.judge;
+        let changed = self.chokes.set_auto(|i, _| match from[i] {
+            Some(ChokeFrom { note: Some(k), .. }) if grab => judge.is_auto(notes[k].lane),
+            _ => true,
+        });
+        self.choke_from = from;
+        changed
+    }
+
+    /// [`Self::find_choke_sources`] をし、自動で止めるチョークが変わったら出力へ渡してある音を渡し直す
+    /// （鳴らし始める前に呼ぶ）
+    fn refresh_chokes(&mut self) {
+        if !self.find_choke_sources() || self.practice.is_some() {
             return;
         }
         if let Some(a) = self.audio.as_mut() {
-            a.stop_ringing(tag);
+            a.cancel_from(self.start_ms);
         }
+        self.auto_next = 0;
+        self.click_next = 0;
+        self.choke_next = 0;
+        self.lay_auto(self.start_ms);
     }
 
     /// キーボードで叩いた（電子ドラムが無いときの確認用）
@@ -2334,18 +2541,22 @@ impl Play {
         if src.muting_lp {
             self.chart_sounds.mute_hats();
         }
+        self.chart_sounds
+            .choke(self.chokes.notes().iter().map(|c| (c.ms, c.lane)));
         self.notes_per_measure = count_per_measure(judge.notes(), self.notes_per_measure.len());
         self.note_hits = vec![None; judge.notes().len()];
         self.note_applied = vec![0.0; judge.notes().len()];
         self.judge = judge;
         self.auto_sound_notes = split.auto_notes;
         self.auto_kinds = split.auto_kinds;
+        self.find_choke_sources();
         // 出力へ渡してある音を渡し直す（まだ鳴らし始めていない）
         if let Some(a) = self.audio.as_mut() {
             a.cancel_from(self.start_ms);
         }
         self.auto_next = 0;
         self.click_next = 0;
+        self.choke_next = 0;
         self.lay_auto(self.start_ms);
         log::info!(
             "special sounds played for you: {:?}",
@@ -2572,6 +2783,7 @@ impl Play {
             tendencies: Vec::new(),
             started_at: self.started_at,
             strokes: self.stroke_tally(),
+            chokes: self.chokes.tally(),
             session_id: None,
             today: None,
             practice: self.practice.as_ref().map(|p| PracticeOutcome {
@@ -3684,6 +3896,58 @@ mod tests {
             for b in &tags[i + 1..] {
                 assert_eq!(a & b, 0);
             }
+        }
+    }
+
+    #[test]
+    fn chokes_are_gripped_on_devices_that_send_them_and_stopped_for_you_otherwise() {
+        use DrumLane::*;
+        // BPM 120 で 1 小節 2000ms。右シンバルを 2000ms に叩いて 2500ms で止め、
+        // 自動で叩く左シンバルを 2000ms に鳴らして 3000ms で止める
+        let text = "#BPM 120\n#WAV01 crash.ogg\n#WAV02 crash2.ogg\n\
+                    #00116: 01000000\n#00146: 00010000\n#0011A: 02000000\n#0014A: 00000100\n";
+        let rules = Rules {
+            auto: vec![LC],
+            ..Rules::default()
+        };
+        let mut p = load_text("chokes", text, &rules);
+        assert_eq!(p.chokes().notes().len(), 2);
+        // 自動で叩く左シンバルの音は、チョークの時刻で切る
+        let lc = p.chart_sounds.auto.iter().find(|v| v.wav == 2).unwrap();
+        assert_eq!(lc.len_ms, Some(1000.0));
+        // 握ったことを送れる機器が無ければ、自分で握る設定でもどれも自動で止める
+        assert!(p.chokes().is_auto(0) && p.chokes().is_auto(1));
+        p.set_inputs(vec![("V".into(), MidiProfile::roland_vdrums())]);
+        assert!(!p.chokes().is_auto(0));
+        assert!(p.chokes().is_auto(1));
+        let cy = p.judge.notes().iter().position(|n| n.lane == CY).unwrap();
+        assert_eq!(
+            p.choke_from(0),
+            Some(ChokeFrom {
+                ms: 2000.0,
+                note: Some(cy)
+            })
+        );
+        // 2520ms に右シンバルを握れば成功。叩く音符の判定とは別に数える
+        let at_us = p.fallback_origin_us + ((2520.0 - p.start_ms) * 1000.0) as i64;
+        p.choke(Pad::Crash2, Some(Target::Lane(CY)), at_us);
+        p.advance_to(f64::INFINITY);
+        let o = p.outcome();
+        assert_eq!(o.chokes, ChokeTally { made: 1, missed: 0 });
+        // 叩かなかった右シンバルは MISS のまま（自動で叩いた左シンバルは PERFECT）
+        assert_eq!((o.tally.perfect, o.tally.miss), (1, 1));
+        // 自動で止める設定なら判定せず、使わない設定なら読まない（自動の音も切らない）
+        for (mode, chokes) in [(ChokeMode::Auto, 2), (ChokeMode::Off, 0)] {
+            let rules = Rules {
+                choke: mode,
+                ..rules.clone()
+            };
+            let mut p = load_text("chokes-mode", text, &rules);
+            p.set_inputs(vec![("V".into(), MidiProfile::roland_vdrums())]);
+            assert_eq!(p.chokes().notes().len(), chokes);
+            assert!((0..chokes).all(|i| p.chokes().is_auto(i)));
+            let lc = p.chart_sounds.auto.iter().find(|v| v.wav == 2).unwrap();
+            assert_eq!(lc.len_ms.is_some(), mode == ChokeMode::Auto);
         }
     }
 
