@@ -24,6 +24,7 @@ pub mod judge;
 pub mod lag;
 pub mod practice;
 pub mod practice_way;
+pub mod ride_bell;
 pub mod stroke;
 
 pub use dtx::DrumLane;

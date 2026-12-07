@@ -187,6 +187,8 @@ pub const RIM_GRAPHICS: &str = "rim_graphics";
 pub const SPECIAL_NOTES: &str = "cymbal_tags";
 /// 自動で鳴らす特殊な音（クラップなど）の音符を出すか
 pub const AUTO_SOUND_NOTES: &str = "auto_sound_notes";
+/// ライドのベルの音符の見た目（[`crate::bell_look`]。区別しないならベルを見分けない）
+pub const RIDE_BELL: &str = "ride_bell";
 /// スネアの音符を違う所で叩いたら、判定の下に札を出す
 pub const STROKE_TAGS: &str = "stroke_tags";
 /// クロススティックの音符をリム（リムショット）で叩いても合っているとする
@@ -388,6 +390,14 @@ const SPECIAL_NOTES_CHOICES: &[Choice] = choices![
     "both" => tr("Shape & Color", "形と色"),
     "shape" => tr("Shape", "形"),
     "color" => tr("Color", "色"),
+    "off" => tr("OFF", "区別しない"),
+];
+
+/// ライドのベルの音符の見た目（並びは [`crate::bell_look::BellLook`] と同じ）
+const RIDE_BELL_CHOICES: &[Choice] = choices![
+    "dome" => tr("Dome", "山"),
+    "diamond" => tr("Diamond", "ひし形"),
+    "gold" => tr("Gold Dome", "金色の山"),
     "off" => tr("OFF", "区別しない"),
 ];
 
@@ -1187,6 +1197,16 @@ pub const ALL: &[Def] = &[
         tr(
             "Notes for sounds set to Auto under Special Sounds (like clap). Hidden only plays the sound; Faint shows them pale so you can see where they are.",
             "特殊な音で「自動」にした音（クラップなど）の音符です。「出さない」は音だけ鳴らし、「薄く出す」はどこで鳴るか分かるよう薄く流します。",
+        ),
+    ),
+    view_choice(
+        RIDE_BELL,
+        VIEW_ORDER,
+        tr("Ride Bell Notes", "ライドのベルの音符"),
+        RIDE_BELL_CHOICES,
+        tr(
+            "How ride notes played on the bell (cup) look. Bells are found by their sound, or by bell marks set in DTX Web Editor.\nWith OFF they look like normal ride notes. Judgment never changes.",
+            "ライドの音符のうち、ベル（カップ）の音の音符の見た目です。音で見分け、DTX Web Editor でベルの印を付けた譜面はそれに従います。\n「区別しない」は普通のライドの音符と同じ見た目です。判定は変わりません。",
         ),
     ),
     view_choice(

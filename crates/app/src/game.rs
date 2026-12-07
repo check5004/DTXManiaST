@@ -180,6 +180,8 @@ pub struct Rules {
     pub snare: SnareRule,
     /// シンバルのチョーク（譜面の止める所）の扱い
     pub choke: ChokeMode,
+    /// ライドのベルの音符を見分ける（見た目を変えるだけで、判定は変えない）
+    pub ride_bell: bool,
 }
 
 /// シンバルのチョーク（譜面で決めた、叩いたシンバルを握って止める所）の扱い（設定「シンバルのチョーク」）
@@ -547,6 +549,8 @@ pub struct Play {
     /// スネアの音符の音のうち、リムの音らしいものと、その種類（リムショットかクロススティック。
     /// 分けない設定ならリム）。その音のスネアの音符がリムの音符
     rim_strokes: HashMap<u16, Stroke>,
+    /// ライドのベルの音の `#WAVzz` の番号（[`crate::ride_bell`]）
+    ride_bells: BTreeSet<u16>,
     /// スネアの打ち分けの決まり
     snare_rule: SnareRule,
     /// 自動で鳴らす特殊な音（クラップなど）の音符。判定には入れず、見せ方を選べば薄く流す
@@ -873,6 +877,11 @@ impl Play {
             path.parent().unwrap_or(Path::new(".")),
             rules.snare,
         );
+        let ride_bells = if rules.ride_bell && drill.is_none() {
+            crate::ride_bell::ride_bells(&chart, &notes, path.parent().unwrap_or(Path::new(".")))
+        } else {
+            BTreeSet::new()
+        };
         let KindSplit {
             auto_notes: auto_kind_notes,
             notes,
@@ -1049,6 +1058,7 @@ impl Play {
             song_offset_ms: 0.0,
             drum_sounds,
             rim_strokes,
+            ride_bells,
             snare_rule: rules.snare,
             auto_sound_notes: auto_kind_notes,
             auto_kinds,
@@ -2356,6 +2366,16 @@ impl Play {
             DrumLane::SD => self.rim_strokes.get(&wav).copied().unwrap_or(Stroke::Head),
             _ => Stroke::Head,
         }
+    }
+
+    /// レーン `lane` の音 `wav` の音符が、ライドのベルの音符か
+    pub fn is_ride_bell(&self, lane: DrumLane, wav: u16) -> bool {
+        lane == DrumLane::RD && self.ride_bells.contains(&wav)
+    }
+
+    /// 譜面にライドのベルの音符がある
+    pub fn has_ride_bells(&self) -> bool {
+        !self.ride_bells.is_empty()
     }
 
     /// 叩く特殊な音の音符がある（スプラッシュ・チャイナのほか、叩くにしたクラップなど）
