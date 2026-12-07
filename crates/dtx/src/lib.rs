@@ -3,6 +3,7 @@
 //! 行の解釈は上流 DTXManiaNX（`CDTX.cs`）の動きと、DTX Web Editor（`src/dtx`）の実装にそろえている。
 //! 上流のコードは移植せず、ふるまいだけを合わせて書き直したもの。
 
+mod choke;
 mod encoding;
 mod extra_lane;
 mod lane;
@@ -14,6 +15,7 @@ mod sound_kind;
 mod tempo_cue;
 mod timing;
 
+pub use choke::{CHOKE_LANES, CHOKE_OFFSET, Choke, choke_channel, choke_lane};
 pub use encoding::{DtxEncoding, decode};
 pub use extra_lane::{EXTRA_LANE_KEYS, EXTRA_LANES, ExtraLanes};
 pub use lane::DrumLane;

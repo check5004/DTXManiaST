@@ -470,6 +470,22 @@ pub const FT_PRIORITY: &str = "ft_priority";
 pub const CY_PRIORITY: &str = "cy_priority";
 /// 閉じたハイハットと左ペダルで、鳴っているハイハットの音を止める（上流の Muting LP）
 pub const MUTING_LP: &str = "muting_lp";
+/// 譜面のシンバルのチョーク（握って止める所）の扱い（並びは [`crate::game::ChokeMode`] と同じ）
+pub const CHOKE: &str = "choke";
+/// チョークの印の形（並びは [`crate::choke_look::ChokeLook`] と同じ）
+pub const CHOKE_GRAPHICS: &str = "choke_graphics";
+
+const CHOKE_CHOICES: &[Choice] = choices![
+    "grab" => tr("Grab", "自分で握る"),
+    "auto" => tr("Auto", "自動で止める"),
+    "off" => tr("OFF", "使わない"),
+];
+
+const CHOKE_GRAPHICS_CHOICES: &[Choice] = choices![
+    "line" => tr("Line to the Stop", "線でつなぐ"),
+    "outline" => tr("Outline", "白抜き"),
+    "clamp" => tr("Clamp", "挟む形"),
+];
 
 const GROUP_SECTION: Tr = tr("Pad Grouping", "叩き分け");
 /// 叩き分けを共通にしたとき鳴らす音（NX では Group の隣）
@@ -1154,6 +1170,16 @@ pub const ALL: &[Def] = &[
         ),
     ),
     view_choice(
+        CHOKE_GRAPHICS,
+        VIEW_ORDER,
+        tr("Choke Marks", "チョークの印"),
+        CHOKE_GRAPHICS_CHOICES,
+        tr(
+            "How the spot to grab a cymbal (a choke) looks. Line: a line runs from the cymbal note up to an outlined note. Outline: just the outlined note. Clamp: two arrows pinching from both sides.",
+            "シンバルを握って止める所（チョーク）の見た目です。線でつなぐ: シンバルの音符から止める所まで線を伸ばし、先にふちだけの音符。白抜き: ふちだけの音符だけ。挟む形: 両はしから挟む三角。",
+        ),
+    ),
+    view_choice(
         AUTO_SOUND_NOTES,
         VIEW_ORDER,
         tr("Auto Sound Notes", "自動で鳴らす音の音符"),
@@ -1358,6 +1384,21 @@ pub const ALL: &[Def] = &[
         desc: tr(
             "When a closed hi-hat (HH) or left pedal (LP) sound plays, any hi-hat still ringing (open ones too) is cut off, just like closing a real hi-hat. This applies to your hits, auto-played lanes and the chart's own hi-hat sounds alike.",
             "閉じたハイハット（HH）か左ペダル（LP）の音が鳴ったら、鳴り続けているハイハットの音（オープンも）を止めます。本物のハイハットを閉じたときと同じです。\n叩いた音のほか、自動演奏や譜面のハイハットの音にも効きます。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: CHOKE,
+        group: Group::Pads,
+        section: tr("Cymbals", "シンバル"),
+        name: tr("Cymbal Chokes", "シンバルのチョーク"),
+        kind: Kind::Choice {
+            choices: CHOKE_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "Some charts mark where to grab a cymbal to stop its sound (a choke).\nGrab: you grab the cymbal edge. It's counted apart from your score. Drum kits that can't send chokes stop the sound for you.\nAuto: the sound always stops by itself. OFF: chokes are ignored.",
+            "シンバルを握って音を止める所（チョーク）が書いてある譜面の扱いです。\n自分で握る: ふちを握って止めます。スコアとは別に数えます。チョークを送れない電子ドラムでは自動で止めます。\n自動で止める: いつも自動で止めます。使わない: チョークを無視します。",
         ),
         in_play: false,
     },

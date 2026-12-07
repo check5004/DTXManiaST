@@ -11,9 +11,11 @@
 //! - [`stroke`] はスネアのヘッドとリムの打ち分けを見る
 //! - [`drill`] は基礎練習の型を譜面にし、段ごとの出来と手ごとのずれをまとめる
 //! - [`accent`] は叩く強さを、まわりのふつうの音と比べてアクセントが出たかを見る
+//! - [`choke`] はシンバルのチョーク（握って止める）を、叩く音符とは別に判定する
 
 pub mod accent;
 pub mod analysis;
+pub mod choke;
 pub mod clock;
 pub mod drill;
 pub mod drum_models;

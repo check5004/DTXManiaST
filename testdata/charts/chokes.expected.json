@@ -1,0 +1,15 @@
+{
+  "title": "チョーク",
+  "notes": [
+    { "ms": 2000, "lane": "CY", "measure": 1, "pos": "0" },
+    { "ms": 3000, "lane": "RD", "measure": 1, "pos": "1/2" },
+    { "ms": 3500, "lane": "LC", "measure": 1, "pos": "3/4" }
+  ],
+  "chokes": [
+    { "ms": 2000, "lane": "RD", "measure": 1, "pos": "0" },
+    { "ms": 3000, "lane": "CY", "measure": 1, "pos": "1/2" },
+    { "ms": 3875, "lane": "LC", "measure": 1, "pos": "15/16" },
+    { "ms": 4000, "lane": "CY", "measure": 2, "pos": "0" },
+    { "ms": 5000, "lane": "CY", "measure": 2, "pos": "1/2" }
+  ]
+}
