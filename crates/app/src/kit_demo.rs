@@ -1,8 +1,10 @@
 //! キットを選ぶときに、その曲の見せ場を音源（V71・V51・V31）で叩いて聞かせる。
 //!
 //! - 見せ場は [`crate::highlight`] で探す（選曲で流れる音が曲のどこに当たるか。見つからなければ音符の多い所）
-//! - 見せ場の小節（最大 8 小節）の BGM をアプリからすき間なくくり返し流し、ドラムの音符はノートにして
-//!   音源へ送る（[`crate::module_kits`] のスレッドが、くり返しの頭の時刻に合わせて送る）
+//! - 見せ場だけでは鳴らないパッド（タム・ライドなど）があれば、それが鳴る所を 4 小節ずつ 2 か所まで足し、
+//!   つないで流す（[`crate::medley`]。つなぎ目の BGM は 1 拍ほどのクロスフェード）
+//! - BGM はアプリからすき間なくくり返し流し、ドラムの音符はノートにして音源へ送る
+//!   （[`crate::module_kits`] のスレッドが、くり返しの頭の時刻に合わせて送る）
 //! - キットを切り替えても BGM は止めない。ドラムだけ、切り替えて鳴る音が変わるまで休み、次の小節の頭から戻る
 //! - 自動で叩くレーンと、自動にした特殊な音（クラップなど）は、演奏と同じくアプリが譜面の音で鳴らす
 //! - 曲の音を読めないときや、ドラムの音符が無いときは、今までの 8 ビートとタム回し（[`crate::kit_phrase`]）
@@ -19,36 +21,23 @@ use drum_module::vseries::{self, Field, Unit};
 use dtx::{Chart, DrumLane, SoundKind, TempoMap};
 
 use crate::audio::{Sound, load_sound};
-use crate::chart_sound::{AutoMix, AutoVoice, ChartSounds};
-use crate::highlight::{self, Bars, ChromaBuilder};
+use crate::chart_sound::{AutoMix, ChartSounds};
 use crate::kit_phrase::{self, Event};
 use crate::loading::Job;
+pub use crate::medley::How;
+use crate::medley::{self, Bars, Bgm, Mark, Medley};
 use crate::module_kits::{Kits, Sample};
 use crate::sfx::Sfx;
-use crate::stretch::mix_bgm;
 
 /// キットの行にこれだけとどまったら流し始める（行を通り過ぎただけでは流さない）
 const DWELL: Duration = Duration::from_millis(500);
-/// 曲の音を一度に作る長さ（見せ場を探すとき）
-const CHUNK_MS: f64 = 10_000.0;
 /// 選曲で流れる所でも、音源で叩く音符がこれより少なければ、音符の多い所にする
 const MIN_HITS: usize = 8;
-/// くり返しのつなぎ目のぷつっという音を消すフェード（秒）
-const EDGE_FADE: f64 = 0.003;
 /// 音の強さ（`#VOLUME` が 100 のとき 110、0 のとき 20）
 const VELOCITY_BASE: f32 = 20.0;
 const VELOCITY_RANGE: f32 = 90.0;
 /// シンバルの音符の重み（音符の多い所を選ぶとき。盛り上がる所はシンバルが多い）
 const CYMBAL_WEIGHT: f32 = 2.0;
-
-/// 見せ場をどう決めたか
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum How {
-    /// 選曲で流れる所
-    Preview,
-    /// 選曲で流れる所が見つからないので、音符の多い所
-    Busiest,
-}
 
 /// 音源で叩く 1 打
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,10 +63,11 @@ pub struct Score {
 
 /// 用意した見せ場
 pub struct Demo {
-    /// くり返す BGM（見せ場の小節の頭から終わりまで）
+    /// くり返す BGM（つないだ区間の、くり返し 1 回分）
     pub sound: Sound,
     pub score: Arc<Score>,
-    pub bars: Bars,
+    /// つないだ区間（流す順。先頭が見せ場）
+    pub parts: Vec<Bars>,
     pub how: How,
 }
 
@@ -118,80 +108,72 @@ pub fn prepare(path: &Path, preview: Option<&Path>, rate: u32, opts: &Options) -
     let bar_ms: Vec<f64> = (0..=tempo.measure_count())
         .map(|m| tempo.measure_start_ms(m))
         .collect();
-    let in_bars = |b: Bars| {
-        let (from, to) = (bar_ms[b.first], bar_ms[b.first + b.count]);
-        played.iter().filter(|n| (from..to).contains(&n.ms)).count()
-    };
-    let found = preview.and_then(|p| match find_preview(p, &voices, &sounds, rate) {
-        Ok(f) => {
-            log::info!(
-                "kit demo: {} の選曲の音は {:.0} ms から（一致 {:.2}、長さ {:.0} ms）",
-                path.display(),
-                f.at_ms,
-                f.score,
-                f.len_ms
-            );
-            (f.score >= highlight::MIN_SCORE)
-                .then(|| highlight::snap(&bar_ms, f.at_ms, f.len_ms))
-                .flatten()
-        }
-        Err(e) => {
-            log::warn!("kit demo: {}: {e:#}", p.display());
-            None
-        }
-    });
-    let (bars, how) = match found.filter(|&b| in_bars(b) >= MIN_HITS) {
-        Some(b) => (b, How::Preview),
-        None => {
-            let weights: Vec<(f64, f32)> = played
-                .iter()
-                .map(|n| {
-                    let w = if matches!(n.lane, DrumLane::CY | DrumLane::LC) {
-                        CYMBAL_WEIGHT
-                    } else {
-                        1.0
-                    };
-                    (n.ms, w)
-                })
-                .collect();
-            let b = highlight::busiest(&bar_ms, &weights).ok_or_else(|| anyhow!("no measures"))?;
-            (b, How::Busiest)
-        }
-    };
-    let (from, to) = (bar_ms[bars.first], bar_ms[bars.first + bars.count]);
-    let mut samples = mix_bgm(&voices, &sounds, rate, from, to);
-    fade_edges(&mut samples, (f64::from(rate) * EDGE_FADE) as usize);
-    let hits = played
+    let rim = |n: &dtx::DrumNote| n.lane == DrumLane::SD && rims.contains(&n.wav);
+    // 網羅したいのは音源のパッドの音（同じパッドで鳴るレーンは同じ種類）
+    let marks: Vec<Mark> = played
         .iter()
-        .filter(|n| (from..to).contains(&n.ms))
-        .map(|n| Hit {
-            at_ms: n.ms - from,
-            lane: n.lane,
-            velocity: velocity(chart.wav_volume(n.wav)),
-            rim: n.lane == DrumLane::SD && rims.contains(&n.wav),
+        .map(|n| Mark {
+            ms: n.ms,
+            key: pad_key(n.lane, rim(n)),
+            weight: if matches!(n.lane, DrumLane::CY | DrumLane::LC) {
+                CYMBAL_WEIGHT
+            } else {
+                1.0
+            },
         })
         .collect();
+    let bgm = Bgm {
+        voices: &voices,
+        sounds: &sounds,
+        rate,
+    };
+    let (parts, how) = medley::choose(preview, &bgm, &bar_ms, &marks, MIN_HITS)
+        .ok_or_else(|| anyhow!("no measures"))?;
+    let medley = Medley::new(&bar_ms, &parts).ok_or_else(|| anyhow!("no measures"))?;
+    let samples = medley.render(rate, |from, to| bgm.mix(from, to));
+    let mut hits: Vec<Hit> = played
+        .iter()
+        .filter_map(|n| {
+            Some(Hit {
+                at_ms: medley.place(n.ms)?,
+                lane: n.lane,
+                velocity: velocity(chart.wav_volume(n.wav)),
+                rim: rim(n),
+            })
+        })
+        .collect();
+    hits.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
     let score = Score {
-        len_ms: to - from,
+        len_ms: medley.len_ms,
         hits,
-        bars_ms: bar_ms[bars.first..bars.first + bars.count]
-            .iter()
-            .map(|ms| ms - from)
-            .collect(),
+        bars_ms: medley.bars_ms(&bar_ms),
     };
     log::info!(
-        "kit demo: {} は小節 {}〜{} を流す（{how:?}、音源で叩く音符 {}）",
+        "kit demo: {} は小節 {} をつないで流す（{how:?}、音源で叩く音符 {}）",
         path.display(),
-        bars.first,
-        bars.last(),
+        parts
+            .iter()
+            .map(|b| format!("{}〜{}", b.first, b.last()))
+            .collect::<Vec<_>>()
+            .join("・"),
         score.hits.len()
     );
     Ok(Demo {
         sound: Sound::from_samples(samples),
         score: Arc::new(score),
-        bars,
+        parts,
         how,
     })
+}
+
+/// 音源で同じパッドの音になるもの（区間を選ぶときの音の種類）
+fn pad_key(lane: DrumLane, rim: bool) -> u32 {
+    let lane = if lane == DrumLane::LBD {
+        DrumLane::BD
+    } else {
+        lane
+    };
+    lane as u32 * 2 + u32::from(rim)
 }
 
 /// `#VOLUME`（0〜100）から音の強さ
@@ -199,37 +181,6 @@ fn velocity(volume: u8) -> u8 {
     (VELOCITY_BASE + VELOCITY_RANGE * f32::from(volume.min(100)) / 100.0)
         .round()
         .clamp(1.0, 127.0) as u8
-}
-
-/// 選曲の音 `preview` が、曲の音（自動で鳴らす音 `voices`）のどこに当たるか
-fn find_preview(
-    preview: &Path,
-    voices: &[AutoVoice],
-    sounds: &HashMap<u16, Sound>,
-    rate: u32,
-) -> Result<highlight::Found> {
-    let sound = load_sound(preview, rate)?;
-    let mut p = ChromaBuilder::new(rate);
-    p.push_stereo(sound.samples());
-    drop(sound);
-    let per_ms = f64::from(rate) / 1000.0;
-    let end = voices
-        .iter()
-        .filter_map(|v| {
-            let s = sounds.get(&v.wav)?;
-            let len = v.len_ms.unwrap_or(f64::INFINITY);
-            Some(v.ms + (s.frames() as f64 / per_ms).min(len))
-        })
-        .fold(0.0, f64::max);
-    let mut s = ChromaBuilder::new(rate);
-    let mut at = 0.0;
-    while at < end {
-        let to = (at + CHUNK_MS).min(end);
-        s.push_stereo(&mix_bgm(voices, sounds, rate, at, to));
-        at = to;
-    }
-    highlight::locate(&p.finish(), &s.finish())
-        .ok_or_else(|| anyhow!("the preview is too short or silent to compare"))
 }
 
 /// 音 `ids` を読む（読めない音は飛ばす）
@@ -252,19 +203,6 @@ fn load_wavs(
         }
     }
     out
-}
-
-/// ステレオの音の頭と終わりに短いフェードをかける
-fn fade_edges(samples: &mut [f32], frames: usize) {
-    let total = samples.len() / 2;
-    let n = frames.min(total / 2);
-    for i in 0..n {
-        let g = i as f32 / n as f32;
-        for c in 0..2 {
-            samples[i * 2 + c] *= g;
-            samples[(total - 1 - i) * 2 + c] *= g;
-        }
-    }
 }
 
 /// キットの [KitMidi] で、レーンを鳴らすノート（チャンネル 0〜15 とノート番号）
@@ -429,8 +367,8 @@ pub enum Status {
     Idle,
     /// 曲の音を用意している
     Loading,
-    /// 見せ場を流している
-    Playing { bars: Bars, how: How },
+    /// 見せ場を流している（`first` が見せ場、`more` はつないだほかの区間の数）
+    Playing { first: Bars, more: usize, how: How },
     /// 曲の音を使えないので、8 ビートとタム回しを鳴らす
     Phrase,
 }
@@ -443,16 +381,25 @@ impl Status {
             Status::Loading => {
                 Some(i18n::t("Getting the song ready…", "曲の音を用意しています…").to_owned())
             }
-            Status::Playing { bars, how } => {
-                let (a, b) = (bars.first, bars.last());
-                Some(match how {
-                    How::Preview => i18n::tf!(
+            Status::Playing { first, more, how } => {
+                let (a, b) = (first.first, first.last());
+                // 説明の欄の 1 行に収まる長さ
+                Some(match (how, more) {
+                    (How::Preview, 0) => i18n::tf!(
                         "Playing the preview section (measures {a}–{b}) on the {model}.",
                         "選曲で流れる所（小節 {a}〜{b}）を {model} のドラムで流しています。"
                     ),
-                    How::Busiest => i18n::tf!(
+                    (How::Preview, k) => i18n::tf!(
+                        "Playing the preview (measures {a}–{b}) and {k} more parts on the {model}.",
+                        "選曲で流れる所（小節 {a}〜{b}）とほか {k} か所を {model} のドラムで流しています。"
+                    ),
+                    (How::Busiest, 0) => i18n::tf!(
                         "Preview section not found, so playing the busiest section (measures {a}–{b}).",
                         "選曲で流れる所が見つからず、音符の多い所（小節 {a}〜{b}）を流しています。"
+                    ),
+                    (How::Busiest, k) => i18n::tf!(
+                        "Preview not found, so playing the busiest section and {k} more parts.",
+                        "選曲で流れる所が見つからず、音符の多い所とほか {k} か所を流しています。"
                     ),
                 })
             }
@@ -532,7 +479,8 @@ impl KitDemo {
             Status::Idle
         } else if let Some(d) = &self.demo {
             Status::Playing {
-                bars: d.bars,
+                first: d.parts[0],
+                more: d.parts.len() - 1,
                 how: d.how,
             }
         } else if self.failed {
@@ -838,23 +786,25 @@ mod tests {
     }
 
     #[test]
-    fn edges_fade_in_and_out() {
-        let mut s = vec![1.0f32; 200];
-        fade_edges(&mut s, 10);
-        assert_eq!(s[0], 0.0);
-        assert_eq!(s[199], 0.0);
-        assert_eq!(s[100], 1.0);
-        assert!(s[2] > 0.0 && s[2] < 1.0);
+    fn rims_and_the_left_kick_are_pads_of_their_own_or_not() {
+        assert_eq!(pad_key(DrumLane::LBD, false), pad_key(DrumLane::BD, false));
+        assert_ne!(pad_key(DrumLane::SD, true), pad_key(DrumLane::SD, false));
+        assert_ne!(pad_key(DrumLane::HH, false), pad_key(DrumLane::HHO, false));
     }
 
-    /// BPM 120、4/4 の 12 小節。小節 0〜7 は 4 分の BD、小節 8〜11 は 8 分の HH と 4 分の BD と CY。
-    /// BGM と選曲の音は無い
+    /// BPM 120、4/4 の 20 小節。どの小節も 4 分の BD。小節 8〜15 は 8 分の HH と頭の CY、
+    /// 小節 16〜19 は 4 分の RD と頭の FT。BGM と選曲の音は無い
     fn chart_text() -> String {
-        let mut t = String::from("#BPM: 120\n#WAV01: bd.wav\n#WAV02: hh.wav\n#WAV03: cy.wav\n");
-        for m in 0..12 {
+        let mut t = String::from(
+            "#BPM: 120\n#WAV01: bd.wav\n#WAV02: hh.wav\n#WAV03: cy.wav\n#WAV04: rd.wav\n#WAV05: ft.wav\n",
+        );
+        for m in 0..20 {
             t.push_str(&format!("#{m:03}13: 01010101\n"));
-            if m >= 8 {
+            if (8..16).contains(&m) {
                 t.push_str(&format!("#{m:03}11: 0202020202020202\n#{m:03}16: 03\n"));
+            }
+            if m >= 16 {
+                t.push_str(&format!("#{m:03}19: 04040404\n#{m:03}17: 05\n"));
             }
         }
         t
@@ -872,19 +822,32 @@ mod tests {
             auto_mix: AutoMix::default(),
         };
         let d = prepare(&path, None, 1000, &opts).unwrap();
-        // 8 小節の窓のうち、HH と CY が多い小節 8〜11 を含むいちばん早いもの（小節 4〜11）
-        assert_eq!(d.bars, Bars { first: 4, count: 8 });
+        // 8 小節の窓で音符がいちばん多いのは HH と CY の小節 8〜15。そこで鳴らない RD と FT の小節 16〜19 を足す
+        assert_eq!(
+            d.parts,
+            vec![
+                Bars { first: 8, count: 8 },
+                Bars {
+                    first: 16,
+                    count: 4
+                }
+            ]
+        );
         assert_eq!(d.how, How::Busiest);
         let s = &d.score;
-        assert_eq!(s.len_ms, 16_000.0);
-        assert_eq!(s.bars_ms.len(), 8);
+        assert_eq!(s.len_ms, 24_000.0);
+        assert_eq!(s.bars_ms.len(), 12);
         assert_eq!(s.bars_ms[1], 2000.0);
-        // 自動にした BD は音源で叩かない。HH 8 × 4、CY 4
+        assert_eq!(s.bars_ms[8], 16_000.0);
+        // 自動にした BD は音源で叩かない。HH 8 × 8、CY 8、RD 4 × 4、FT 4
         assert!(s.hits.iter().all(|h| h.lane != DrumLane::BD));
-        assert_eq!(s.hits.len(), 36);
-        assert_eq!(s.hits[0].at_ms, 8000.0);
-        // 音の無い BGM（読めない音は飛ばす）は 16 秒の無音
-        assert_eq!(d.sound.frames(), 16_000);
+        assert_eq!(s.hits.len(), 92);
+        assert_eq!(s.hits[0].at_ms, 0.0);
+        assert!(s.hits.windows(2).all(|w| w[0].at_ms <= w[1].at_ms));
+        let ride = s.hits.iter().find(|h| h.lane == DrumLane::RD).unwrap();
+        assert_eq!(ride.at_ms, 16_000.0);
+        // 音の無い BGM（読めない音は飛ばす）は 24 秒の無音
+        assert_eq!(d.sound.frames(), 24_000);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -895,16 +858,22 @@ mod tests {
         assert_eq!(Status::Idle.line("V51"), None);
         assert!(Status::Loading.line("V51").is_some());
         let _ja = i18n::scoped(i18n::Lang::Ja);
-        let playing = Status::Playing {
-            bars: Bars {
-                first: 49,
-                count: 8,
-            },
+        let first = Bars {
+            first: 49,
+            count: 8,
+        };
+        let playing = |more| Status::Playing {
+            first,
+            more,
             how: How::Preview,
         };
         assert_eq!(
-            playing.line("V51").unwrap(),
+            playing(0).line("V51").unwrap(),
             "選曲で流れる所（小節 49〜56）を V51 のドラムで流しています。"
+        );
+        assert_eq!(
+            playing(2).line("V51").unwrap(),
+            "選曲で流れる所（小節 49〜56）とほか 2 か所を V51 のドラムで流しています。"
         );
         assert!(!demo.playing());
     }

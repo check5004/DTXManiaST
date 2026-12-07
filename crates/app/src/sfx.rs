@@ -171,6 +171,8 @@ struct SeamlessLoop {
     len_ms: f64,
     /// 次の回の頭（出力の時刻）
     next: f64,
+    /// 次の回は前の回に続かない（鳴らし始め、出力が遅れたあと）。頭に短いフェードをかける
+    fresh: bool,
     /// 予定にした回の頭（ホスト時刻、マイクロ秒）。[`Sfx::take_loop_starts`] で取り出す
     starts: Vec<i64>,
 }
@@ -393,6 +395,7 @@ impl Sfx {
             sound,
             len_ms,
             next: now + LOOP_LEAD_MS,
+            fresh: true,
             starts: Vec::new(),
         });
         self.queue_loop();
@@ -424,7 +427,12 @@ impl Sfx {
         let Some(out_now) = out.song_ms_at(host_now) else {
             return;
         };
-        out.play_at_tagged(&l.sound, l.next, 1.0, LOOP_TAG, Bus::Song);
+        // くり返しのつなぎ目は音がつながるように作ってあるので、フェードは鳴らし始めだけ
+        if std::mem::take(&mut l.fresh) {
+            out.play_at_fading_in(&l.sound, l.next, 1.0, LOOP_TAG, Bus::Song);
+        } else {
+            out.play_at_tagged(&l.sound, l.next, 1.0, LOOP_TAG, Bus::Song);
+        }
         l.starts
             .push(host_now + ((l.next - out_now) * 1000.0).round() as i64);
         l.next += l.len_ms;
@@ -438,6 +446,7 @@ impl Sfx {
             // 止まっていた（出力が遅れた）なら、今から少し先にする
             if l.next < now + LOOP_LEAD_MS {
                 l.next = now + LOOP_LEAD_MS;
+                l.fresh = true;
             }
             self.queue_loop();
         }

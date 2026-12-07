@@ -50,6 +50,7 @@ mod lag_view;
 mod lane_layout;
 mod loading;
 mod logging;
+mod medley;
 mod midi;
 mod model_check;
 mod module_kits;

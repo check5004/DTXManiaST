@@ -7,7 +7,10 @@
 //! 手元の 124 曲で試したところ、合う所の一致の度合いは 0.76〜1.0、別の曲どうしは 0.2 以下だった（2026-12-06）。
 //!
 //! 見つからない曲（選曲の音が無い、合う所が無い）は、音符のいちばん多い所を見せ場とする。
+//! 見せ場だけでは鳴らない種類の音（タム・ライドなど）は、[`cover`] でほかの所を足して聞かせる。
 
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rustfft::num_complex::Complex;
@@ -341,6 +344,86 @@ pub fn busiest(bar_ms: &[f64], notes: &[(f64, f32)]) -> Option<Bars> {
     Some(Bars { first, count })
 }
 
+/// 聞かせたい音の 1 打
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mark {
+    /// 曲の時刻（ミリ秒）
+    pub ms: f64,
+    /// 音の種類（呼ぶ側で決める。レーン、パート、音のファイルなど）。[`cover`] はこれを網羅するよう選ぶ
+    pub key: u32,
+    /// 重み（[`busiest`] で音符の多い所を選ぶとき）
+    pub weight: f32,
+}
+
+/// 見せ場 `first` で鳴らない種類の音が鳴る所を、`bars` 小節ずつ `more` か所まで足す。
+/// 新しい種類がいちばん多い所、同じなら新しい種類の打数が多い所、同じなら音符の多い所（重みの和）、
+/// 同じなら早い所。もう足しても新しい種類が無ければそこまで。選んだ所どうしは重ならない。
+/// 返すのは `first` を先頭に、足した所は曲の順。`bar_ms` は [`snap`] と同じ
+pub fn cover(bar_ms: &[f64], first: Bars, marks: &[Mark], more: usize, bars: usize) -> Vec<Bars> {
+    let mut out = vec![first];
+    let measures = bar_ms.len().saturating_sub(1);
+    let count = bars.min(measures);
+    if count == 0 {
+        return out;
+    }
+    // 小節ごとの、種類ごとの打数と、重みの和
+    let mut per_bar: Vec<BTreeMap<u32, usize>> = vec![BTreeMap::new(); measures];
+    let mut weight = vec![0.0f32; measures];
+    for m in marks {
+        let b = bar_ms.partition_point(|&t| t <= m.ms).saturating_sub(1);
+        if b < measures {
+            *per_bar[b].entry(m.key).or_default() += 1;
+            weight[b] += m.weight;
+        }
+    }
+    let keys = |b: Bars| -> BTreeMap<u32, usize> {
+        let mut k = BTreeMap::new();
+        for bar in per_bar.iter().skip(b.first).take(b.count) {
+            for (&key, &n) in bar {
+                *k.entry(key).or_default() += n;
+            }
+        }
+        k
+    };
+    let mut heard: BTreeSet<u32> = keys(first).into_keys().collect();
+    for _ in 0..more {
+        let mut best: Option<(Bars, usize, usize, f32)> = None;
+        for s in 0..=measures - count {
+            let b = Bars { first: s, count };
+            if out
+                .iter()
+                .any(|o| s < o.first + o.count && o.first < s + count)
+            {
+                continue;
+            }
+            let (mut fresh, mut hits) = (0, 0);
+            for (k, n) in keys(b) {
+                if !heard.contains(&k) {
+                    fresh += 1;
+                    hits += n;
+                }
+            }
+            if fresh == 0 {
+                continue;
+            }
+            let w: f32 = weight[s..s + count].iter().sum();
+            let better = best.is_none_or(|(_, f, h, bw)| {
+                (fresh, hits).cmp(&(f, h)).then(w.total_cmp(&bw)) == Ordering::Greater
+            });
+            if better {
+                best = Some((b, fresh, hits, w));
+            }
+        }
+        let Some((b, ..)) = best else {
+            break;
+        };
+        heard.extend(keys(b).into_keys());
+        out.push(b);
+    }
+    out[1..].sort_by_key(|b| b.first);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,5 +578,66 @@ mod tests {
         );
         assert_eq!(busiest(&b, &[]), None);
         assert_eq!(Bars { first: 6, count: 8 }.last(), 13);
+    }
+
+    /// 小節 `bars` の、種類 `key` の 4 分の音符
+    fn quarter(bars: std::ops::Range<usize>, key: u32) -> Vec<Mark> {
+        bars.flat_map(|m| {
+            (0..4).map(move |i| Mark {
+                ms: m as f64 * 2000.0 + i as f64 * 500.0,
+                key,
+                weight: 1.0,
+            })
+        })
+        .collect()
+    }
+
+    #[test]
+    fn more_parts_bring_the_sounds_not_heard_yet() {
+        let b = bars(40);
+        // 0: どこにでもある。1: 小節 8〜9 と 30〜31（30〜33 は 2 も）。2: 小節 30〜35。3: 小節 20 に 1 打だけ
+        let mut marks = quarter(0..40, 0);
+        marks.extend(quarter(8..10, 1));
+        marks.extend(quarter(30..32, 1));
+        marks.extend(quarter(30..36, 2));
+        marks.push(Mark {
+            ms: 40_000.0,
+            key: 3,
+            weight: 1.0,
+        });
+        let first = Bars {
+            first: 10,
+            count: 8,
+        };
+        let parts = cover(&b, first, &marks, 2, 4);
+        // 新しい種類が 2 つ（1 と 2）の小節 30〜33、次に 3 のある小節 17〜20 は見せ場と重なるので 18〜21
+        assert_eq!(
+            parts,
+            vec![
+                first,
+                Bars {
+                    first: 18,
+                    count: 4
+                },
+                Bars {
+                    first: 30,
+                    count: 4
+                },
+            ]
+        );
+        // 1 か所だけなら 2 つ入る所
+        assert_eq!(cover(&b, first, &marks, 1, 4)[1].first, 30);
+    }
+
+    #[test]
+    fn nothing_new_means_no_more_parts() {
+        let b = bars(20);
+        let marks = quarter(0..20, 0);
+        let first = Bars { first: 4, count: 8 };
+        assert_eq!(cover(&b, first, &marks, 2, 4), vec![first]);
+        // 短い曲で、足せる所が無い
+        let first = Bars { first: 0, count: 3 };
+        assert_eq!(cover(&bars(3), first, &quarter(0..3, 1), 2, 4), vec![first]);
+        assert_eq!(cover(&[0.0], first, &[], 2, 4), vec![first]);
     }
 }
