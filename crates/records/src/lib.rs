@@ -186,6 +186,16 @@ const MIGRATIONS: &[&str] = &[
         updated_at INTEGER NOT NULL
     );
     ",
+    // 9: 特殊な音の扱いを聞かずに始める曲（読み込みの画面の板で「この曲は次から聞かずに始める」にしたもの）。
+    // 同じ曲の譜面すべてに書く。ここに無い曲は、全体の設定が聞くなら曲を始める前に聞く
+    "
+    CREATE TABLE song_sound_kinds_quiet (
+        -- 譜面のパス
+        path TEXT PRIMARY KEY,
+        -- 変えた時刻（UNIX 秒）
+        updated_at INTEGER NOT NULL
+    );
+    ",
 ];
 
 /// 譜面 1 つの見分け方
@@ -759,6 +769,39 @@ impl Records {
             }
         }
         Ok(())
+    }
+
+    /// この譜面を、特殊な音の扱いを聞かずに始める曲にしているか
+    pub fn song_sound_kinds_quiet(&self, chart_path: &str) -> Result<bool> {
+        let mut q = self
+            .conn
+            .prepare_cached("SELECT 1 FROM song_sound_kinds_quiet WHERE path = ?1")?;
+        q.exists(params![chart_path])
+    }
+
+    /// 曲の譜面 `chart_paths` すべてを、特殊な音の扱いを聞かずに始める曲にする（`quiet` が false なら聞く曲に戻す）
+    pub fn set_song_sound_kinds_quiet(
+        &mut self,
+        chart_paths: &[&str],
+        quiet: bool,
+        at: i64,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for path in chart_paths {
+            if quiet {
+                tx.execute(
+                    "INSERT INTO song_sound_kinds_quiet (path, updated_at) VALUES (?1, ?2)
+                     ON CONFLICT(path) DO UPDATE SET updated_at = excluded.updated_at",
+                    params![path, at],
+                )?;
+            } else {
+                tx.execute(
+                    "DELETE FROM song_sound_kinds_quiet WHERE path = ?1",
+                    params![path],
+                )?;
+            }
+        }
+        tx.commit()
     }
 
     /// 直近 `sessions` 回のプレイと練習の、叩けた音符のずれ（新しい順。すべての譜面）。
@@ -1858,6 +1901,26 @@ mod tests {
         // None にしたら消す
         r.set_song_sound_kinds("a/bas.dtx", None, 300).unwrap();
         assert_eq!(r.song_sound_kinds("a/bas.dtx").unwrap(), None);
+    }
+
+    #[test]
+    fn songs_that_start_without_asking_are_kept_per_chart() {
+        let mut r = Records::open_in_memory().unwrap();
+        assert!(!r.song_sound_kinds_quiet("a/bas.dtx").unwrap());
+        // 同じ曲の譜面すべてに書く（ほかの曲は聞くまま）
+        r.set_song_sound_kinds_quiet(&["a/bas.dtx", "a/mas.dtx"], true, 100)
+            .unwrap();
+        assert!(r.song_sound_kinds_quiet("a/bas.dtx").unwrap());
+        assert!(r.song_sound_kinds_quiet("a/mas.dtx").unwrap());
+        assert!(!r.song_sound_kinds_quiet("b/mas.dtx").unwrap());
+        // 2 回書いても 1 つ
+        r.set_song_sound_kinds_quiet(&["a/bas.dtx"], true, 200)
+            .unwrap();
+        // 聞く曲に戻す
+        r.set_song_sound_kinds_quiet(&["a/bas.dtx", "a/mas.dtx"], false, 300)
+            .unwrap();
+        assert!(!r.song_sound_kinds_quiet("a/bas.dtx").unwrap());
+        assert!(!r.song_sound_kinds_quiet("a/mas.dtx").unwrap());
     }
 
     #[test]
