@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use library::SortKind;
 use crate::audio::{
     AudioOut, Bus, OutputLatency, Sound, click, click_gain, load_sound, load_sound_bytes,
 };
+use crate::drum_mix::Part;
 
 /// 効果音の種類（上流 `CSkin` のシステムサウンド）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -175,6 +177,22 @@ struct SeamlessLoop {
     fresh: bool,
     /// 予定にした回の頭（ホスト時刻、マイクロ秒）。[`Sfx::take_loop_starts`] で取り出す
     starts: Vec<i64>,
+    /// 回ごとに譜面の音で鳴らすドラム（ドラムのミキサーの試聴）。あれば、くり返す音は BGM のパートの音量で鳴らす
+    drums: Option<Arc<[LoopHit]>>,
+}
+
+/// くり返しの回ごとに譜面の音で鳴らす 1 打（ドラムのミキサーの試聴）。パートの音量がすぐ効くよう、
+/// くり返す音にまとめず 1 打ずつ出力へ渡す
+#[derive(Clone)]
+pub struct LoopHit {
+    /// くり返しの頭からのミリ秒
+    pub at_ms: f64,
+    pub sound: Sound,
+    pub gain: f32,
+    pub pan: f32,
+    /// 鳴らす長さ（ハイハットを閉じて止めるなど）
+    pub len_ms: Option<f64>,
+    pub part: Part,
 }
 
 /// くり返し流している区間の音
@@ -382,6 +400,16 @@ impl Sfx {
 
     /// 音 `sound` をすき間なくくり返す（前にくり返していた音とプレビューは止める）。曲の音の系統の音量で鳴る
     pub fn play_loop(&mut self, sound: Sound) {
+        self.start_loop(sound, None);
+    }
+
+    /// BGM `bgm` をすき間なくくり返し、回ごとにドラム `drums`（叩いた音の系統）を譜面の音で鳴らす。
+    /// BGM とドラムには、パートごとの音量（[`crate::audio::set_part_gains`]）がすぐ効く
+    pub fn play_mix_loop(&mut self, bgm: Sound, drums: Arc<[LoopHit]>) {
+        self.start_loop(bgm, Some(drums));
+    }
+
+    fn start_loop(&mut self, sound: Sound, drums: Option<Arc<[LoopHit]>>) {
         self.stop_loop();
         self.preview(None);
         let (Some(rate), Some(now)) = (self.rate(), self.out_now_ms()) else {
@@ -397,6 +425,7 @@ impl Sfx {
             next: now + LOOP_LEAD_MS,
             fresh: true,
             starts: Vec::new(),
+            drums,
         });
         self.queue_loop();
     }
@@ -428,10 +457,17 @@ impl Sfx {
             return;
         };
         // くり返しのつなぎ目は音がつながるように作ってあるので、フェードは鳴らし始めだけ
-        if std::mem::take(&mut l.fresh) {
-            out.play_at_fading_in(&l.sound, l.next, 1.0, LOOP_TAG, Bus::Song);
-        } else {
-            out.play_at_tagged(&l.sound, l.next, 1.0, LOOP_TAG, Bus::Song);
+        let fresh = std::mem::take(&mut l.fresh);
+        match &l.drums {
+            Some(drums) => {
+                out.play_at_part(&l.sound, l.next, (LOOP_TAG, Bus::Song, Part::Bgm), fresh);
+                for h in drums.iter() {
+                    let route = (Bus::Hits, LOOP_TAG, h.part);
+                    out.play_chip(&h.sound, l.next + h.at_ms, h.len_ms, (h.gain, h.pan), route);
+                }
+            }
+            None if fresh => out.play_at_fading_in(&l.sound, l.next, 1.0, LOOP_TAG, Bus::Song),
+            None => out.play_at_tagged(&l.sound, l.next, 1.0, LOOP_TAG, Bus::Song),
         }
         l.starts
             .push(host_now + ((l.next - out_now) * 1000.0).round() as i64);

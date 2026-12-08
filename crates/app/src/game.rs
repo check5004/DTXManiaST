@@ -869,6 +869,8 @@ impl Play {
         // ドラムのレーンに無い音（スプラッシュ・クラップなど）。自動にした種類の音符は判定から外し、
         // 自動で叩くレーンと同じく時刻どおりに鳴らす
         let all_kinds = chart.sound_kinds(&notes);
+        // 音符の音ごとのパート（ドラムの音のバランス）。分ける前の全部の音符で決める
+        let note_parts = crate::drum_mix::note_parts(&notes, &all_kinds);
         // 特殊な音の追加レーン（譜面が決めていて、それを使う設定ならそちら）。基礎練習には特殊な音が無い
         let chart_extra_lanes = chart.extra_lanes();
         let extra_lanes = if drill.is_some() {
@@ -911,6 +913,7 @@ impl Play {
             None => last_chip_ms + 2000.0,
         };
         let mut chart_sounds = ChartSounds::mixed(&chart, &tempo, rules.auto_mix);
+        chart_sounds.set_parts(&note_parts);
         let kind_source = all_notes.map(|notes| KindSource {
             notes,
             kinds: all_kinds,
@@ -1012,6 +1015,37 @@ impl Play {
             }
             None => HashMap::new(),
         };
+        // パートの大きさをそろえる（基礎練習の音は作った音なのでそろえない）
+        let part_gains = match &audio {
+            Some(a) if rules.auto_mix.even_parts && drill.is_none() => {
+                let (gains, measured) = crate::drum_mix::even_out(
+                    &note_parts,
+                    &sounds,
+                    |w| chart_sounds.gain_pan(w).0,
+                    a.rate(),
+                );
+                log::info!(
+                    "drum parts evened out: {}",
+                    measured
+                        .iter()
+                        .map(|m| format!(
+                            "{:?} {:.1} LU → {:+.1} dB",
+                            m.part,
+                            m.loudness_db,
+                            20.0 * gains[m.part.index()].log10()
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                gains
+            }
+            _ => crate::drum_mix::FLAT,
+        };
+        if rules.auto_mix.faders != crate::drum_mix::UNITY {
+            log::info!("drum mix faders: {:?}", rules.auto_mix.faders);
+        }
+        let part_gains = crate::drum_mix::gains(&part_gains, &rules.auto_mix.faders);
+        crate::audio::set_part_gains(&part_gains);
         let mut section_audio = Vec::new();
         // 練習でなければ、自動で鳴らす音（BGM・効果音など）は時刻が近づいたものから出力に渡す（`lay_auto`）。
         // 練習は区間の自動で鳴らす音を 1 本にまとめ、周の速度に伸ばして鳴らす（めぐるやり方は所ごとに）
@@ -1024,8 +1058,10 @@ impl Play {
             let first = p.speed();
             // 1 周目の音はすぐ作り、ほかの所の音は別のスレッドで作る（次の所へ移るときに、できるまで待つ）
             let first_ms = p.times().run_up_ms;
+            // 区間の音は 1 本にまとめるので、パートの音量はまとめる前にかける
+            let voices = crate::drum_mix::scaled(&chart_sounds.auto, &part_gains);
             for (from, to) in audio_ranges(&tempo, &p.audio_sections()) {
-                let mix = mix_bgm(&chart_sounds.auto, &sounds, a.rate(), from, to);
+                let mix = mix_bgm(&voices, &sounds, a.rate(), from, to);
                 let make = if (from..to).contains(&first_ms) {
                     SectionAudio::new
                 } else {
@@ -1322,7 +1358,8 @@ impl Play {
                     }
                     if let Some(s) = self.sounds.get(&n.wav) {
                         let (gain, pan) = self.chart_sounds.gain_pan(n.wav);
-                        a.play_chip(s, n.ms, None, (gain, pan), (Bus::Song, hat_tag(hat)));
+                        let part = self.chart_sounds.part_of(n.wav, n.lane);
+                        a.play_chip(s, n.ms, None, (gain, pan), (Bus::Song, hat_tag(hat), part));
                     }
                 }
             }
@@ -1357,7 +1394,7 @@ impl Play {
                 a.stop_at(HH_TAG, v.ms);
             }
             if let Some(s) = self.sounds.get(&v.wav) {
-                let route = (Bus::Song, hat_tag(v.hat));
+                let route = (Bus::Song, hat_tag(v.hat), v.part);
                 a.play_chip(s, v.ms, v.len_ms, (v.gain, v.pan), route);
             }
         }
@@ -1775,7 +1812,7 @@ impl Play {
                 let len =
                     (s.frames() as f64 / rate * 1000.0).min(v.len_ms.unwrap_or(f64::INFINITY));
                 if v.ms + len > to {
-                    let route = (Bus::Song, hat_tag(v.hat));
+                    let route = (Bus::Song, hat_tag(v.hat), v.part);
                     a.play_chip(s, v.ms, v.len_ms, (v.gain, v.pan), route);
                 }
             }
@@ -1857,7 +1894,8 @@ impl Play {
                     && let (Some(a), Some(s)) = (self.audio.as_mut(), self.sounds.get(&note.wav))
                 {
                     let (gain, pan) = self.chart_sounds.gain_pan(note.wav);
-                    a.play_hit(s, (gain, pan), hat_tag(Hat::of_lane(lane)), None);
+                    let part = self.chart_sounds.part_of(note.wav, lane);
+                    a.play_hit(s, (gain, pan), (hat_tag(Hat::of_lane(lane)), part), None);
                 }
                 let rim = self.is_rim_note(note);
                 let extra = self.note_extra(e.note);
@@ -1933,7 +1971,8 @@ impl Play {
                 let by_touch = level.is_some() && crate::touch::by_touch();
                 let (gain, pan) = self.chart_sounds.hit_gain_pan(wav, by_touch);
                 let gain = gain * level.unwrap_or(1.0);
-                a.play_chip(s, at, None, (gain, pan), (Bus::Hits, tag));
+                let part = self.chart_sounds.part_of(wav, sound_lane);
+                a.play_chip(s, at, None, (gain, pan), (Bus::Hits, tag, part));
             }
         }
     }
@@ -2326,7 +2365,9 @@ impl Play {
                     // 強さが届く入力なら、いつもの強さで譜面どおり、強く叩けば大きく（キーボードは譜面どおり）
                     let by_touch = level.is_some() && crate::touch::by_touch();
                     let (gain, pan) = self.chart_sounds.hit_gain_pan(w, by_touch);
-                    a.play_hit(s, (gain * level.unwrap_or(1.0), pan), tag, timing.take());
+                    let part = self.chart_sounds.part_of(w, sound_lane);
+                    let gain = gain * level.unwrap_or(1.0);
+                    a.play_hit(s, (gain, pan), (tag, part), timing.take());
                 }
             }
         }
@@ -4319,6 +4360,7 @@ mod tests {
                 auto_mix: AutoMix {
                     bgm: false,
                     shift_ms: 30.0,
+                    ..AutoMix::default()
                 },
                 ..Default::default()
             },

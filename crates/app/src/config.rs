@@ -140,6 +140,9 @@ pub struct Config {
     /// 前回終えたときのウィンドウの位置と大きさ（全画面やボーダーレスなら、その前のウィンドウの）。次に起動したときに使う
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<Placement>,
+    /// ドラムの音のバランスの全曲のつまみ（パートの名前 → %。[`crate::drum_mix::Part::key`]）。100 のパートは書かない
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub drum_mix: BTreeMap<String, u8>,
     /// 設定の表（[`crate::settings`]）の項目の値（config.toml の `[settings]`）。書いていないものは既定
     #[serde(skip_serializing_if = "Values::is_empty")]
     pub settings: Values,
@@ -253,6 +256,7 @@ impl Default for Config {
             window: None,
             import_offered: false,
             developer: false,
+            drum_mix: BTreeMap::new(),
             settings: Values::default(),
         }
     }
@@ -323,6 +327,26 @@ impl Config {
         self.show_lag_time = nx.show_lag_time.unwrap_or(0);
         self.show_lag_time_color = u8::from(nx.lag_color_swapped);
         self.show_lag_hit_count = nx.show_lag_hit_count;
+    }
+
+    /// ドラムの音のバランスの全曲のつまみ
+    pub fn drum_faders(&self) -> crate::drum_mix::Faders {
+        let mut out = crate::drum_mix::UNITY;
+        for (key, &v) in &self.drum_mix {
+            if let Some(p) = crate::drum_mix::Part::from_key(key) {
+                out[p.index()] = v.min(crate::drum_mix::FADER_MAX);
+            }
+        }
+        out
+    }
+
+    /// ドラムの音のバランスの全曲のつまみを変える（100 のパートは書かない）
+    pub fn set_drum_faders(&mut self, faders: &crate::drum_mix::Faders) {
+        self.drum_mix = crate::drum_mix::Part::ALL
+            .iter()
+            .filter(|p| faders[p.index()] != 100)
+            .map(|p| (p.key().to_owned(), faders[p.index()]))
+            .collect();
     }
 
     /// 機器ごとのいつもの強さ（機器の名前 → パッドの名前 → 強さ。[`crate::touch`]）

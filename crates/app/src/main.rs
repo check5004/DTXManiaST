@@ -33,6 +33,7 @@ mod drill;
 mod drill_hud;
 mod drill_menu;
 mod drop_view;
+mod drum_mix;
 mod editor;
 mod fonts;
 mod frames;
@@ -54,6 +55,8 @@ mod loading;
 mod logging;
 mod medley;
 mod midi;
+mod mix_demo;
+mod mixer_view;
 mod model_check;
 mod module_kits;
 mod module_link;
@@ -133,6 +136,7 @@ use crate::kind_board::{BoardInput, BoardResult};
 use crate::lag_view::LagResult;
 use crate::loading::{Job, Loading};
 use crate::midi::MidiIn;
+use crate::mixer_view::MixerInput;
 use crate::pad_guard::PadGuard;
 use crate::play_view::PlayView;
 use crate::practice::{PracticeOptions, PracticeSetup};
@@ -544,6 +548,10 @@ struct App {
     song_chokes: bool,
     /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている
     song_quiet: bool,
+    /// 選んでいる曲のドラムの音のバランスを、この曲だけ変えている（簡易設定の行）
+    song_mixed: bool,
+    /// ドラムの音のバランスの画面（簡易設定か設定の画面の上に重ねる）
+    mixer: Option<Box<mixer_view::MixerView>>,
     /// 最後に LC を叩いた時刻（間違えて始めた曲から 2 回で戻る）
     last_lc_us: Option<i64>,
     /// 場面（画面と、重ねている練習メニュー・板）が変わった直後は、パッドと Esc を少しのあいだ受け付けない
@@ -885,6 +893,8 @@ impl App {
             song_places: None,
             song_chokes: false,
             song_quiet: false,
+            song_mixed: false,
+            mixer: None,
             last_lc_us: None,
             gate: InputGate::new(Instant::now()),
             guard: PadGuard::default(),
@@ -1866,6 +1876,8 @@ impl App {
     /// （そのときは譜面が決めた追加レーンより強い）
     fn song_rules(&self, path: &std::path::Path) -> Rules {
         let mut rules = self.rules();
+        rules.auto_mix.faders =
+            drum_mix::with_song(&rules.auto_mix.faders, &self.history.song_mix(path));
         let song = self.history.song_sound_kinds(path);
         if !song.is_empty() {
             let places =
@@ -1924,6 +1936,8 @@ impl App {
             auto_mix: AutoMix {
                 bgm: v.flag(settings::BGM_SOUND),
                 shift_ms: v.number(settings::BGM_ADJUST) as f64,
+                even_parts: v.flag(settings::EVEN_PARTS),
+                faders: self.config.drum_faders(),
             },
             metronome: v.flag(settings::METRONOME),
             retake: true,
@@ -2159,7 +2173,7 @@ impl App {
                 self.menu_spots = Some((path.clone(), menu.spots().to_vec()));
                 self.menu = Some(Box::new(menu));
                 self.sfx.preview(None);
-                let auto = self.rules().auto_mix;
+                let auto = self.song_rules(&path).auto_mix;
                 self.section_audio.prepare(&path, self.sfx.rate(), auto);
             }
             Err(e) => {
@@ -2332,9 +2346,11 @@ impl App {
             )
         })?;
         let recorded = replay::RecordedRules::parse(&rec.settings);
+        let path = PathBuf::from(&rec.chart_path);
         let mut rules = self.rules();
         recorded.apply(&mut rules);
-        let path = PathBuf::from(&rec.chart_path);
+        // 音の鳴らし方は今の設定（ドラムの音のバランスはこの曲のもの）
+        rules.auto_mix.faders = self.song_rules(&path).auto_mix.faders;
         let play = Play::load_replay(&path, &rules, &rec)?;
         Ok((play, replay_view::when_label(rec.entry.started_at)))
     }
@@ -2574,6 +2590,13 @@ impl App {
         }
         self.pump_kit_demo();
         self.pump_pad_mute();
+        // ドラムの音のバランスの画面は、選曲（簡易設定）か設定の画面の上だけ
+        if self.mixer.is_some() && !matches!(self.screen, Screen::Select | Screen::Config(..)) {
+            self.close_mixer();
+        }
+        if let Some(m) = &mut self.mixer {
+            m.update(&mut self.sfx);
+        }
         // つないでいる音源の機種が分かった・変わったら、この曲のキットをその機種のものに読み直す
         let kit_for = self.kits.model().map(|m| m.key);
         if let Some(t) = &mut self.timing
@@ -3242,6 +3265,7 @@ impl App {
         info.song_places = self.song_places;
         info.song_chokes = self.song_chokes;
         info.song_quiet = self.song_quiet;
+        info.song_mixed = self.song_mixed;
         info.timing = self.timing.as_ref().map(SongTiming::info);
         if let Screen::Play(p, _) = &self.screen {
             info.play = Some(play_pos(p));
@@ -3372,6 +3396,9 @@ impl App {
         self.song_quiet = chart
             .as_deref()
             .is_some_and(|p| self.history.song_sound_kinds_quiet(p));
+        self.song_mixed = chart
+            .as_deref()
+            .is_some_and(|p| self.history.song_mix(p) != [0; drum_mix::PARTS]);
         // 起動したあとで音源をつないでいれば、ここで見つけてキットの名前を読む
         self.kits.check();
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Quick)));
@@ -3742,8 +3769,72 @@ impl App {
     }
 
     /// 設定の画面の動かす項目
+    /// ドラムの音のバランスの画面を開く。簡易設定からならこの曲、設定の画面からなら全曲を変える。
+    /// 選曲で曲を選んでいれば、その曲を流しながら整える
+    fn open_mixer(&mut self) {
+        let scope = if self.quick.is_some() {
+            mixer_view::Scope::Song
+        } else {
+            mixer_view::Scope::All
+        };
+        let path = self.songs.selected_chart();
+        let charts = path
+            .as_deref()
+            .map_or_else(Vec::new, |p| self.songs.song_charts(p));
+        let song = path
+            .as_deref()
+            .map_or([0; drum_mix::PARTS], |p| self.history.song_mix(p));
+        let auto = path
+            .as_deref()
+            .map_or_else(|| self.rules().auto_mix, |p| self.song_rules(p).auto_mix);
+        let preview = self.view.preview_path(&self.songs);
+        self.sfx.preview(None);
+        self.mixer = Some(Box::new(mixer_view::MixerView::open(
+            path,
+            charts,
+            scope,
+            self.config.drum_faders(),
+            song,
+            self.sfx.rate(),
+            preview,
+            auto,
+        )));
+    }
+
+    /// ドラムの音のバランスの画面の操作
+    fn mixer_input(&mut self, input: MixerInput) {
+        let Some(m) = &mut self.mixer else {
+            return;
+        };
+        let (back, se) = m.input(input);
+        if let Some(se) = se {
+            self.sfx.play(se);
+        }
+        if back {
+            self.close_mixer();
+        }
+    }
+
+    /// ドラムの音のバランスの画面を閉じ、変えた値を残す（簡易設定か設定の画面に戻る）
+    fn close_mixer(&mut self) {
+        let Some(m) = self.mixer.take() else {
+            return;
+        };
+        let r = m.close(&mut self.sfx);
+        if let Some(all) = r.all {
+            self.config.set_drum_faders(&all);
+            self.config.save();
+        }
+        if let Some((charts, song)) = r.song {
+            self.history.set_song_mix(&charts, &song);
+            self.song_mixed = song != [0; drum_mix::PARTS];
+        }
+        // 演奏中に変えた値は使わない（曲を読み込むときに決める）ので、ほかに残すものは無い
+    }
+
     fn config_run(&mut self, id: ItemId) {
         match id {
+            ItemId::DrumMix => self.open_mixer(),
             ItemId::AddSongDir => {
                 if let Some(dir) = ui::pick_folder(t("Choose a Song Folder", "曲のフォルダを選ぶ"))
                 {
@@ -3976,6 +4067,20 @@ impl App {
         }
         if self.checking() {
             self.on_check_key(code);
+            return;
+        }
+        if self.mixer.is_some() {
+            let input = match code {
+                KeyCode::ArrowUp => MixerInput::Up,
+                KeyCode::ArrowDown => MixerInput::Down,
+                KeyCode::ArrowLeft => MixerInput::Left,
+                KeyCode::ArrowRight => MixerInput::Right,
+                KeyCode::Tab => MixerInput::Switch,
+                KeyCode::Delete => MixerInput::Reset,
+                KeyCode::Escape | KeyCode::Backspace => MixerInput::Back,
+                _ => return,
+            };
+            self.mixer_input(input);
             return;
         }
         let at = host_us();
@@ -4683,6 +4788,20 @@ impl App {
             return;
         }
         self.guard.clear();
+        // ドラムの音のバランスの画面（足のパッドは使わない）
+        if self.mixer.is_some() {
+            let input = match lane {
+                DrumLane::HT => MixerInput::Up,
+                DrumLane::LT => MixerInput::Down,
+                DrumLane::SD => MixerInput::Left,
+                DrumLane::FT => MixerInput::Right,
+                DrumLane::CY | DrumLane::RD => MixerInput::Switch,
+                DrumLane::LC => MixerInput::Back,
+                _ => return,
+            };
+            self.mixer_input(input);
+            return;
+        }
         if self.quick.is_some() && matches!(self.screen, Screen::Select | Screen::Play(..)) {
             // 設定の画面と同じパッドの役目
             let input = match lane {
@@ -5379,6 +5498,9 @@ impl App {
                 info.check = self.model_check.as_ref();
                 let rows = config_view::rows(view.page(), &info);
                 view.draw(&c, &mut self.gfx, &rows, &info);
+                if let Some(m) = &self.mixer {
+                    m.draw(&c, &mut self.gfx);
+                }
                 if let Some(m) = &self.message {
                     ui::message_overlay(&ctx, m);
                 }
@@ -5437,10 +5559,15 @@ impl App {
                     info.song_places = self.song_places;
                     info.song_chokes = self.song_chokes;
                     info.song_quiet = self.song_quiet;
+                    info.song_mixed = self.song_mixed;
                     info.timing = self.timing.as_ref().map(SongTiming::info);
                     info.kit = kit_info;
                     let rows = config_view::rows(q.page(), &info);
-                    q.draw_panel(&c, &mut self.gfx, &rows, &info);
+                    if let Some(m) = &self.mixer {
+                        m.draw(&c, &mut self.gfx);
+                    } else {
+                        q.draw_panel(&c, &mut self.gfx, &rows, &info);
+                    }
                 }
                 if let Some(m) = &self.message {
                     ui::message_overlay(&ctx, m);
@@ -5592,6 +5719,7 @@ fn config_info<'a>(
         song_places: None,
         song_chokes: false,
         song_quiet: false,
+        song_mixed: false,
     }
 }
 

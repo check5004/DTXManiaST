@@ -267,6 +267,8 @@ pub enum ItemId {
     Lanes,
     /// 音量ミキサーへ
     Mixer,
+    /// ドラムの音のバランス（パートごとのつまみ）の画面へ。簡易設定ならこの曲、設定の画面なら全曲
+    DrumMix,
     /// 順に叩いて割り当てる
     AssignAll,
     Lane(DrumLane),
@@ -1152,6 +1154,8 @@ pub struct ConfigInfo<'a> {
     pub song_chokes: bool,
     /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている（読み込みの画面の板で決めたもの）
     pub song_quiet: bool,
+    /// 選んでいる曲のドラムの音のバランスを、この曲だけ変えている
+    pub song_mixed: bool,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1714,6 +1718,22 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 if let Some(k) = &info.kit {
                     r.push(kit_row(k));
                 }
+                r.push(action(
+                    ItemId::DrumMix,
+                    t("Drum Mix", "ドラムの音のバランス"),
+                    if info.song_mixed {
+                        t("Set for This Song", "この曲で調整")
+                    } else {
+                        t("Same as All Songs", "全曲と同じ")
+                    }
+                    .to_owned(),
+                    t(
+                        "Adjust how loud each part (BGM, hi-hat, snare…) plays in this song while it plays.\nThe change is used the next time you play this song, on every difficulty.",
+                        "この曲の音を流しながら、パート（BGM・ハイハット・スネア…）ごとの大きさを整えます。\n変えた値は、この曲を次に遊ぶときに使います（難易度はまとめて）。",
+                    )
+                    .to_owned(),
+                    None,
+                ));
                 r.push(heading(" "));
             }
             r.extend(favorites(c));
@@ -1870,6 +1890,26 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at(t("Playback", "鳴らす音"))
                 .push(value_row(Setting::HitSound, c));
             s.table(Group::Sound, v);
+            // ドラムの音のバランスの画面へ（「パートの大きさをそろえる」の上）
+            let changed = c.drum_faders().iter().filter(|&&f| f != 100).count();
+            s.at(t("Drum Mix", "ドラムの音のバランス")).insert(
+                0,
+                action(
+                    ItemId::DrumMix,
+                    t("Part Levels", "パートごとの大きさ"),
+                    if changed == 0 {
+                        t("As Is", "そのまま").to_owned()
+                    } else {
+                        tf!("{changed} Changed", "{changed} パートを変更")
+                    },
+                    t(
+                        "Adjust how loud each part (BGM, hi-hat, snare…) plays, for every song. If a song is picked in song select, it plays while you adjust.\nTo change one song only, use Drum Mix in the quick settings (RD) in song select.",
+                        "パート（BGM・ハイハット・スネア…）ごとの大きさを、全部の曲について整えます。選曲で曲を選んでいれば、その曲を流しながら整えられます。\n1 曲だけ変えるときは、選曲の簡易設定（RD）の「ドラムの音のバランス」から。",
+                    )
+                    .to_owned(),
+                    None,
+                ),
+            );
         }
         Page::Mixer => s.at("").extend(volume_rows(c)),
         Page::SongSounds => {
@@ -5194,6 +5234,7 @@ mod tests {
             song_places: None,
             song_chokes: false,
             song_quiet: false,
+            song_mixed: false,
             kinds: BTreeMap::new(),
             all_kinds: Vec::new(),
             extras: Default::default(),
@@ -6511,10 +6552,13 @@ mod tests {
         let mut info = info(&config);
         let fav = ids(&rows(Page::Cat(Cat::Fav), &info));
         let quick = ids(&rows(Page::Quick, &info));
-        // 区間練習が一番上（開いたときに選んでいる）、その下に記録
-        assert_eq!(quick[..2], [ItemId::PracticeSong, ItemId::SongRecords]);
-        assert_eq!(quick[2..fav.len() + 2], fav[..]);
-        assert_eq!(quick[fav.len() + 2..], [ItemId::AllSettings]);
+        // 区間練習が一番上（開いたときに選んでいる）、その下に記録とこの曲の音のバランス
+        assert_eq!(
+            quick[..3],
+            [ItemId::PracticeSong, ItemId::SongRecords, ItemId::DrumMix]
+        );
+        assert_eq!(quick[3..fav.len() + 3], fav[..]);
+        assert_eq!(quick[fav.len() + 3..], [ItemId::AllSettings]);
         let list = rows(Page::Quick, &info);
         let mut v = ConfigView::panel(Page::Quick);
         assert_eq!(
