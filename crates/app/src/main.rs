@@ -19,6 +19,7 @@ mod audio;
 mod awake;
 mod backup;
 mod band;
+mod bell_look;
 mod capture;
 mod chart_picture;
 mod chart_sound;
@@ -74,6 +75,7 @@ mod replay_view;
 mod result_drill;
 mod result_training;
 mod result_view;
+mod ride_bell;
 mod rim_look;
 mod section_sound;
 mod select;
@@ -1924,6 +1926,7 @@ impl App {
                 cross_rim_ok: v.flag(settings::CROSS_RIM_OK),
             },
             choke: game::ChokeMode::from_choice(v.choice(settings::CHOKE)),
+            ride_bell: bell_look::BellLook::from_choice(v.choice(settings::RIDE_BELL)).shows(),
         }
     }
 

@@ -1,0 +1,12 @@
+{
+  "title": "ライドのベル",
+  "notes": [
+    { "ms": 2000, "lane": "RD", "measure": 1, "pos": "0" },
+    { "ms": 2500, "lane": "RD", "measure": 1, "pos": "1/4" },
+    { "ms": 3000, "lane": "RD", "measure": 1, "pos": "1/2" },
+    { "ms": 3500, "lane": "RD", "measure": 1, "pos": "3/4" },
+    { "ms": 4000, "lane": "RD", "measure": 2, "pos": "0" }
+  ],
+  "ride_bells": ["0B", "0C"],
+  "ride_bell_named": ["0B", "0C"]
+}
