@@ -754,6 +754,11 @@ pub const CHART_DYNAMICS: &str = "chart_dynamics";
 
 const HIT_DYNAMICS_SECTION: Tr = tr("Hit Dynamics", "叩く強さ");
 
+/// ドラムのパートの大きさをそろえる（[`crate::drum_mix::even_out`]）
+pub const EVEN_PARTS: &str = "even_parts";
+
+const DRUM_MIX_SECTION: Tr = tr("Drum Mix", "ドラムの音のバランス");
+
 const HIT_DYNAMICS_CHOICES: &[Choice] = &[
     Choice {
         key: "off",
@@ -1718,6 +1723,18 @@ pub const ALL: &[Def] = &[
         desc: tr(
             "Many charts play the same sound quieter for ghost notes and soft hits.\nBy Velocity: on devices that send velocity, those notes play at the sound's normal volume and your hit sets how loud they are. As Charted: they stay quieter as the chart sets them. The keyboard and auto lanes always play as charted.",
             "譜面には、同じ音を小さい音量で鳴らす音符（ゴーストや弱い打ち）がよくあります。\n叩いた強さで: 強さが届く機器では、その音符もその音のふつうの大きさにして、大きさは叩いた強さで決めます。譜面のまま: 譜面どおり小さく鳴らします。キーボードと自動で叩くレーンは、いつも譜面どおりです。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: EVEN_PARTS,
+        group: Group::Sound,
+        section: DRUM_MIX_SECTION,
+        name: tr("Balance Drum Parts", "パートの大きさをそろえる"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "When a song loads, measures how loud each drum part (hi-hat, cymbals, toms and so on) is and brings them closer to a typical balance. The snare and bass drum stay as the song has them, so the balance with the BGM doesn't change.\nWhen OFF, the drums play at the chart's own volumes.",
+            "曲を読み込むときに、ハイハット・シンバル・タムなどパートごとに音の大きさを測り、よくある釣り合いに近づけます。スネアとバスドラムは曲のままなので、BGM との釣り合いは変わりません。\nOFF にすると、譜面どおりの大きさで鳴らします。",
         ),
         in_play: false,
     },

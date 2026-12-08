@@ -196,6 +196,17 @@ const MIGRATIONS: &[&str] = &[
         updated_at INTEGER NOT NULL
     );
     ",
+    // 10: 曲ごとのドラムの音のバランス（ミキサーの「この曲」。全曲の値からの差）。同じ曲の譜面すべてに同じ値を書く
+    "
+    CREATE TABLE song_mix (
+        -- 譜面のパス
+        path TEXT PRIMARY KEY,
+        -- パートごとの差（'hh=-3,rd=2.5' など、dB。読み方はアプリが決める）
+        gains TEXT NOT NULL,
+        -- 変えた時刻（UNIX 秒）
+        updated_at INTEGER NOT NULL
+    );
+    ",
 ];
 
 /// 譜面 1 つの見分け方
@@ -769,6 +780,44 @@ impl Records {
             }
         }
         Ok(())
+    }
+
+    /// この譜面のドラムの音のバランス（全曲の値からの差。決めていなければ None）
+    pub fn song_mix(&self, chart_path: &str) -> Result<Option<String>> {
+        let mut q = self
+            .conn
+            .prepare_cached("SELECT gains FROM song_mix WHERE path = ?1")?;
+        let mut rows = q.query(params![chart_path])?;
+        match rows.next()? {
+            Some(row) => row.get(0).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// 曲の譜面 `chart_paths` すべてに、ドラムの音のバランスを残す。None なら消す（全曲の値に戻す）
+    pub fn set_song_mix(
+        &mut self,
+        chart_paths: &[&str],
+        gains: Option<&str>,
+        at: i64,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for path in chart_paths {
+            match gains {
+                None => {
+                    tx.execute("DELETE FROM song_mix WHERE path = ?1", params![path])?;
+                }
+                Some(gains) => {
+                    tx.execute(
+                        "INSERT INTO song_mix (path, gains, updated_at) VALUES (?1, ?2, ?3)
+                         ON CONFLICT(path) DO UPDATE SET
+                             gains = excluded.gains, updated_at = excluded.updated_at",
+                        params![path, gains, at],
+                    )?;
+                }
+            }
+        }
+        tx.commit()
     }
 
     /// この譜面を、特殊な音の扱いを聞かずに始める曲にしているか
@@ -1879,6 +1928,22 @@ mod tests {
             .unwrap();
         assert_eq!(r.song_kit("a/bas.dtx", "roland-v51").unwrap(), None);
         assert_eq!(r.song_kit("a/mas.dtx", "roland-v51").unwrap(), Some(200));
+    }
+
+    #[test]
+    fn song_mix_is_kept_for_every_chart_of_the_song() {
+        let mut r = Records::open_in_memory().unwrap();
+        assert_eq!(r.song_mix("a/bas.dtx").unwrap(), None);
+        r.set_song_mix(&["a/bas.dtx", "a/mas.dtx"], Some("hh=-3"), 100)
+            .unwrap();
+        assert_eq!(r.song_mix("a/mas.dtx").unwrap().as_deref(), Some("hh=-3"));
+        r.set_song_mix(&["a/bas.dtx", "a/mas.dtx"], Some("rd=2.5"), 200)
+            .unwrap();
+        assert_eq!(r.song_mix("a/bas.dtx").unwrap().as_deref(), Some("rd=2.5"));
+        assert_eq!(r.song_mix("b/bas.dtx").unwrap(), None);
+        r.set_song_mix(&["a/bas.dtx", "a/mas.dtx"], None, 300)
+            .unwrap();
+        assert_eq!(r.song_mix("a/mas.dtx").unwrap(), None);
     }
 
     #[test]

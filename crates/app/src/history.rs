@@ -305,6 +305,38 @@ impl History {
         }
     }
 
+    /// この譜面のドラムの音のバランス（全曲のつまみからの差。決めていないか、記録が読めなければ差なし）
+    pub fn song_mix(&self, path: &Path) -> [i16; crate::drum_mix::PARTS] {
+        let Some(records) = self.records.as_ref() else {
+            return [0; crate::drum_mix::PARTS];
+        };
+        records
+            .song_mix(&path.to_string_lossy())
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .ok()
+            .flatten()
+            .map(|s| crate::drum_mix::decode_song(&s))
+            .unwrap_or([0; crate::drum_mix::PARTS])
+    }
+
+    /// 曲の譜面 `charts`（難易度すべて）に、ドラムの音のバランスの差を残す（差が無ければ消す）
+    pub fn set_song_mix(&mut self, charts: &[PathBuf], song: &[i16; crate::drum_mix::PARTS]) {
+        let Some(records) = self.records.as_mut() else {
+            log::warn!("records are off: this song's drum mix is not kept");
+            return;
+        };
+        let paths: Vec<String> = charts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let text = crate::drum_mix::encode_song(song);
+        let gains = (!text.is_empty()).then_some(text.as_str());
+        if let Err(e) = records.set_song_mix(&refs, gains, unix_now()) {
+            log::warn!("cannot save this song's drum mix: {e}");
+        }
+    }
+
     /// この曲を、特殊な音の扱いを聞かずに始める曲にしているか（記録が読めなければ聞く）
     pub fn song_sound_kinds_quiet(&self, path: &Path) -> bool {
         let Some(records) = self.records.as_ref() else {

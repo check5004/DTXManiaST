@@ -16,6 +16,7 @@ use engine::practice::{Section, SectionTimes};
 
 use crate::audio::Sound;
 use crate::chart_sound::{AutoMix, AutoVoice, ChartSounds};
+use crate::drum_mix;
 use crate::game::load_sounds;
 use crate::loading::Job;
 use crate::practice_menu;
@@ -51,7 +52,9 @@ impl SongSounds {
         let chart = dtx::load(&bytes);
         let tempo = TempoMap::build(&chart);
         let notes = tempo.drum_notes(&chart);
+        let note_parts = drum_mix::note_parts(&notes, &chart.sound_kinds(&notes));
         let mut chart_sounds = ChartSounds::mixed(&chart, &tempo, auto);
+        chart_sounds.set_parts(&note_parts);
         chart_sounds.add_auto_notes(notes.iter().map(|n| (n.ms, n.wav, n.lane)));
         chart_sounds.mute_hats();
         let sounds = load_sounds(
@@ -60,8 +63,16 @@ impl SongSounds {
             path.parent().unwrap_or(Path::new(".")),
             rate,
         );
+        // 練習と同じく、パートの大きさをそろえ、ドラムの音のバランスのつまみをかけてから 1 本にまとめる
+        let level = if auto.even_parts {
+            let volume = |w| chart_sounds.gain_pan(w).0;
+            drum_mix::even_out(&note_parts, &sounds, volume, rate).0
+        } else {
+            drum_mix::FLAT
+        };
+        let gains = drum_mix::gains(&level, &auto.faders);
         Ok(Self {
-            voices: chart_sounds.auto,
+            voices: drum_mix::scaled(&chart_sounds.auto, &gains),
             sounds,
             tempo,
             rate,
