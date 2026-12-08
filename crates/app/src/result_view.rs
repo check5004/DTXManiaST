@@ -167,6 +167,8 @@ pub struct ResultView {
     sounds: Vec<(Duration, Se)>,
     /// 記録を更新した結果を画像で残すことを、もう頼んだ
     captured: bool,
+    /// 拾ったチョークを確かめる画面（2 ページ目から開く。開いているあいだは結果の代わりに出す）
+    pub review: Option<Box<crate::choke_review::ChokeReview>>,
 }
 
 impl ResultView {
@@ -195,6 +197,7 @@ impl ResultView {
             new_record,
             sounds,
             captured: false,
+            review: None,
         }
     }
 
@@ -511,13 +514,14 @@ fn today_hints(m: &crate::today::Mark, page: Page, practice: bool) -> Vec<ui::Hi
 
 /// 自分で握って拾ったチョークがあることを、1 ページ目の右下（苦手な小節の板の下）に 1 行で知らせる
 fn draw_picked_notice(c: &Canvas, g: &mut Gfx, p: &crate::choke_pick::PickedChokes) {
-    let n = p.list.len();
     let text = if p.written.is_some() {
+        let n = p.list.iter().filter(|c| c.on).count();
         tf!(
             "Added {n} chokes you played to the chart",
             "拾ったチョーク {n} か所を譜面に書き足しました"
         )
     } else {
+        let n = p.list.len();
         tf!(
             "Picked up {n} chokes you played (Details →)",
             "チョークを {n} か所拾いました（詳しい結果 →）"
@@ -717,7 +721,10 @@ fn result_hints(
         } else {
             (
                 &[Pad::FT],
-                t("×2 Add Chokes to Chart (C)", "×2 チョークを譜面に書く（C）"),
+                t(
+                    "×2 Check and Add Chokes (C)",
+                    "×2 チョークを確かめて書く（C）",
+                ),
             )
         });
     }
@@ -1026,12 +1033,12 @@ mod tests {
         );
         // 拾ったチョークは 2 ページ目の FT（1 ページ目の FT は補正のまま）
         let h = result_hints(Page::Analysis, false, None, true, Some(false));
-        assert_eq!(pads(&h, "チョークを譜面に書く"), Some(vec![Pad::FT]));
-        assert!(twice(&h, "チョークを譜面に書く"));
+        assert_eq!(pads(&h, "チョークを確かめて書く"), Some(vec![Pad::FT]));
+        assert!(twice(&h, "チョークを確かめて書く"));
         let h = result_hints(Page::Analysis, false, None, true, Some(true));
         assert_eq!(pads(&h, "チョークを元に戻す"), Some(vec![Pad::FT]));
         let h = result_hints(Page::Summary, false, Some(&none), true, Some(false));
-        assert_eq!(pads(&h, "チョークを譜面に書く"), None);
+        assert_eq!(pads(&h, "チョークを確かめて書く"), None);
         // 足のパッドは使わない
         for page in [Page::Summary, Page::Analysis] {
             for practice in [true, false] {

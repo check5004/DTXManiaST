@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use dtx::TempoMap;
+use dtx::{DrumLane, TempoMap};
 use engine::practice::{Section, SectionTimes};
 
 use crate::audio::Sound;
@@ -66,6 +66,21 @@ impl SongSounds {
             tempo,
             rate,
         })
+    }
+
+    /// 曲の時刻 [`from_ms`, `to_ms`) の音（BGM とドラムの音符）。`chokes`（時刻、レーン）の所で、そのレーンの
+    /// シンバルの音を止める（拾ったチョークを確かめる画面の試聴）
+    pub fn mix_choked(&self, from_ms: f64, to_ms: f64, chokes: &[(f64, DrumLane)]) -> Sound {
+        let mut voices: Vec<AutoVoice> = self
+            .voices
+            .iter()
+            .take_while(|v| v.ms < to_ms)
+            .cloned()
+            .collect();
+        let mut chokes = chokes.to_vec();
+        chokes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        crate::chart_sound::choke_voices(&mut voices, chokes);
+        Sound::from_samples(mix_bgm(&voices, &self.sounds, self.rate, from_ms, to_ms))
     }
 
     /// 区間 `s` の音。練習の最初の周と同じく、助走（区間の 1 小節前か 4 拍前の早いほう）から区間の終わりまで

@@ -4,6 +4,9 @@
 //! 拾うのは、シンバルを叩いてから [`PICK_AFTER_HIT_MS`] 以内に同じシンバルを握ったときだけ。
 //! 叩いたのが譜面のシンバルの音符でなければ（鳴らすつもりの無いシンバルに触っただけなら）拾わない。
 //! 置く所は、近くにほかの音符があればその所、無ければ 16 分（3 連のほうがはっきり近ければ 3 連）。
+//!
+//! 握った時刻はいつも正しいとは限らないので、書く前に確かめる画面（[`crate::choke_review`]）で、細かさ
+//! （[`Grid`]）のます目ずつ前後にずらしたり（[`shift`]）、試聴しながら握り直したり（[`regrip`]）、外したりできる。
 
 use std::path::{Path, PathBuf};
 
@@ -31,6 +34,71 @@ pub struct PickedChoke {
     pub ms: f64,
     /// 寄せた所の、小節の頭からの拍
     pub beat: f64,
+    /// 握った時刻（寄せる前。曲頭からのミリ秒）
+    pub grip_ms: f64,
+    /// 止めるシンバルの音符の時刻
+    pub from_ms: f64,
+    /// 同じレーンの次のシンバルの音符の時刻（無ければ None）。チョークはこれより前に置く
+    pub until_ms: Option<f64>,
+    /// 譜面に書く（確かめる画面で外せる）
+    pub on: bool,
+    /// どう置いたか
+    pub placed: Placed,
+}
+
+/// 拾ったチョークをどう置いたか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placed {
+    /// 握った所を寄せたまま
+    Picked,
+    /// 確かめる画面でずらした
+    Moved,
+    /// 確かめる画面で、試聴しながら握り直した
+    Regripped,
+}
+
+/// 寄せる細かさ（確かめる画面でずらす・握り直すときのます目）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Grid {
+    #[default]
+    Sixteenth,
+    Eighth,
+    Triplet,
+    ThirtySecond,
+}
+
+impl Grid {
+    pub const ALL: [Grid; 4] = [
+        Grid::Sixteenth,
+        Grid::Eighth,
+        Grid::Triplet,
+        Grid::ThirtySecond,
+    ];
+
+    /// 1 拍をいくつに分けるか
+    pub fn steps(self) -> f64 {
+        match self {
+            Grid::Sixteenth => 4.0,
+            Grid::Eighth => 2.0,
+            Grid::Triplet => 3.0,
+            Grid::ThirtySecond => 8.0,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Grid::Sixteenth => i18n::t("16th", "16 分"),
+            Grid::Eighth => i18n::t("8th", "8 分"),
+            Grid::Triplet => i18n::t("Triplet", "3 連"),
+            Grid::ThirtySecond => i18n::t("32nd", "32 分"),
+        }
+    }
+
+    /// 次の細かさ（最後の次は最初）
+    pub fn next(self) -> Grid {
+        let i = Self::ALL.iter().position(|&g| g == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
 }
 
 impl PickedChoke {
@@ -61,6 +129,12 @@ impl PickedChoke {
                 "bar {m}, {beat} {en}",
                 "小節 {m} の {beat} 拍目の 3 連の {k} つ目"
             )
+        } else if ((rest * 8.0).round() - rest * 8.0).abs() < 1e-6 {
+            let k = (rest * 8.0).round() as u32 + 1;
+            i18n::tf!(
+                "bar {m}, beat {beat}, 32nd {k}",
+                "小節 {m} の {beat} 拍目の 32 分の {k} つ目"
+            )
         } else {
             i18n::tf!(
                 "bar {m}, after beat {beat}",
@@ -68,6 +142,108 @@ impl PickedChoke {
             )
         }
     }
+
+    /// 置く所を `at` にしたもの（`placed` はどう置いたか）
+    fn moved_to(&self, tempo: &TempoMap, at: NotePos, placed: Placed) -> PickedChoke {
+        PickedChoke {
+            at,
+            ms: tempo.beat_to_ms(tempo.beat_of_pos(at)),
+            beat: f64::from(at.num) / f64::from(at.den.max(1)) * tempo.measure_beats(at.measure),
+            placed,
+            on: true,
+            ..*self
+        }
+    }
+
+    /// 時刻 `ms` に置いてよいか（止めるシンバルより後、同じレーンの次のシンバルより前）
+    fn allows(&self, ms: f64) -> bool {
+        between(ms, self.from_ms, self.until_ms)
+    }
+}
+
+/// 時刻 `at` が、止めるシンバル `from_ms` より後で、次のシンバル `next_ms` より前か
+fn between(at: f64, from_ms: f64, next_ms: Option<f64>) -> bool {
+    at > from_ms + 1.0 && next_ms.is_none_or(|next| at < next - 1.0)
+}
+
+/// 拍 `beat`（曲頭から。1 拍を `steps` に分けた所）の譜面上の位置
+pub fn pos_of_beat(tempo: &TempoMap, beat: f64, steps: f64) -> NotePos {
+    let (m, offset) = tempo.measure_of_beat(beat + 1e-6);
+    let offset = (offset - 1e-6).max(0.0);
+    let cells = tempo.measure_beats(m) * steps;
+    if (cells - cells.round()).abs() < 1e-6 && cells >= 1.0 {
+        NotePos::new(m, (offset * steps).round() as u32, cells.round() as u32)
+    } else {
+        // 小節の長さが半端なら、細かい分け目に寄せる
+        let den = 384;
+        let frac = offset / tempo.measure_beats(m);
+        NotePos::new(m, (frac * f64::from(den)).round() as u32, den)
+    }
+}
+
+/// 拍 `beat` の、細かさ `grid` のます目のうち、すぐ後（`dir` が正）かすぐ前（負）の所の拍。
+/// ます目は小節の頭から数える（小節の長さが半端でも、小節の頭はます目）
+fn grid_step(tempo: &TempoMap, beat: f64, grid: Grid, dir: i32) -> Option<f64> {
+    let steps = grid.steps();
+    let (m, offset) = tempo.measure_of_beat(beat + 1e-6);
+    let offset = (offset - 1e-6).max(0.0);
+    let head = beat - offset;
+    if dir > 0 {
+        let k = (offset * steps + 1e-6).floor() + 1.0;
+        if k / steps < tempo.measure_beats(m) - 1e-6 {
+            Some(head + k / steps)
+        } else {
+            Some(head + tempo.measure_beats(m))
+        }
+    } else {
+        let k = (offset * steps - 1e-6).ceil() - 1.0;
+        if k >= 0.0 {
+            Some(head + k / steps)
+        } else if m > 0 {
+            let len = tempo.measure_beats(m - 1);
+            let last = (len * steps - 1e-6).ceil() - 1.0;
+            Some(head - len + last / steps)
+        } else {
+            None
+        }
+    }
+}
+
+/// `p` を細かさ `grid` のます目 1 つ後（`dir` が正）か前（負）へずらす。止めるシンバルより前や、
+/// 次のシンバルより後になるなら None
+pub fn shift(tempo: &TempoMap, p: &PickedChoke, grid: Grid, dir: i32) -> Option<PickedChoke> {
+    let beat = grid_step(tempo, tempo.beat_of_pos(p.at), grid, dir)?;
+    let ms = tempo.beat_to_ms(beat);
+    if !p.allows(ms) {
+        return None;
+    }
+    Some(p.moved_to(tempo, pos_of_beat(tempo, beat, grid.steps()), Placed::Moved))
+}
+
+/// `p` を、握り直した時刻 `grip_ms` にいちばん近い細かさ `grid` のます目に置き直す。
+/// 止めるシンバルと次のシンバルのあいだに置けなければ None
+pub fn regrip(tempo: &TempoMap, p: &PickedChoke, grid: Grid, grip_ms: f64) -> Option<PickedChoke> {
+    if !p.allows(grip_ms) {
+        return None;
+    }
+    let steps = grid.steps();
+    let beat = tempo.ms_to_beat(grip_ms);
+    let (_, offset) = tempo.measure_of_beat(beat);
+    let head = beat - offset;
+    let base = (offset * steps).round();
+    let at = [0.0, 1.0, -1.0, 2.0, -2.0]
+        .into_iter()
+        .map(|d| head + (base + d) / steps)
+        .filter(|&b| b >= 0.0 && p.allows(tempo.beat_to_ms(b)))
+        .min_by(|a, b| {
+            (tempo.beat_to_ms(*a) - grip_ms)
+                .abs()
+                .total_cmp(&(tempo.beat_to_ms(*b) - grip_ms).abs())
+        })?;
+    Some(PickedChoke {
+        grip_ms,
+        ..p.moved_to(tempo, pos_of_beat(tempo, at, steps), Placed::Regripped)
+    })
 }
 
 /// 演奏中に拾う
@@ -165,6 +341,11 @@ impl ChokePicker {
             ms: self.tempo.beat_to_ms(self.tempo.beat_of_pos(at)),
             beat: f64::from(at.num) / f64::from(at.den.max(1))
                 * self.tempo.measure_beats(at.measure),
+            grip_ms: ms,
+            from_ms: source.ms,
+            until_ms: next_ms,
+            on: true,
+            placed: Placed::Picked,
         };
         if self
             .picked
@@ -182,7 +363,7 @@ impl ChokePicker {
     /// `next_ms` より前に置く（置けなければ None）
     fn place(&self, ms: f64, from_ms: f64, next_ms: Option<f64>) -> Option<NotePos> {
         let t = &self.tempo;
-        let between = |at: f64| at > from_ms + 1.0 && next_ms.is_none_or(|next| at < next - 1.0);
+        let between = |at: f64| between(at, from_ms, next_ms);
         // 近くにほかの音符があれば、その所
         let beat = t.ms_to_beat(ms);
         let sixteenth_ms = t.beat_to_ms(beat + 0.25) - t.beat_to_ms(beat);
@@ -210,23 +391,8 @@ impl ChokePicker {
             .into_iter()
             .map(|d| head + (base + d) / steps)
             .filter(|&b| between(t.beat_to_ms(b)))
-            .map(|b| self.pos_of_beat(b, steps))
+            .map(|b| pos_of_beat(t, b, steps))
             .next()
-    }
-
-    /// 拍 `beat`（1 拍を `steps` に分けた所）の譜面上の位置
-    fn pos_of_beat(&self, beat: f64, steps: f64) -> NotePos {
-        let (m, offset) = self.tempo.measure_of_beat(beat + 1e-6);
-        let offset = (offset - 1e-6).max(0.0);
-        let cells = self.tempo.measure_beats(m) * steps;
-        if (cells - cells.round()).abs() < 1e-6 && cells >= 1.0 {
-            NotePos::new(m, (offset * steps).round() as u32, cells.round() as u32)
-        } else {
-            // 小節の長さが半端なら、細かい分け目に寄せる
-            let den = 384;
-            let frac = offset / self.tempo.measure_beats(m);
-            NotePos::new(m, (frac * f64::from(den)).round() as u32, den)
-        }
     }
 
     /// 拾ったチョーク（拾った順）
@@ -259,14 +425,18 @@ pub struct PickedChokes {
 /// 書き足す前の譜面を写しておく数（古いものから消す）
 const BACKUPS_KEPT: usize = 30;
 
-/// 拾ったチョークを譜面 `path` に書き足す。書き足す前の譜面は `backup_dir` に写す
+/// 拾ったチョークのうち書くもの（[`PickedChoke::on`]）を譜面 `path` に書き足す。書き足す前の譜面は `backup_dir` に写す
 pub fn write(
     path: &Path,
     list: &[PickedChoke],
     backup_dir: &Path,
 ) -> std::io::Result<WrittenChokes> {
     let before = std::fs::read(path)?;
-    let add: Vec<(DrumLane, NotePos)> = list.iter().map(|p| (p.lane, p.at)).collect();
+    let add: Vec<(DrumLane, NotePos)> = list
+        .iter()
+        .filter(|p| p.on)
+        .map(|p| (p.lane, p.at))
+        .collect();
     let after = dtx::append_chokes(&before, &add);
     let backup = match backup(path, &before, backup_dir) {
         Ok(p) => Some(p),
@@ -411,6 +581,92 @@ mod tests {
         assert_eq!(p.picked()[0].at, NotePos::new(1, 15, 16));
     }
 
+    /// [`CHART`] で、右シンバル（2000 ms）を 2530 ms に握って 2 拍目（2500 ms）に拾ったもの
+    fn picked_on_beat_2() -> (TempoMap, PickedChoke) {
+        let mut p = picker(CHART);
+        p.hit(DrumLane::CY, 2000.0);
+        assert!(p.grip(DrumLane::CY, 2530.0, &groups()));
+        let c = p.picked()[0];
+        assert_eq!(
+            (c.from_ms, c.until_ms, c.grip_ms),
+            (2000.0, Some(4000.0), 2530.0)
+        );
+        assert_eq!(c.placed, Placed::Picked);
+        (p.tempo.clone(), c)
+    }
+
+    #[test]
+    fn chokes_move_one_grid_step_at_a_time() {
+        let (t, c) = picked_on_beat_2();
+        let later = shift(&t, &c, Grid::Sixteenth, 1).unwrap();
+        assert_eq!(later.at, NotePos::new(1, 5, 16));
+        assert!((later.ms - 2625.0).abs() < 1e-6);
+        assert_eq!(later.placed, Placed::Moved);
+        assert_eq!(later.grip_ms, 2530.0);
+        assert_eq!(later.label(), "bar 1, 2e");
+        let earlier = shift(&t, &c, Grid::Sixteenth, -1).unwrap();
+        assert_eq!(earlier.at, NotePos::new(1, 3, 16));
+        assert!((earlier.ms - 2375.0).abs() < 1e-6);
+        // 8 分にすると、16 分の所からは近い 8 分のます目へ
+        assert_eq!(
+            shift(&t, &later, Grid::Eighth, 1).unwrap().at,
+            NotePos::new(1, 3, 8)
+        );
+        assert_eq!(
+            shift(&t, &later, Grid::Eighth, -1).unwrap().at,
+            NotePos::new(1, 2, 8)
+        );
+        // 3 連と 32 分
+        let trip = shift(&t, &c, Grid::Triplet, 1).unwrap();
+        assert_eq!(trip.at, NotePos::new(1, 4, 12));
+        assert_eq!(trip.label(), "bar 1, 2 trip");
+        let fine = shift(&t, &c, Grid::ThirtySecond, 1).unwrap();
+        assert_eq!(fine.at, NotePos::new(1, 9, 32));
+        assert_eq!(fine.label(), "bar 1, beat 2, 32nd 2");
+        // 外していても、ずらしたら書くものに戻す
+        let off = PickedChoke { on: false, ..c };
+        assert!(shift(&t, &off, Grid::Sixteenth, 1).unwrap().on);
+    }
+
+    #[test]
+    fn chokes_do_not_move_onto_or_past_the_cymbals() {
+        let (t, c) = picked_on_beat_2();
+        // 止めるシンバル（小節 1 の頭）の上には置かない
+        let first = shift(
+            &t,
+            &shift(&t, &c, Grid::Eighth, -1).unwrap(),
+            Grid::Eighth,
+            -1,
+        );
+        assert_eq!(first, None);
+        // 次のシンバル（小節 2 の頭）の上にも置かない
+        let mut last = c;
+        while let Some(next) = shift(&t, &last, Grid::Sixteenth, 1) {
+            last = next;
+        }
+        assert_eq!(last.at, NotePos::new(1, 15, 16));
+    }
+
+    #[test]
+    fn a_new_grip_goes_to_the_nearest_grid_step() {
+        let (t, c) = picked_on_beat_2();
+        let r = regrip(&t, &c, Grid::Sixteenth, 3160.0).unwrap();
+        assert_eq!(r.at, NotePos::new(1, 9, 16));
+        assert_eq!((r.grip_ms, r.placed), (3160.0, Placed::Regripped));
+        assert_eq!(
+            regrip(&t, &c, Grid::Triplet, 3160.0).unwrap().at,
+            NotePos::new(1, 7, 12)
+        );
+        // シンバルより前や、次のシンバルより後に握ったら置き直さない
+        assert_eq!(regrip(&t, &c, Grid::Sixteenth, 1990.0), None);
+        assert_eq!(regrip(&t, &c, Grid::Sixteenth, 4100.0), None);
+        // 次のシンバルの直前なら、その前のます目
+        assert_eq!(
+            regrip(&t, &c, Grid::Eighth, 3990.0).unwrap().at,
+            NotePos::new(1, 7, 8)
+        );
+    }
+
     #[test]
     fn written_chokes_can_be_undone_unless_the_chart_changed_since() {
         let dir = std::env::temp_dir().join(format!("dtxst-choke-pick-{}", std::process::id()));
@@ -418,15 +674,35 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("song.dtx");
         std::fs::write(&path, CHART.replace('\n', "\r\n")).unwrap();
-        let list = [PickedChoke {
-            lane: DrumLane::CY,
-            at: NotePos::new(1, 1, 4),
-            ms: 2500.0,
-            beat: 1.0,
-        }];
+        let list = [
+            PickedChoke {
+                lane: DrumLane::CY,
+                at: NotePos::new(1, 1, 4),
+                ms: 2500.0,
+                beat: 1.0,
+                grip_ms: 2510.0,
+                from_ms: 2000.0,
+                until_ms: Some(4000.0),
+                on: true,
+                placed: Placed::Picked,
+            },
+            // 外したものは書かない
+            PickedChoke {
+                lane: DrumLane::CY,
+                at: NotePos::new(1, 3, 4),
+                ms: 3500.0,
+                beat: 3.0,
+                grip_ms: 3510.0,
+                from_ms: 2000.0,
+                until_ms: Some(4000.0),
+                on: false,
+                placed: Placed::Picked,
+            },
+        ];
         let backups = dir.join("backups");
         let w = write(&path, &list, &backups).unwrap();
         let now = std::fs::read(&path).unwrap();
+        // 外したものは書かない
         assert!(now.ends_with(b"#00216: 01\r\n#00146: 00010000\r\n"));
         assert_eq!(std::fs::read(w.backup.as_ref().unwrap()).unwrap(), w.before);
         assert!(undo(&path, &w).unwrap());

@@ -2795,6 +2795,220 @@ const FAIL_CLOSE: f64 = 200.0;
 /// STAGE FAILED を出しておく時間（上流は 2 ミリ秒 × 1000）
 const FAIL_FOR: Duration = Duration::from_millis(2000);
 
+/// 小さく流して見せるレーンのチョーク（[`draw_mini_lanes`]）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MiniChoke {
+    pub lane: DrumLane,
+    /// 止めるシンバルの音符の時刻
+    pub from_ms: f64,
+    /// 止める所。None なら印を出さない（書かないことにしたチョーク）
+    pub ms: Option<f64>,
+    /// 実際に握った所。薄いふちで出す
+    pub grip_ms: Option<f64>,
+}
+
+/// 小さく流して見せるレーンの、演奏の画面での高さ（パッドの下の端まで）
+const MINI_LANES_H: f32 = 668.0;
+
+/// 譜面の一部を、演奏の画面と同じ絵で小さく流して見せる（拾ったチョークを確かめる画面の右のレーン）。
+/// `rect`（x, y, 幅, 高さ）の中に、レーンの板・小節線と拍線・チョークの印・音符・判定の線・パッドだけを描く。
+/// 音符と印は判定の線で消え（自動で叩く）、そのレーンのパッドを少し光らせる。拍の線は設定によらず出す
+/// （どの拍に止めるかを見る画面なので）。Sudden・Hidden も効かせない
+#[allow(clippy::too_many_arguments)]
+pub fn draw_mini_lanes(
+    base: &Canvas,
+    g: &Gfx,
+    looks: &Looks,
+    (x, y, w, h): (f32, f32, f32, f32),
+    notes: &[(f64, DrumLane)],
+    lines: &[crate::game::BeatLine],
+    chokes: &[MiniChoke],
+    now_ms: f64,
+    px_per_ms: f32,
+) {
+    // 演奏の画面のレーン（左バスドラムのレーンを足して縮めたあとの幅）を `rect` に収める
+    let layout = looks.layout;
+    let q = layout.squeeze;
+    let (src_w, src_h) = (layout.width() * q, MINI_LANES_H);
+    let k = (w / src_w).min(h / src_h);
+    let (tx, ty) = (x + (w - src_w * k) / 2.0, y + (h - src_h * k) / 2.0);
+    let kx = q * k;
+    if !(kx < 1.0 && k < 1.0) {
+        return;
+    }
+    let c = &base.with_clip(base.rect(x, y, w, h)).shrunk(
+        (tx - LANES_LEFT * kx) / (1.0 - kx),
+        ty / (1.0 - k),
+        kx,
+        k,
+    );
+    let paret = if looks.dark_lanes {
+        "Graphics/7_Paret_Dark.png"
+    } else {
+        "Graphics/7_Paret.png"
+    };
+    if let Some(t) = g.skin.tex(paret) {
+        for (l, sx, pw) in PANEL {
+            if !layout.shows(l) || l.is_extra() {
+                continue;
+            }
+            let (tex, sx) = match l {
+                Lane::LBD => match g.skin.tex_made(paret, "left_bass", left_bass_panel) {
+                    Some(lb) => (lb, 0.0),
+                    None => continue,
+                },
+                _ => (t.clone(), sx),
+            };
+            c.part(&tex, layout.panel[l.i()], 0.0, src(sx, 0.0, pw, 720.0));
+        }
+    }
+    let Some(chips) = g.skin.tex("Graphics/7_chips_drums.png") else {
+        return;
+    };
+    let y_of = |ms: f64| looks.ahead_y(((ms - now_ms) as f32) * px_per_ms);
+    let on_screen = |y: f32| (-64.0..MINI_LANES_H + 64.0).contains(&y);
+    // 小節線と拍線
+    for l in lines {
+        let ly = y_of(l.ms);
+        if (-4.0..724.0).contains(&ly) {
+            let sy = if l.bar { 769.0 } else { 772.0 };
+            c.draw_opt(
+                &chips,
+                LANES_LEFT,
+                ly - 1.0,
+                Opt {
+                    src: Some(src(0.0, sy, 559.0, 2.0)),
+                    sx: layout.width() / 559.0,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    // チョークの印（音符より下に）と、握った所の薄いふち
+    if let Some(t) = choke_tex(g) {
+        for ch in chokes {
+            let (cx, sx, cw, _) = chip(looks, ch.lane);
+            if let Some(ms) = ch.ms.filter(|&ms| ms >= now_ms) {
+                let my = y_of(ms);
+                if looks.choke.draws_line() {
+                    let ys = y_of(ch.from_ms.max(now_ms));
+                    let (top, bottom) = (my.min(ys) + 8.0, my.max(ys) - 8.0);
+                    if bottom > top && bottom > -64.0 && top < MINI_LANES_H {
+                        c.draw_opt(
+                            &t,
+                            cx - 5.0,
+                            top,
+                            Opt {
+                                src: Some(src(sx, LINE_ROW, cw, 64.0)),
+                                sy: (bottom - top) / 64.0,
+                                alpha: 0.85,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+                if on_screen(my) {
+                    c.part(
+                        &t,
+                        cx - 5.0,
+                        my - 32.0,
+                        src(sx, looks.choke.mark_row(), cw, 64.0),
+                    );
+                }
+            }
+            if let Some(gy) = ch.grip_ms.filter(|&ms| ms >= now_ms).map(y_of)
+                && on_screen(gy)
+            {
+                crate::settings_ui::round_frame(
+                    c,
+                    cx + 2.0,
+                    gy - 8.0,
+                    cw - 14.0,
+                    16.0,
+                    6.0,
+                    1.5,
+                    Color32::from_white_alpha(150),
+                );
+            }
+        }
+    }
+    // 音符（判定の線を過ぎたら消す）。模様は 70 ミリ秒ごとに 8 コマ
+    let left_bass = matches!(looks.lbd, LbdLook::BdLane | LbdLook::OwnLane)
+        .then(|| left_bass_tex(g))
+        .flatten();
+    let tex_of = |lane: DrumLane| match &left_bass {
+        Some(lb) if looks.left_bass_tinted(lane) => lb,
+        _ => &chips,
+    };
+    let frame = (now_ms.max(0.0) / 70.0) as u32 % 8;
+    let from = notes.partition_point(|n| n.0 < now_ms);
+    let shown: Vec<(DrumLane, f32)> = notes[from..]
+        .iter()
+        .map(|&(ms, lane)| (lane, y_of(ms)))
+        .take_while(|&(_, ny)| !looks.beyond_edge(ny))
+        .filter(|&(_, ny)| on_screen(ny))
+        .collect();
+    for &(lane, ny) in &shown {
+        let (cx, sx, cw, pattern) = chip(looks, lane);
+        if pattern {
+            c.part(
+                tex_of(lane),
+                cx - 5.0,
+                ny - 32.0,
+                src(sx, 128.0 + frame as f32 * 64.0, cw, 64.0),
+            );
+        }
+    }
+    for &(lane, ny) in &shown {
+        let (cx, sx, cw, _) = chip(looks, lane);
+        c.part(tex_of(lane), cx - 5.0, ny - 32.0, src(sx, 0.0, cw, 64.0));
+    }
+    // 判定の線
+    if let Some(t) = g.skin.tex("Graphics/ScreenPlayDrums hit-bar.png") {
+        c.draw_opt(
+            &t,
+            LANES_LEFT,
+            looks.judge_y(),
+            Opt {
+                src: Some(src(0.0, 0.0, t.w, 6.0)),
+                sx: layout.width() / t.w,
+                ..Default::default()
+            },
+        );
+    }
+    // パッド。少し前に音符が判定の線を過ぎたレーンは光らせる
+    let pads = g.skin.tex("Graphics/7_pads.png");
+    let flush = g.skin.tex("Graphics/ScreenPlayDrums pads flush.png");
+    let pad_y = if looks.reverse { 70.0 } else { 570.0 };
+    for l in PAD_ORDER {
+        if !layout.shows(l) || l.is_extra() {
+            continue;
+        }
+        let (sx, sy) = PADS[l.i()];
+        let s = src(sx, sy, 96.0, 96.0);
+        if let Some(t) = &pads {
+            c.part(t, layout.pad[l.i()], pad_y, s);
+        }
+        let last = notes[..from]
+            .iter()
+            .rev()
+            .take_while(|n| now_ms - n.0 < 200.0)
+            .find(|n| looks.lane_of(n.1) == l);
+        if let (Some(t), Some(n)) = (&flush, last) {
+            c.draw_opt(
+                t,
+                layout.pad[l.i()],
+                pad_y,
+                Opt {
+                    src: Some(s),
+                    alpha: (1.0 - (now_ms - n.0) as f32 / 200.0).clamp(0.0, 1.0),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}
+
 /// 7_SkillPanel.png に出す数字
 pub struct PanelNumbers<'a> {
     pub tally: &'a Tally,

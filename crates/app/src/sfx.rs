@@ -220,6 +220,22 @@ impl Sfx {
         }
     }
 
+    /// 音を出さない（試験用。出力を開かない）
+    #[cfg(test)]
+    pub fn silent() -> Self {
+        let (jobs, _) = channel::<(PathBuf, u32)>();
+        let (_, done) = channel();
+        Self {
+            out: None,
+            sounds: HashMap::new(),
+            preview: None,
+            jobs,
+            done,
+            section: None,
+            looping: None,
+        }
+    }
+
     /// スキンの効果音を読む
     pub fn load(&mut self) {
         self.sounds.clear();
@@ -362,6 +378,15 @@ impl Sfx {
         let start = s.starts.iter().rev().find(|&&t| t <= now)?;
         let f = (now - start) / s.len_ms;
         (f < 1.0).then_some(f as f32)
+    }
+
+    /// ホスト時刻 `host_us` に鳴っていた区間の音の、頭からのミリ秒（鳴っていなければ None）
+    pub fn section_ms_at(&self, host_us: i64) -> Option<f64> {
+        let s = self.section.as_ref()?;
+        let at = self.out.as_ref()?.song_ms_at(host_us)?;
+        let start = s.starts.iter().rev().find(|&&t| t <= at)?;
+        let ms = at - start;
+        (ms <= s.len_ms).then_some(ms)
     }
 
     /// 区間の音を時刻 `at`（出力の時刻）に鳴らす予定にする

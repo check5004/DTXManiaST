@@ -48,8 +48,10 @@ pub enum ResultAction {
     Practice(Option<Section>),
     /// 今日のメニューの次へ
     Next,
-    /// 拾ったチョークを譜面に書き足す（書き足した直後なら元に戻す）
+    /// 拾ったチョークを確かめる画面を開く（書き足した直後なら元に戻す）
     Chokes,
+    /// 拾ったチョークを確かめる画面をマウスで操作した
+    Review(crate::choke_review::Input),
 }
 
 pub fn draw_result(ui: &mut egui::Ui, g: &mut Gfx, o: &Outcome) -> Vec<ResultAction> {
@@ -229,6 +231,7 @@ const PICKED_LISTED: usize = 6;
 fn draw_picked_chokes(ui: &mut egui::Ui, p: &crate::choke_pick::PickedChokes) -> bool {
     let n = p.list.len();
     let heading = if p.written.is_some() {
+        let n = p.list.iter().filter(|c| c.on).count();
         tf!(
             "Chokes you played ({n} added to the chart)",
             "拾ったチョーク（{n} か所を譜面に書き足しました）"
@@ -273,11 +276,16 @@ fn draw_picked_chokes(ui: &mut egui::Ui, p: &crate::choke_pick::PickedChokes) ->
         let at = c.at.measure as f32 + c.at.num as f32 / c.at.den.max(1) as f32;
         let x = x_of(at);
         let mark = Rect::from_center_size(Pos2::new(x, strip.center().y), Vec2::new(10.0, 14.0));
+        let color = if c.on {
+            crate::settings_ui::lane_color(c.lane)
+        } else {
+            crate::settings_ui::MUTED
+        };
         painter.rect(
             mark,
             3.0,
             Color32::from_rgb(16, 16, 24),
-            Stroke::new(2.5, crate::settings_ui::lane_color(c.lane)),
+            Stroke::new(2.5, color),
             StrokeKind::Middle,
         );
     }
@@ -285,7 +293,18 @@ fn draw_picked_chokes(ui: &mut egui::Ui, p: &crate::choke_pick::PickedChokes) ->
         .list
         .iter()
         .take(PICKED_LISTED)
-        .map(|c| tf!("{} ({})", "{}（{}）", c.label(), lane_label(c.lane)))
+        .map(|c| {
+            if c.on {
+                tf!("{} ({})", "{}（{}）", c.label(), lane_label(c.lane))
+            } else {
+                tf!(
+                    "{} ({}, won't be added)",
+                    "{}（{}・書かない）",
+                    c.label(),
+                    lane_label(c.lane)
+                )
+            }
+        })
         .collect();
     if n > PICKED_LISTED {
         spots.push(tf!("{} more", "ほか {} か所", n - PICKED_LISTED));
@@ -309,11 +328,11 @@ fn draw_picked_chokes(ui: &mut egui::Ui, p: &crate::choke_pick::PickedChokes) ->
         ),
         None => (
             t(
-                "Add them to the chart and they're judged from the next play. A copy of the chart is kept first, and you can undo right away.",
-                "譜面に書くと、次から判定されます。書く前の譜面は写しを残し、すぐ元に戻せます。",
+                "Listen to each spot with the song's sounds and fix the timing before adding. Once added, they're judged from the next play.",
+                "曲の音で 1 か所ずつ聞き、タイミングを直してから譜面に書けます。書くと次から判定されます。",
             )
             .to_owned(),
-            t("Add Chokes to the Chart (C)", "チョークを譜面に書く（C）"),
+            t("Check and Add to Chart (C)", "確かめて譜面に書く（C）"),
         ),
     };
     ui.label(RichText::new(note).weak());

@@ -3135,7 +3135,7 @@ impl Play {
 
 /// 小節線と拍線を並べる（上流 `CDTX` の「拍子_拍線の挿入」と同じく、曲の終わりの小節まで小節線を引き、
 /// 小節の中は 1 拍ごとに拍線を引く。拍線のずらし（C1）と表示の切り替え（C2）はまだ読まない）
-fn beat_lines(tempo: &TempoMap) -> Vec<BeatLine> {
+pub(crate) fn beat_lines(tempo: &TempoMap) -> Vec<BeatLine> {
     let measures = tempo.measure_count();
     let mut out = Vec::new();
     for m in 0..=measures {

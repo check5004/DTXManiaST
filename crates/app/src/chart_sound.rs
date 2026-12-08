@@ -194,13 +194,7 @@ impl ChartSounds {
     /// 握れば鳴っている音がみな止まるのと同じく、チョークより前に鳴り始めたそのレーンの音をすべて止める
     /// （同じ時刻に鳴り始める音は止めない）。自動で鳴らす音をすべて足してから呼ぶ
     pub fn choke(&mut self, chokes: impl IntoIterator<Item = (f64, DrumLane)>) {
-        for (at, lane) in chokes {
-            let end = self.auto.partition_point(|v| v.ms < at);
-            for v in self.auto[..end].iter_mut().filter(|v| v.lane == Some(lane)) {
-                let len = at - v.ms;
-                v.len_ms = Some(v.len_ms.map_or(len, |l| l.min(len)));
-            }
-        }
+        choke_voices(&mut self.auto, chokes);
     }
 
     /// 読んでおく音（自動で鳴らす音、空打ちの音、見えない音符）
@@ -234,6 +228,18 @@ impl ChartSounds {
             .filter(|s| s.lane == lane)
             .min_by(|a, b| (a.ms - ms).abs().total_cmp(&(b.ms - ms).abs()))
             .map(|s| (s.ms, s.wav))
+    }
+}
+
+/// シンバルのチョーク（[`ChartSounds::choke`]）: 時刻の順に並べた音 `voices` のうち、自動で叩くシンバルの音を、
+/// 同じレーンの後のチョーク（時刻、レーン）の時刻で止める
+pub fn choke_voices(voices: &mut [AutoVoice], chokes: impl IntoIterator<Item = (f64, DrumLane)>) {
+    for (at, lane) in chokes {
+        let end = voices.partition_point(|v| v.ms < at);
+        for v in voices[..end].iter_mut().filter(|v| v.lane == Some(lane)) {
+            let len = at - v.ms;
+            v.len_ms = Some(v.len_ms.map_or(len, |l| l.min(len)));
+        }
     }
 }
 
