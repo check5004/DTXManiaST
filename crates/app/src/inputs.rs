@@ -178,6 +178,7 @@ pub fn device_mut<'a>(
                 retrigger_ms: 0,
                 disabled: false,
                 notes,
+                usual_velocity: Default::default(),
             });
             config.midi_devices.len() - 1
         }

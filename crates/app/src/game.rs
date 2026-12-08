@@ -2,7 +2,7 @@
 //! 練習（区間ループ）も同じ形で動かす。練習の時計は「始めてからの実時間」で、周ごとに音符と BGM を後ろへ足す。
 //! 基礎練習（ドリル）は型から作った譜面を、ふつうの演奏と同じ時計と判定で動かす。
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -24,6 +24,7 @@ use crate::choke_pick::ChokePicker;
 use crate::drill::{DrillOutcome, DrillPlay};
 use crate::history::OvercomeCheck;
 use crate::midi::RawMidi;
+use crate::pad_mute::{self, PadMute, SongNote};
 use crate::practice::{
     CLEAR_HOLD_MS, LapSummary, Practice, PracticeOptions, StrayHint, TIME_UP_HOLD_MS,
     count_per_measure,
@@ -183,6 +184,8 @@ pub struct Rules {
     pub choke: ChokeMode,
     /// 自分で握ったチョークを拾う（普通の演奏だけ。結果の画面から譜面に書き足せる）
     pub pick_chokes: bool,
+    /// ライドのベルの音符を見分ける（見た目を変えるだけで、判定は変えない）
+    pub ride_bell: bool,
 }
 
 /// シンバルのチョーク（譜面で決めた、叩いたシンバルを握って止める所）の扱い（設定「シンバルのチョーク」）
@@ -549,9 +552,20 @@ pub struct Play {
     pub song_offset_ms: f64,
     /// 叩いたときに譜面の音を鳴らすか（モジュールの音を使うなら切る）
     pub drum_sounds: bool,
+    /// `drum_sounds` が OFF でも、叩いたら譜面の音を鳴らす特殊な音の種類（設定「特殊な音を叩いたときの音」）
+    chart_kinds: KindSet,
+    /// 譜面の音で鳴らす音符の前後で、音源のパッドの音を消す予定（つないでいる音源で用意ができたら）
+    pad_mute: Option<PadMute>,
+    /// 音源の機器の割り当て（ノート番号→割り当て先）と、音源から読んだこと、予定を立てたときの判定の音符の数
+    /// （練習で音符が増えたら立て直す）
+    pad_source: Option<(BTreeMap<u8, Target>, pad_mute::Units, usize)>,
+    /// 今の打撃は、音源の音を消しているパッドで叩いた（アプリが音を鳴らす）
+    hit_on_muted: bool,
     /// スネアの音符の音のうち、リムの音らしいものと、その種類（リムショットかクロススティック。
     /// 分けない設定ならリム）。その音のスネアの音符がリムの音符
     rim_strokes: HashMap<u16, Stroke>,
+    /// ライドのベルの音の `#WAVzz` の番号（[`crate::ride_bell`]）
+    ride_bells: BTreeSet<u16>,
     /// スネアの打ち分けの決まり
     snare_rule: SnareRule,
     /// 自動で鳴らす特殊な音（クラップなど）の音符。判定には入れず、見せ方を選べば薄く流す
@@ -786,7 +800,9 @@ impl Play {
                 .fold(0.0, f64::max)
                 + REPLAY_TAIL_MS
         };
+        let strengths: Vec<(DrumLane, u8)> = r.takes.iter().map(|t| (t.lane, t.velocity)).collect();
         play.replay = Some(Feed {
+            levels: crate::touch::replay_levels(&strengths),
             takes: r.takes,
             matched: r.matched,
             sounds,
@@ -889,6 +905,11 @@ impl Play {
             path.parent().unwrap_or(Path::new(".")),
             rules.snare,
         );
+        let ride_bells = if rules.ride_bell && drill.is_none() {
+            crate::ride_bell::ride_bells(&chart, &notes, path.parent().unwrap_or(Path::new(".")))
+        } else {
+            BTreeSet::new()
+        };
         let KindSplit {
             auto_notes: auto_kind_notes,
             notes,
@@ -1064,7 +1085,12 @@ impl Play {
             input_offset_ms,
             song_offset_ms: 0.0,
             drum_sounds,
+            chart_kinds: KindSet::EMPTY,
+            pad_mute: None,
+            pad_source: None,
+            hit_on_muted: false,
             rim_strokes,
+            ride_bells,
             snare_rule: rules.snare,
             auto_sound_notes: auto_kind_notes,
             auto_kinds,
@@ -1903,8 +1929,14 @@ impl Play {
                 break;
             }
             let sound = f.sounds[f.next_sound];
+            let level = f.levels.get(f.next_sound).copied().flatten();
             f.next_sound += 1;
-            if !self.drum_sounds {
+            // 譜面の音で鳴らす種類の音符は、叩いた音を鳴らさない設定でも鳴らしていた
+            let chart_note = t
+                .target
+                .and_then(|i| self.judge.kind_of(i))
+                .is_some_and(|k| self.chart_kinds.contains(k));
+            if !self.drum_sounds && !chart_note {
                 continue;
             }
             let Some((wav, sound_lane)) = sound else {
@@ -1915,8 +1947,9 @@ impl Play {
                 a.stop_at(HH_TAG, at);
             }
             if let Some(s) = self.sounds.get(&wav) {
-                let (gain, pan) = self.chart_sounds.gain_pan(wav);
-                let gain = gain * f32::from(t.velocity) / 127.0;
+                let by_touch = level.is_some() && crate::touch::by_touch();
+                let (gain, pan) = self.chart_sounds.hit_gain_pan(wav, by_touch);
+                let gain = gain * level.unwrap_or(1.0);
                 a.play_chip(s, at, None, (gain, pan), (Bus::Hits, tag));
             }
         }
@@ -1960,7 +1993,20 @@ impl Play {
                         .or((!kinds.is_empty()).then_some(Target::Kinds(kinds)))
                         .or(extra.map(Target::Extra));
                     if let Some(target) = target {
-                        hits.push((target, velocity, host_us, articulation, hh_pedal, half_open));
+                        // 叩いた強さを、その機器のそのパッドのいつもの強さと比べる
+                        let level = crate::touch::level(
+                            crate::midi::base_name(name),
+                            &format!("{pad:?}"),
+                            velocity,
+                        );
+                        hits.push((
+                            target,
+                            (velocity, level),
+                            host_us,
+                            articulation,
+                            hh_pedal,
+                            half_open,
+                        ));
                     }
                 }
                 Some(InputEvent::HiHatPedal { value, .. }) => self.hh_pedal = Some(value),
@@ -2102,7 +2148,13 @@ impl Play {
             hh_pedal: None,
             half_open: false,
         });
-        self.hit(Target::Lane(lane), 100, (at_us, at_us), None, (None, false));
+        self.hit(
+            Target::Lane(lane),
+            (crate::touch::KEYBOARD_VELOCITY, None),
+            (at_us, at_us),
+            None,
+            (None, false),
+        );
     }
 
     /// 開発用: キーボードで、電子ドラムと同じく強さのある打を送る（`DTXMANIAST_KEY_VELOCITY=1`）。
@@ -2120,21 +2172,23 @@ impl Play {
             hh_pedal: None,
             half_open: false,
         });
+        let level = crate::touch::level(crate::inputs::keyboard(), &format!("{lane:?}"), velocity);
         self.hit(
             Target::Lane(lane),
-            velocity,
+            (velocity, level),
             (at_us, at_us),
             Some(Articulation::Head),
             (None, false),
         );
     }
 
+    /// `velocity` は強さと、叩いた音にかける倍率（いつもの強さと比べたもの。強さが届かない入力なら None）。
     /// `at_us` は叩いた時刻と、アプリに届いた時刻（ホスト時刻）。`hh_pedal` は叩いた瞬間のハイハットの開き具合と、
     /// 半開きだったか（[`InputEvent::Hit`]）
     fn hit(
         &mut self,
         target: Target,
-        velocity: u8,
+        (velocity, level): (u8, Option<f32>),
         (at_us, arrival_us): (i64, i64),
         articulation: Option<Articulation>,
         (hh_pedal, half_open): (Option<u8>, bool),
@@ -2169,6 +2223,7 @@ impl Play {
             handled_us: host_us(),
             sound_us: None,
         };
+        self.hit_on_muted = self.pad_mute.as_ref().is_some_and(|m| m.muted(target));
         self.strike(
             Take {
                 ms,
@@ -2179,14 +2234,16 @@ impl Play {
                 hh_pedal,
                 target: None,
             },
-            Some(timing),
+            Some((timing, level)),
             half_open,
         );
+        self.hit_on_muted = false;
     }
 
-    /// 判定の時刻 `t.ms` に叩いた。`live` は叩いた時刻（遊んでいるとき）。リプレイなら None で、音は先に出力へ渡してある。
+    /// 判定の時刻 `t.ms` に叩いた。`live` は叩いた時刻と叩いた音にかける倍率（遊んでいるとき。[`Self::hit`]）。
+    /// リプレイなら None で、音は先に出力へ渡してある。
     /// `half_open` はハイハットを半開きで叩いたこと（HH と HHO のどちらの音符も取れる）
-    fn strike(&mut self, t: Take, live: Option<HitTiming>, half_open: bool) {
+    fn strike(&mut self, t: Take, live: Option<(HitTiming, Option<f32>)>, half_open: bool) {
         let Take {
             ms,
             lane,
@@ -2261,8 +2318,10 @@ impl Play {
         }
         self.record(&events, articulation, hh_pedal);
         self.release_if_done();
-        let mut timing = live;
-        if self.drum_sounds && live.is_some() {
+        let level = live.and_then(|(_, l)| l);
+        let mut timing = live.map(|(t, _)| t);
+        // 叩いた音を鳴らす: 譜面の音を鳴らす設定、譜面の音で鳴らす種類の音符を取った、音源の音を消しているパッドで叩いた
+        if self.sounds_hit(struck.took()) && live.is_some() {
             // 取った音符の音を鳴らす。空打ちなら空打ちの音、無ければそのレーンの一番近い音符の音。
             // `sound_lane` は鳴らす音のレーン（上流が音を止めるかを決めるチップのチャンネル）
             let kind_pad = !kinds.is_empty();
@@ -2290,9 +2349,10 @@ impl Play {
                 if let Some(w) = wav
                     && let Some(s) = self.sounds.get(&w)
                 {
-                    let (gain, pan) = self.chart_sounds.gain_pan(w);
-                    let gain = gain * f32::from(velocity) / 127.0;
-                    a.play_hit(s, (gain, pan), tag, timing.take());
+                    // 強さが届く入力なら、いつもの強さで譜面どおり、強く叩けば大きく（キーボードは譜面どおり）
+                    let by_touch = level.is_some() && crate::touch::by_touch();
+                    let (gain, pan) = self.chart_sounds.hit_gain_pan(w, by_touch);
+                    a.play_hit(s, (gain * level.unwrap_or(1.0), pan), tag, timing.take());
                 }
             }
         }
@@ -2382,6 +2442,114 @@ impl Play {
             DrumLane::SD => self.rim_strokes.get(&wav).copied().unwrap_or(Stroke::Head),
             _ => Stroke::Head,
         }
+    }
+
+    /// レーン `lane` の音 `wav` の音符が、ライドのベルの音符か
+    pub fn is_ride_bell(&self, lane: DrumLane, wav: u16) -> bool {
+        lane == DrumLane::RD && self.ride_bells.contains(&wav)
+    }
+
+    /// 譜面にライドのベルの音符がある
+    pub fn has_ride_bells(&self) -> bool {
+        !self.ride_bells.is_empty()
+    }
+
+    /// `drum_sounds` が OFF でも、叩いたら譜面の音を鳴らす特殊な音の種類を決める
+    pub fn set_chart_kinds(&mut self, kinds: KindSet) {
+        self.chart_kinds = kinds;
+    }
+
+    /// 譜面の音で鳴らす特殊な音の音符がある（音源のパッドを消す用意が要る）
+    pub fn has_chart_kinds(&self) -> bool {
+        !self.chart_kinds.is_empty()
+            && (0..self.judge.notes().len()).any(|i| {
+                self.judge
+                    .kind_of(i)
+                    .is_some_and(|k| self.chart_kinds.contains(k))
+            })
+    }
+
+    /// 叩いて音符 `took`（取れなければ None）を取ったとき、アプリが音を鳴らすか。譜面の音を鳴らす設定か、
+    /// 譜面の音で鳴らす種類の音符を取ったか、音源の音を消しているパッドで叩いたとき
+    fn sounds_hit(&self, took: Option<usize>) -> bool {
+        self.drum_sounds
+            || self.hit_on_muted
+            || took
+                .and_then(|i| self.judge.kind_of(i))
+                .is_some_and(|k| self.chart_kinds.contains(k))
+    }
+
+    /// 判定にかける音符（自動のレーンは除く）を、パッドの音を消す予定を立てる形で
+    fn song_notes(&self) -> Vec<SongNote> {
+        self.judge
+            .notes()
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| !self.judge.is_auto(n.lane))
+            .map(|(i, n)| {
+                let kind = self.judge.kind_of(i);
+                SongNote {
+                    ms: n.ms,
+                    lane: n.lane,
+                    kind,
+                    extra: kind.and_then(|k| self.extra_lanes.lane_of(k)),
+                }
+            })
+            .collect()
+    }
+
+    /// 音源の機器の割り当て `targets`（ノート番号→割り当て先）のうち、譜面の音で鳴らす音符を叩くパッドのノート番号
+    pub fn chart_pad_notes(&self, targets: &BTreeMap<u8, Target>) -> Vec<u8> {
+        let notes = self.song_notes();
+        let dedicated = pad_mute::dedicated(targets.values().copied(), &notes);
+        targets
+            .iter()
+            .filter(|&(_, &t)| pad_mute::needs(t, &notes, dedicated, self.chart_kinds))
+            .map(|(&n, _)| n)
+            .collect()
+    }
+
+    /// 音源の用意ができた。パッドの音を消す予定を立てる
+    pub fn set_pad_units(&mut self, targets: BTreeMap<u8, Target>, units: pad_mute::Units) {
+        let m = self.build_pad_mute(&targets, &units);
+        log::info!(
+            "pads muted for chart sounds: {:?}, {} switches planned",
+            m.units().iter().map(|u| u.label()).collect::<Vec<_>>(),
+            m.planned()
+        );
+        self.pad_mute = (!m.is_empty()).then_some(m);
+        self.pad_source = Some((targets, units, self.judge.notes().len()));
+    }
+
+    fn build_pad_mute(&self, targets: &BTreeMap<u8, Target>, units: &pad_mute::Units) -> PadMute {
+        PadMute::new(
+            units,
+            targets,
+            &self.song_notes(),
+            self.chart_kinds,
+            self.judge.windows().poor,
+        )
+    }
+
+    /// 今の曲の時刻に合わせて、音源のパッドの音を消す・戻す切り替え。止めているときと曲が終わったら全部戻す
+    pub fn pad_changes(&mut self) -> Vec<(drum_module::vseries::Unit, bool)> {
+        // 練習は周ごとに音符を足すので、増えたら予定を立て直す
+        let len = self.judge.notes().len();
+        if let (Some(_), Some((targets, units, built))) = (&self.pad_mute, &self.pad_source)
+            && *built != len
+        {
+            let fresh = self.build_pad_mute(targets, units);
+            if let Some(m) = self.pad_mute.as_mut() {
+                m.rebuild_from(fresh);
+            }
+            if let Some(src) = self.pad_source.as_mut() {
+                src.2 = len;
+            }
+        }
+        let now = (!self.paused() && !self.finished()).then(|| self.judge_ms(self.now_ms()));
+        self.pad_mute
+            .as_mut()
+            .map_or_else(Vec::new, |m| m.changes(now))
     }
 
     /// 叩く特殊な音の音符がある（スプラッシュ・チャイナのほか、叩くにしたクラップなど）
@@ -3321,6 +3489,44 @@ mod tests {
     }
 
     #[test]
+    fn chart_sounds_play_for_the_chosen_special_sounds_only() {
+        // RD にライドとチャイナ（音の名前で分かる）。叩いた音を鳴らさない設定
+        let text = "#BPM 120\n#WAV01 ride.ogg\n#WAV02 china.ogg\n#00119: 0102\n";
+        let mut p = load_text("chart-kinds", text, &Rules::default());
+        let china = (0..p.judge.notes().len())
+            .find(|&i| p.judge.kind_of(i) == Some(SoundKind::China))
+            .unwrap();
+        let ride = 1 - china;
+        assert!(!p.sounds_hit(Some(china)));
+        assert!(!p.has_chart_kinds());
+        p.set_chart_kinds(KindSet::one(SoundKind::China));
+        assert!(p.has_chart_kinds());
+        assert!(p.sounds_hit(Some(china)));
+        assert!(!p.sounds_hit(Some(ride)));
+        assert!(!p.sounds_hit(None));
+        // 音源の音を消しているパッドで叩いたら、ほかの音符も空打ちも鳴らす
+        p.hit_on_muted = true;
+        assert!(p.sounds_hit(Some(ride)) && p.sounds_hit(None));
+        // ライドのパッドしか無ければ、そのパッドがチャイナのために消すパッド
+        let rd = Target::Lane(DrumLane::RD);
+        let map: BTreeMap<u8, Target> = [(51, rd), (49, Target::Lane(DrumLane::CY))].into();
+        assert_eq!(p.chart_pad_notes(&map), vec![51]);
+        // チャイナのパッドがあれば、そちらだけ
+        let mut with_pad = map.clone();
+        with_pad.insert(52, Target::kind(SoundKind::China));
+        assert_eq!(p.chart_pad_notes(&with_pad), vec![52]);
+        p.set_pad_units(
+            with_pad,
+            pad_mute::Units {
+                by_note: vec![(52, vec![drum_module::vseries::Unit::Aux1Head])],
+                ready: vec![drum_module::vseries::Unit::Aux1Head],
+            },
+        );
+        // 止めているあいだは全部戻したまま（まだ消していないので送るものは無い）
+        assert!(p.pad_mute.is_some());
+    }
+
+    #[test]
     fn a_play_can_be_backed_out_of_before_the_first_note() {
         // 最初の音符は 2 小節目の頭（BPM 120 で 2000ms）。読んだ直後は曲の前の空白の中
         let text = "#BPM 120\n#WAV01 sd.ogg\n#00212: 01\n";
@@ -3841,11 +4047,11 @@ mod tests {
         let mut p = load_text("pick", text, &rules);
         p.set_inputs(vec![("V".into(), MidiProfile::roland_vdrums())]);
         let at = us(&p, 2005.0);
-        p.hit(Target::Lane(CY), 100, (at, at), None, (None, false));
+        p.hit(Target::Lane(CY), (100, None), (at, at), None, (None, false));
         // 右シンバルを 2510ms に握る（譜面にチョークが無い）→ 2 拍目に寄せて拾う
         p.choke(Pad::Crash2, Some(Target::Lane(CY)), us(&p, 2510.0));
         let at = us(&p, 3000.0);
-        p.hit(Target::Lane(RD), 100, (at, at), None, (None, false));
+        p.hit(Target::Lane(RD), (100, None), (at, at), None, (None, false));
         // ライドは譜面のチョークに当たるので拾わない
         p.choke(Pad::Ride, Some(Target::Lane(RD)), us(&p, 3490.0));
         p.advance_to(f64::INFINITY);
@@ -3860,7 +4066,7 @@ mod tests {
         let mut p = load_text("pick-off", text, &Rules::default());
         p.set_inputs(vec![("V".into(), MidiProfile::roland_vdrums())]);
         let at = us(&p, 2005.0);
-        p.hit(Target::Lane(CY), 100, (at, at), None, (None, false));
+        p.hit(Target::Lane(CY), (100, None), (at, at), None, (None, false));
         p.choke(Pad::Crash2, Some(Target::Lane(CY)), us(&p, 2510.0));
         assert!(p.outcome().picked_chokes.is_none());
     }

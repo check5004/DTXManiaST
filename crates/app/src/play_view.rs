@@ -18,6 +18,7 @@ use engine::judge::{Judgement, Tally};
 use engine::stroke::Stroke;
 use i18n::{t, tf};
 
+use crate::bell_look::{BellLook, RD_CHIP_W, bell_chips};
 use crate::choke_look::{ChokeLook, LINE_ROW, choke_marks};
 use crate::game::{Fx, GaugeRule, Play};
 use crate::gfx::{Canvas, Gfx, Glyphs, Opt, Src, Tex, fit_scale, src};
@@ -201,7 +202,8 @@ const PIECES: [(f32, f32); LANES] = [
 
 /// 描く音符: レーン、y、濃さ、スネアのどこで叩く音符か、特殊な音の音符なら [`kind_chips`] の絵の段の上、
 /// 特殊な音の追加レーンに出す音符ならそのレーン
-type ShownChip = (DrumLane, f32, f32, Stroke, Option<f32>, Option<Lane>);
+/// 描く音符（レーン・y・不透明度・スネアの叩き方・特殊な音の段・追加レーン・ライドのベル）
+type ShownChip = (DrumLane, f32, f32, Stroke, Option<f32>, Option<Lane>, bool);
 
 /// 判定の文字（PERFECT など）の、真ん中から字の端までの幅のおおよそ
 const JUDGE_HALF_W: i32 = 48;
@@ -386,6 +388,12 @@ fn left_bass_tex(g: &Gfx) -> Option<Tex> {
 fn rim_tex(g: &Gfx) -> Option<Tex> {
     g.skin
         .tex_made("Graphics/7_chips_drums.png", "rim", rim_chips)
+}
+
+/// ライドのベルの音符のチップの絵（[`bell_chips`]。一度作ったら覚えておく）
+fn bell_tex(g: &Gfx) -> Option<Tex> {
+    g.skin
+        .tex_made("Graphics/7_chips_drums.png", "bell", bell_chips)
 }
 
 /// 特殊な音の音符のチップの絵（[`kind_chips`]。一度作ったら覚えておく）
@@ -833,6 +841,8 @@ pub struct Looks {
     pub auto_sound_notes: bool,
     /// シンバルのチョークの印の出し方
     pub choke: ChokeLook,
+    /// ライドのベルの音符の出し方
+    pub bell: BellLook,
     /// 譜面の動画を流す（上流 `bAVIEnabled`）
     pub movie: bool,
     /// レーンの板の不透明度（0〜1。上流 `nMovieAlpha` から）
@@ -901,6 +911,7 @@ impl Looks {
             kinds: KindLook::from_choice(v.choice(s::SPECIAL_NOTES)),
             auto_sound_notes: v.choice(s::AUTO_SOUND_NOTES) == 1,
             choke: ChokeLook::from_choice(v.choice(s::CHOKE_GRAPHICS)),
+            bell: BellLook::from_choice(v.choice(s::RIDE_BELL)),
             movie: v.flag(s::AVI),
             lane_alpha: 1.0 - v.number(s::MOVIE_ALPHA) as f32 / 100.0,
         }
@@ -1827,6 +1838,10 @@ impl PlayView {
         let kind_tex = (looks.kinds != KindLook::Off && play.has_kinds())
             .then(|| kind_tex(g))
             .flatten();
+        // ライドのベルの音符の絵（区別しない設定か、譜面にベルの音符が無ければ作らない）
+        let bell_tex = (looks.bell.shows() && play.has_ride_bells())
+            .then(|| bell_tex(g))
+            .flatten();
         let ahead = |ms: f64| ((ms - now_ms) as f32) * px_per_ms;
         let visible = |ms: f64| {
             let y = looks.ahead_y(ahead(ms));
@@ -1863,6 +1878,7 @@ impl PlayView {
                     play.note_stroke(n),
                     kind_row(play.judge.kind_of(i)),
                     extra_lane(play.note_extra(i)),
+                    play.is_ride_bell(n.lane, n.wav),
                 ));
             }
         }
@@ -1884,6 +1900,7 @@ impl PlayView {
                         Stroke::Head,
                         None,
                         None,
+                        false,
                     ));
                 }
             }
@@ -1901,6 +1918,7 @@ impl PlayView {
                         play.stroke_of(lane, wav),
                         kind_row(play.judge.kind_at(wav, lane)),
                         extra_lane(play.extra_at(wav, lane)),
+                        play.is_ride_bell(lane, wav),
                     ));
                 }
             }
@@ -1915,6 +1933,7 @@ impl PlayView {
                         play.stroke_of(lane, wav),
                         kind_row(play.judge.kind_at(wav, lane)),
                         extra_lane(play.extra_at(wav, lane)),
+                        play.is_ride_bell(lane, wav),
                     ));
                 }
             }
@@ -1931,11 +1950,11 @@ impl PlayView {
                 if visible(n.ms)
                     && let Some(alpha) = looks.chip_alpha(ahead(n.ms))
                 {
-                    shown.push((n.lane, y, 0.3 * alpha, Stroke::Head, None, None));
+                    shown.push((n.lane, y, 0.3 * alpha, Stroke::Head, None, None, false));
                 }
             }
         }
-        for &(lane, y, alpha, _, kind, extra) in &shown {
+        for &(lane, y, alpha, _, kind, extra, _) in &shown {
             let (x, sx, w, pattern) = chip(&looks, lane);
             // 特殊な音の音符は、レーンの色の光（模様）を敷かない（形や色が変わっているので）
             if !pattern || kind.is_some() || extra.is_some() {
@@ -1952,7 +1971,7 @@ impl PlayView {
                 },
             );
         }
-        for &(lane, y, alpha, stroke, kind, extra) in &shown {
+        for &(lane, y, alpha, stroke, kind, extra, bell) in &shown {
             // 特殊な音の追加レーンの音符は、白い列のチップから作った特殊な音の絵（区別しない設定なら白いチップ）
             if let Some(x) = extra {
                 let x = looks.layout.chip[x.i()];
@@ -1982,6 +2001,20 @@ impl PlayView {
                     y - 32.0,
                     Opt {
                         src: Some(src(sx, top, w, 64.0)),
+                        alpha,
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
+            // ライドのベルの音符は、ライドのチップから作ったベルの絵（[`crate::bell_look`]）
+            if let (true, Some(bt), Some(top)) = (bell, &bell_tex, looks.bell.top()) {
+                c.draw_opt(
+                    bt,
+                    x - 5.0,
+                    y - 32.0,
+                    Opt {
+                        src: Some(src(0.0, top, RD_CHIP_W as f32, 64.0)),
                         alpha,
                         ..Default::default()
                     },

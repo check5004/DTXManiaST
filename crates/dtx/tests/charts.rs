@@ -29,6 +29,10 @@ struct Expected {
     extra_lanes: Option<[Vec<String>; 2]>,
     /// シンバルのチョーク（止める時刻と、止めるシンバルのレーン。省略できる）
     chokes: Option<Vec<ExpectedNote>>,
+    /// 譜面に書いたライドのベルの印（`#RIDEBELL`）の `#WAVzz` の番号（省略できる）
+    ride_bells: Option<Vec<String>>,
+    /// ライドのレーンの音のうち、名前がベルらしいものの `#WAVzz` の番号（省略できる）
+    ride_bell_named: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -224,6 +228,20 @@ fn shared_test_charts() {
                     );
                 }
             }
+        }
+        if let Some(want) = &expected.ride_bells {
+            let got = chart.ride_bell_marks().expect("ride bell marks");
+            let want: std::collections::BTreeSet<u16> = want.iter().map(|w| wav(w)).collect();
+            assert_eq!(got, want, "{name}: ride bells");
+        }
+        if let Some(want) = &expected.ride_bell_named {
+            let got: std::collections::BTreeSet<u16> = notes
+                .iter()
+                .filter(|n| n.lane == dtx::DrumLane::RD && chart.ride_bell_named(n.wav))
+                .map(|n| n.wav)
+                .collect();
+            let want: std::collections::BTreeSet<u16> = want.iter().map(|w| wav(w)).collect();
+            assert_eq!(got, want, "{name}: ride bell names");
         }
         if let Some(want) = &expected.rim_names {
             let got: BTreeMap<u16, String> = chart

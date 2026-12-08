@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use dtx::{DrumLane, SoundKind};
+use dtx::{DrumLane, KindSet, SoundKind};
 
 use crate::sound_kinds::{KindPlace, KindPlaces};
 use engine::judge::{BdGroup, CyGroup, FtGroup, HhGroup, HitWindows, LaneGroups};
@@ -187,6 +187,8 @@ pub const RIM_GRAPHICS: &str = "rim_graphics";
 pub const SPECIAL_NOTES: &str = "cymbal_tags";
 /// 自動で鳴らす特殊な音（クラップなど）の音符を出すか
 pub const AUTO_SOUND_NOTES: &str = "auto_sound_notes";
+/// ライドのベルの音符の見た目（[`crate::bell_look`]。区別しないならベルを見分けない）
+pub const RIDE_BELL: &str = "ride_bell";
 /// スネアの音符を違う所で叩いたら、判定の下に札を出す
 pub const STROKE_TAGS: &str = "stroke_tags";
 /// クロススティックの音符をリム（リムショット）で叩いても合っているとする
@@ -388,6 +390,14 @@ const SPECIAL_NOTES_CHOICES: &[Choice] = choices![
     "both" => tr("Shape & Color", "形と色"),
     "shape" => tr("Shape", "形"),
     "color" => tr("Color", "色"),
+    "off" => tr("OFF", "区別しない"),
+];
+
+/// ライドのベルの音符の見た目（並びは [`crate::bell_look::BellLook`] と同じ）
+const RIDE_BELL_CHOICES: &[Choice] = choices![
+    "dome" => tr("Dome", "山"),
+    "diamond" => tr("Diamond", "ひし形"),
+    "gold" => tr("Gold Dome", "金色の山"),
     "off" => tr("OFF", "区別しない"),
 ];
 
@@ -608,6 +618,55 @@ const fn sound_kind(key: &'static str, name: Tr, auto: bool, desc: Tr) -> Def {
     }
 }
 
+/// 特殊な音を叩いたときに鳴らす音のキー（[`SoundKind::ALL`] の並び）。0 が電子ドラム、1 が譜面の音
+pub const KIND_SOUND_KEYS: [&str; 7] = [
+    "kind_sound_splash",
+    "kind_sound_china",
+    "kind_sound_cowbell",
+    "kind_sound_clap",
+    "kind_sound_tambourine",
+    "kind_sound_shaker",
+    "kind_sound_percussion",
+];
+
+/// 特殊な音の種類 `kind` を叩いたときに鳴らす音のキー
+pub fn kind_sound_key(kind: SoundKind) -> &'static str {
+    let i = SoundKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+    KIND_SOUND_KEYS[i]
+}
+
+const KIND_SOUND_SECTION: Tr = tr("Special Hit Sounds", "特殊な音を叩いたときの音");
+
+/// 特殊な音を叩いたときの音の小見出し
+pub fn kind_sound_section() -> &'static str {
+    KIND_SOUND_SECTION.get()
+}
+
+/// 特殊な音を叩いたときの音の選択肢
+const KIND_SOUND_CHOICES: &[Choice] = choices![
+    "module" => tr("Drum Module", "電子ドラム"),
+    "chart" => tr("Chart", "譜面の音"),
+];
+
+/// 特殊な音を叩いたときの音。既定は電子ドラム
+const fn kind_sound(key: &'static str, name: Tr) -> Def {
+    Def {
+        key,
+        group: Group::Pads,
+        section: KIND_SOUND_SECTION,
+        name,
+        kind: Kind::Choice {
+            choices: KIND_SOUND_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "The sound when you hit this kind of note.\nDrum Module: your drum module's own sound.\nChart: the app plays the chart's sound. Turn that pad down on your module.\nWith Hit Sounds ON, the chart's sound plays either way.",
+            "この音の音符を叩いたときの音です。\n電子ドラム: 電子ドラムの音のままです。\n譜面の音: アプリが譜面の音を鳴らします。電子ドラムのそのパッドの音量は本体で下げてください。\n「叩いた音」が ON なら、どちらでも譜面の音が鳴ります。",
+        ),
+        in_play: false,
+    }
+}
+
 /// 特殊な音の追加レーン 1 本目・2 本目を差し込む所（[`crate::lane_layout::EXTRA_PLACES`] の添字）
 pub const EXTRA_LANE_PLACES: [&str; 2] = ["extra_lane1_place", "extra_lane2_place"];
 /// 特殊な音の追加レーン 1 本目・2 本目のパッドの絵（[`crate::lane_layout::ExtraPad`]）
@@ -690,6 +749,43 @@ pub const SE_VOLUME: &str = "se_volume";
 pub const BGM_SOUND: &str = "bgm_sound";
 pub const BGM_ADJUST: &str = "bgm_adjust";
 pub const METRONOME: &str = "metronome";
+
+/// 叩く強さで叩いた音の大きさを変える度合い（[`crate::touch::Response::ALL`] と同じ並び）
+pub const HIT_DYNAMICS: &str = "hit_dynamics";
+/// 譜面が同じ音を小さい音量で別に登録した音符（ゴーストなど）を、強さが届く機器では叩いた強さに任せるか
+pub const CHART_DYNAMICS: &str = "chart_dynamics";
+
+const HIT_DYNAMICS_SECTION: Tr = tr("Hit Dynamics", "叩く強さ");
+
+const HIT_DYNAMICS_CHOICES: &[Choice] = &[
+    Choice {
+        key: "off",
+        label: tr("Off", "変えない"),
+    },
+    Choice {
+        key: "low",
+        label: tr("Low", "小さく"),
+    },
+    Choice {
+        key: "normal",
+        label: tr("Normal", "ふつう"),
+    },
+    Choice {
+        key: "high",
+        label: tr("High", "大きく"),
+    },
+];
+
+const CHART_DYNAMICS_CHOICES: &[Choice] = &[
+    Choice {
+        key: "touch",
+        label: tr("By Velocity", "叩いた強さで"),
+    },
+    Choice {
+        key: "chart",
+        label: tr("As Charted", "譜面のまま"),
+    },
+];
 
 /// 音量ミキサーの系統ごとの音量（全体の音量の下に並べる順。[`crate::audio::Bus::ALL`] と同じ並び）
 pub const VOLUMES: [&str; 4] = [AUTO_VOLUME, CHIP_VOLUME, METRONOME_VOLUME, SE_VOLUME];
@@ -1193,6 +1289,16 @@ pub const ALL: &[Def] = &[
         ),
     ),
     view_choice(
+        RIDE_BELL,
+        VIEW_ORDER,
+        tr("Ride Bell Notes", "ライドのベルの音符"),
+        RIDE_BELL_CHOICES,
+        tr(
+            "How ride notes played on the bell (cup) look. Bells are found by their sound, or by bell marks set in DTX Web Editor.\nWith OFF they look like normal ride notes. Judgment never changes.",
+            "ライドの音符のうち、ベル（カップ）の音の音符の見た目です。音で見分け、DTX Web Editor でベルの印を付けた譜面はそれに従います。\n「区別しない」は普通のライドの音符と同じ見た目です。判定は変わりません。",
+        ),
+    ),
+    view_choice(
         HID_SUD,
         VIEW_HIDE,
         tr("Note Hiding", "音符を隠す"),
@@ -1530,6 +1636,16 @@ pub const ALL: &[Def] = &[
         ),
         in_play: false,
     },
+    kind_sound("kind_sound_splash", tr("Splash", "スプラッシュ")),
+    kind_sound("kind_sound_china", tr("China", "チャイナ")),
+    kind_sound("kind_sound_cowbell", tr("Cowbell", "カウベル")),
+    kind_sound("kind_sound_clap", tr("Clap", "クラップ")),
+    kind_sound("kind_sound_tambourine", tr("Tambourine", "タンバリン")),
+    kind_sound("kind_sound_shaker", tr("Shaker", "シェイカー")),
+    kind_sound(
+        "kind_sound_percussion",
+        tr("Other Percussion", "そのほかの打楽器"),
+    ),
     volume(
         AUTO_VOLUME,
         tr("BGM Volume", "BGM の音量"),
@@ -1589,6 +1705,36 @@ pub const ALL: &[Def] = &[
             "拍ごとにクリックを鳴らします（小節の頭は強く）。演奏中も一時停止から切り替えられます。\n区間練習では、「練習」の設定の「メトロノーム」に従います。",
         ),
         in_play: true,
+    },
+    Def {
+        key: HIT_DYNAMICS,
+        group: Group::Sound,
+        section: HIT_DYNAMICS_SECTION,
+        name: tr("Velocity Sensitivity", "叩く強さで音量を変える"),
+        kind: Kind::Choice {
+            choices: HIT_DYNAMICS_CHOICES,
+            default: 2,
+        },
+        desc: tr(
+            "Changes how loud the chart's drum sounds play by how hard you hit, on e-drums and pads that send velocity.\nHit at your usual strength and they play as charted; harder is louder, softer is quieter. Your usual strength is learned per device and pad from your hits. The keyboard always plays as charted.",
+            "電子ドラムやパッドで叩いた強さで、叩いた音（譜面の音）の大きさを変えます。\nいつもの強さで叩くと譜面どおり、強く叩くと大きく、弱く叩くと小さく鳴ります。いつもの強さは、機器とパッドごとに叩いた音から覚えます。キーボードはいつも譜面どおりです。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: CHART_DYNAMICS,
+        group: Group::Sound,
+        section: HIT_DYNAMICS_SECTION,
+        name: tr("Ghost Note Volume", "譜面の強弱（ゴーストなど）"),
+        kind: Kind::Choice {
+            choices: CHART_DYNAMICS_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "Many charts play the same sound quieter for ghost notes and soft hits.\nBy Velocity: on devices that send velocity, those notes play at the sound's normal volume and your hit sets how loud they are. As Charted: they stay quieter as the chart sets them. The keyboard and auto lanes always play as charted.",
+            "譜面には、同じ音を小さい音量で鳴らす音符（ゴーストや弱い打ち）がよくあります。\n叩いた強さで: 強さが届く機器では、その音符もその音のふつうの大きさにして、大きさは叩いた強さで決めます。譜面のまま: 譜面どおり小さく鳴らします。キーボードと自動で叩くレーンは、いつも譜面どおりです。",
+        ),
+        in_play: false,
     },
     Def {
         key: BGM_ADJUST,
@@ -1949,6 +2095,16 @@ impl Values {
         [HH_PRIORITY, FT_PRIORITY, CY_PRIORITY].map(|k| self.choice(k) == 1)
     }
 
+    /// 叩く強さで叩いた音の大きさを変える度合い
+    pub fn hit_dynamics(&self) -> crate::touch::Response {
+        crate::touch::Response::ALL[self.choice(HIT_DYNAMICS)]
+    }
+
+    /// 強さが届く機器で、譜面の小さい音量の音符（ゴーストなど）を叩いた強さに任せる
+    pub fn dynamics_by_touch(&self) -> bool {
+        self.choice(CHART_DYNAMICS) == 0
+    }
+
     /// MISS のゲージの減りにかける数
     pub fn damage_factor(&self) -> f64 {
         DAMAGE_FACTORS[self.choice(DAMAGE_LEVEL)]
@@ -1989,6 +2145,14 @@ impl Values {
     /// 特殊な音の種類 `kind` の扱いを決める
     pub fn set_kind_place(&mut self, kind: SoundKind, place: KindPlace) {
         self.set_raw(sound_kind_key(kind), place.index() as i64);
+    }
+
+    /// 叩いたら譜面の音を鳴らす特殊な音の種類（特殊な音を叩いたときの音で「譜面の音」にしたもの）
+    pub fn chart_sound_kinds(&self) -> KindSet {
+        SoundKind::ALL
+            .into_iter()
+            .filter(|&k| self.choice(kind_sound_key(k)) == 1)
+            .fold(KindSet::EMPTY, |s, k| s.union(KindSet::one(k)))
     }
 
     /// 特殊な音の種類ごとの扱い（全部の曲の設定）

@@ -19,6 +19,7 @@ mod audio;
 mod awake;
 mod backup;
 mod band;
+mod bell_look;
 mod capture;
 mod chart_picture;
 mod chart_sound;
@@ -62,6 +63,7 @@ mod module_probe;
 mod movie;
 mod nx_import;
 mod pad_guard;
+mod pad_mute;
 mod perf;
 mod play_view;
 mod practice;
@@ -75,6 +77,7 @@ mod replay_view;
 mod result_drill;
 mod result_training;
 mod result_view;
+mod ride_bell;
 mod rim_look;
 mod section_sound;
 mod select;
@@ -93,6 +96,7 @@ mod text;
 mod time;
 mod title_view;
 mod today;
+mod touch;
 mod ui;
 mod update;
 mod update_view;
@@ -572,6 +576,12 @@ struct App {
     kits: module_kits::Kits,
     /// 簡易設定で V51 のキットを選んで、V51 を切り替えている（簡易設定を閉じたら前のキットに戻す）
     auditioning: bool,
+    /// 譜面の音で鳴らすパッドの用意を音源に頼んだ（頼みの番号と、音源の機器の割り当て）。答えを待っている
+    pad_wait: Option<(u64, BTreeMap<u8, engine::input::Target>)>,
+    /// 最後に頼んだ番号
+    pad_ticket: u64,
+    /// 音源のパッドの音を消すことがある演奏をしている（終わったら戻す）
+    pads_live: bool,
     /// キットを選ぶあいだに流す、曲の見せ場
     kit_demo: kit_demo::KitDemo,
     /// 選曲で選んでいる譜面と、その曲に決めた V51 のキット（譜面が変わったら読み直す）
@@ -806,6 +816,10 @@ fn apply_volumes(config: &Config) {
     for (bus, key) in audio::Bus::ALL.into_iter().zip(settings::VOLUMES) {
         audio::set_bus_volume(bus, config.settings.number(key) as u8);
     }
+    touch::set(
+        config.settings.hit_dynamics(),
+        config.settings.dynamics_by_touch(),
+    );
 }
 
 /// 2 回叩きと見なす間（上流と同じ 0.5 秒）
@@ -821,6 +835,7 @@ impl App {
         let midi = open_midi(&config);
         // 最初の音（タイトルの音）から設定の音量で鳴らす
         apply_volumes(&config);
+        touch::seed(&config.usual_velocities());
         let mut pending = None;
         // 引数がフォルダなら曲のフォルダに足し、譜面ならすぐ遊ぶ
         if let Some(p) = arg {
@@ -893,6 +908,9 @@ impl App {
             quit: false,
             kits: module_kits::Kits::start(),
             auditioning: false,
+            pad_wait: None,
+            pad_ticket: 0,
+            pads_live: false,
             kit_demo: kit_demo::KitDemo::default(),
             select_kit: (None, None),
             startup_error: None,
@@ -1151,6 +1169,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         info.import = Some(self.import.info());
         info.check = self.model_check.as_ref();
@@ -1430,6 +1449,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         if info.devices.is_empty() {
             rows.push(("MIDI".to_owned(), t("No devices", "機器なし").to_owned()));
@@ -1925,6 +1945,7 @@ impl App {
             },
             choke: game::ChokeMode::from_choice(v.choice(settings::CHOKE)),
             pick_chokes: v.flag(settings::PICK_CHOKES),
+            ride_bell: bell_look::BellLook::from_choice(v.choice(settings::RIDE_BELL)).shows(),
         }
     }
 
@@ -1952,6 +1973,8 @@ impl App {
     /// 読み込んだ曲を鳴らし始め、演奏の画面にする
     fn enter_play(&mut self, mut play: Play) {
         let label = self.songs.chart_label(&play.path);
+        play.set_chart_kinds(self.config.settings.chart_sound_kinds());
+        self.prepare_pads(&play);
         play.begin();
         let lag = play_view::LagDigits::from_config(&self.config);
         let looks = play_view::Looks::from_settings(&self.config.settings);
@@ -1969,6 +1992,72 @@ impl App {
             );
         }
         self.screen = Screen::Play(Box::new(play), Box::new(view));
+    }
+
+    /// 譜面の音で鳴らす特殊な音の音符があり、対応している音源をつないでいれば、その音符を叩くパッドの音を
+    /// 消せるよう音源に用意を頼む（音量を読んで覚える）。用意ができたら [`Self::pump_pad_mute`] で予定を立てる
+    fn prepare_pads(&mut self, play: &Play) {
+        self.pad_wait = None;
+        if std::mem::take(&mut self.pads_live) {
+            self.kits.release_pads();
+        }
+        if play.replay().is_some() || !play.has_chart_kinds() {
+            return;
+        }
+        let Some(model) = self.kits.model() else {
+            return;
+        };
+        // 音源の MIDI 入力のポート（機種の名前のポート）の割り当て
+        let ports = self.ports();
+        let Some(i) = ports
+            .iter()
+            .position(|p| p.open && module_link::port_model(&p.name) == Some(model))
+        else {
+            log::info!("chart sounds: no MIDI input from the {}", model.name);
+            return;
+        };
+        let profile = &inputs::profiles(&self.config, ports)[i];
+        let targets: BTreeMap<u8, engine::input::Target> = profile
+            .notes
+            .keys()
+            .filter_map(|&n| Some((n, profile.note_target(n)?)))
+            .collect();
+        let needed = play.chart_pad_notes(&targets);
+        if needed.is_empty() {
+            log::info!("chart sounds: no {} pad plays those notes", model.name);
+            return;
+        }
+        self.pad_ticket += 1;
+        self.kits
+            .prepare_pads(self.pad_ticket, targets.keys().copied().collect(), needed);
+        self.pad_wait = Some((self.pad_ticket, targets));
+    }
+
+    /// 演奏しているあいだ、譜面の音で鳴らす音符の前後で音源のパッドの音を消す・戻す（画面のフレームごと）。
+    /// 演奏の画面でなくなったら全部戻す
+    fn pump_pad_mute(&mut self) {
+        let Screen::Play(play, _) = &mut self.screen else {
+            if std::mem::take(&mut self.pads_live) || self.pad_wait.take().is_some() {
+                self.kits.release_pads();
+            }
+            return;
+        };
+        if let Some((ticket, _)) = &self.pad_wait {
+            let ready = {
+                let mut st = self.kits.state();
+                match &st.pads {
+                    Some((t, _)) if t == ticket => st.pads.take(),
+                    _ => None,
+                }
+            };
+            if let (Some((_, units)), Some((_, targets))) = (ready, self.pad_wait.take()) {
+                play.set_pad_units(targets, units);
+                self.pads_live = true;
+            }
+        }
+        if self.pads_live {
+            self.kits.mute_pads(play.pad_changes());
+        }
     }
 
     /// 演奏中のやり直し。読み込みの画面を出さずにすぐ始める
@@ -2355,6 +2444,10 @@ impl App {
         let session = self
             .history
             .save(p, Some(play_score(&finish, cleared)), end_ms);
+        // 叩いて分かったいつもの強さを、次にアプリを開いたときのために残す
+        if self.config.set_usual_velocities(&touch::learned()) {
+            self.config.save();
+        }
         // 選曲に戻ったら、ランキングに今回のプレイを出す
         self.ranking.set_latest(session);
         let stats = self.history.chart_stats();
@@ -2493,6 +2586,7 @@ impl App {
             self.kits.end_audition();
         }
         self.pump_kit_demo();
+        self.pump_pad_mute();
         // つないでいる音源の機種が分かった・変わったら、この曲のキットをその機種のものに読み直す
         let kit_for = self.kits.model().map(|m| m.key);
         if let Some(t) = &mut self.timing
@@ -2908,6 +3002,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         info.timing = self.timing.as_ref().map(SongTiming::info);
         info.import = Some(self.import.info());
@@ -3171,6 +3266,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         info.song = self.songs.selected_chart().is_some();
         info.song_kinds = &self.song_kinds;
@@ -3600,7 +3696,9 @@ impl App {
             ItemId::SongKit => self.set_song_kit(v),
             ItemId::Table(key) => {
                 self.config.settings.set_raw(key, v);
-                if settings::VOLUMES.contains(&key) {
+                if settings::VOLUMES.contains(&key)
+                    || [settings::HIT_DYNAMICS, settings::CHART_DYNAMICS].contains(&key)
+                {
                     apply_volumes(&self.config);
                 }
                 if key == settings::SMALL_UPDATES {
@@ -5593,6 +5691,7 @@ impl App {
                     &self.songs,
                     &self.monitor_list,
                     &self.updater,
+                    &self.kits,
                 );
                 info.timing = self.timing.as_ref().map(SongTiming::info);
                 info.import = Some(self.import.info());
@@ -5650,6 +5749,7 @@ impl App {
                         &self.songs,
                         &self.monitor_list,
                         &self.updater,
+                        &self.kits,
                     );
                     info.song = self.songs.selected_chart().is_some();
                     info.song_kinds = &self.song_kinds;
@@ -5700,6 +5800,7 @@ impl App {
                         &self.songs,
                         &self.monitor_list,
                         &self.updater,
+                        &self.kits,
                     );
                     info.play = Some(play_pos(play));
                     info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -5777,6 +5878,7 @@ fn config_info<'a>(
     songs: &SongList,
     monitors: &'a [window_mode::MonitorInfo],
     updater: &update::Updater,
+    kits: &module_kits::Kits,
 ) -> ConfigInfo<'a> {
     let ports = midi.as_ref().map_or(&[][..], |m| m.ports.as_slice());
     let profiles = inputs::profiles(config, ports);
@@ -5816,6 +5918,7 @@ fn config_info<'a>(
         monitors,
         import: None,
         kit: None,
+        module: kits.model().map(|m| m.name.to_owned()),
         update: updater.view(),
         check: None,
         song_kinds: &[],
