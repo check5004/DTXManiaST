@@ -793,7 +793,9 @@ impl Play {
                 .fold(0.0, f64::max)
                 + REPLAY_TAIL_MS
         };
+        let strengths: Vec<(DrumLane, u8)> = r.takes.iter().map(|t| (t.lane, t.velocity)).collect();
         play.replay = Some(Feed {
+            levels: crate::touch::replay_levels(&strengths),
             takes: r.takes,
             matched: r.matched,
             sounds,
@@ -1910,6 +1912,7 @@ impl Play {
                 break;
             }
             let sound = f.sounds[f.next_sound];
+            let level = f.levels.get(f.next_sound).copied().flatten();
             f.next_sound += 1;
             // 譜面の音で鳴らす種類の音符は、叩いた音を鳴らさない設定でも鳴らしていた
             let chart_note = t
@@ -1927,8 +1930,9 @@ impl Play {
                 a.stop_at(HH_TAG, at);
             }
             if let Some(s) = self.sounds.get(&wav) {
-                let (gain, pan) = self.chart_sounds.gain_pan(wav);
-                let gain = gain * f32::from(t.velocity) / 127.0;
+                let by_touch = level.is_some() && crate::touch::by_touch();
+                let (gain, pan) = self.chart_sounds.hit_gain_pan(wav, by_touch);
+                let gain = gain * level.unwrap_or(1.0);
                 a.play_chip(s, at, None, (gain, pan), (Bus::Hits, tag));
             }
         }
@@ -1972,7 +1976,20 @@ impl Play {
                         .or((!kinds.is_empty()).then_some(Target::Kinds(kinds)))
                         .or(extra.map(Target::Extra));
                     if let Some(target) = target {
-                        hits.push((target, velocity, host_us, articulation, hh_pedal, half_open));
+                        // 叩いた強さを、その機器のそのパッドのいつもの強さと比べる
+                        let level = crate::touch::level(
+                            crate::midi::base_name(name),
+                            &format!("{pad:?}"),
+                            velocity,
+                        );
+                        hits.push((
+                            target,
+                            (velocity, level),
+                            host_us,
+                            articulation,
+                            hh_pedal,
+                            half_open,
+                        ));
                     }
                 }
                 Some(InputEvent::HiHatPedal { value, .. }) => self.hh_pedal = Some(value),
@@ -2108,7 +2125,13 @@ impl Play {
             hh_pedal: None,
             half_open: false,
         });
-        self.hit(Target::Lane(lane), 100, (at_us, at_us), None, (None, false));
+        self.hit(
+            Target::Lane(lane),
+            (crate::touch::KEYBOARD_VELOCITY, None),
+            (at_us, at_us),
+            None,
+            (None, false),
+        );
     }
 
     /// 開発用: キーボードで、電子ドラムと同じく強さのある打を送る（`DTXMANIAST_KEY_VELOCITY=1`）。
@@ -2126,21 +2149,23 @@ impl Play {
             hh_pedal: None,
             half_open: false,
         });
+        let level = crate::touch::level(crate::inputs::keyboard(), &format!("{lane:?}"), velocity);
         self.hit(
             Target::Lane(lane),
-            velocity,
+            (velocity, level),
             (at_us, at_us),
             Some(Articulation::Head),
             (None, false),
         );
     }
 
+    /// `velocity` は強さと、叩いた音にかける倍率（いつもの強さと比べたもの。強さが届かない入力なら None）。
     /// `at_us` は叩いた時刻と、アプリに届いた時刻（ホスト時刻）。`hh_pedal` は叩いた瞬間のハイハットの開き具合と、
     /// 半開きだったか（[`InputEvent::Hit`]）
     fn hit(
         &mut self,
         target: Target,
-        velocity: u8,
+        (velocity, level): (u8, Option<f32>),
         (at_us, arrival_us): (i64, i64),
         articulation: Option<Articulation>,
         (hh_pedal, half_open): (Option<u8>, bool),
@@ -2183,15 +2208,16 @@ impl Play {
                 hh_pedal,
                 target: None,
             },
-            Some(timing),
+            Some((timing, level)),
             half_open,
         );
         self.hit_on_muted = false;
     }
 
-    /// 判定の時刻 `t.ms` に叩いた。`live` は叩いた時刻（遊んでいるとき）。リプレイなら None で、音は先に出力へ渡してある。
+    /// 判定の時刻 `t.ms` に叩いた。`live` は叩いた時刻と叩いた音にかける倍率（遊んでいるとき。[`Self::hit`]）。
+    /// リプレイなら None で、音は先に出力へ渡してある。
     /// `half_open` はハイハットを半開きで叩いたこと（HH と HHO のどちらの音符も取れる）
-    fn strike(&mut self, t: Take, live: Option<HitTiming>, half_open: bool) {
+    fn strike(&mut self, t: Take, live: Option<(HitTiming, Option<f32>)>, half_open: bool) {
         let Take {
             ms,
             lane,
@@ -2266,7 +2292,8 @@ impl Play {
         }
         self.record(&events, articulation, hh_pedal);
         self.release_if_done();
-        let mut timing = live;
+        let level = live.and_then(|(_, l)| l);
+        let mut timing = live.map(|(t, _)| t);
         // 叩いた音を鳴らす: 譜面の音を鳴らす設定、譜面の音で鳴らす種類の音符を取った、音源の音を消しているパッドで叩いた
         if self.sounds_hit(struck.took()) && live.is_some() {
             // 取った音符の音を鳴らす。空打ちなら空打ちの音、無ければそのレーンの一番近い音符の音。
@@ -2296,9 +2323,10 @@ impl Play {
                 if let Some(w) = wav
                     && let Some(s) = self.sounds.get(&w)
                 {
-                    let (gain, pan) = self.chart_sounds.gain_pan(w);
-                    let gain = gain * f32::from(velocity) / 127.0;
-                    a.play_hit(s, (gain, pan), tag, timing.take());
+                    // 強さが届く入力なら、いつもの強さで譜面どおり、強く叩けば大きく（キーボードは譜面どおり）
+                    let by_touch = level.is_some() && crate::touch::by_touch();
+                    let (gain, pan) = self.chart_sounds.hit_gain_pan(w, by_touch);
+                    a.play_hit(s, (gain * level.unwrap_or(1.0), pan), tag, timing.take());
                 }
             }
         }

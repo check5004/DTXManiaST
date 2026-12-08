@@ -747,6 +747,43 @@ pub const BGM_SOUND: &str = "bgm_sound";
 pub const BGM_ADJUST: &str = "bgm_adjust";
 pub const METRONOME: &str = "metronome";
 
+/// 叩く強さで叩いた音の大きさを変える度合い（[`crate::touch::Response::ALL`] と同じ並び）
+pub const HIT_DYNAMICS: &str = "hit_dynamics";
+/// 譜面が同じ音を小さい音量で別に登録した音符（ゴーストなど）を、強さが届く機器では叩いた強さに任せるか
+pub const CHART_DYNAMICS: &str = "chart_dynamics";
+
+const HIT_DYNAMICS_SECTION: Tr = tr("Hit Dynamics", "叩く強さ");
+
+const HIT_DYNAMICS_CHOICES: &[Choice] = &[
+    Choice {
+        key: "off",
+        label: tr("Off", "変えない"),
+    },
+    Choice {
+        key: "low",
+        label: tr("Low", "小さく"),
+    },
+    Choice {
+        key: "normal",
+        label: tr("Normal", "ふつう"),
+    },
+    Choice {
+        key: "high",
+        label: tr("High", "大きく"),
+    },
+];
+
+const CHART_DYNAMICS_CHOICES: &[Choice] = &[
+    Choice {
+        key: "touch",
+        label: tr("By Velocity", "叩いた強さで"),
+    },
+    Choice {
+        key: "chart",
+        label: tr("As Charted", "譜面のまま"),
+    },
+];
+
 /// 音量ミキサーの系統ごとの音量（全体の音量の下に並べる順。[`crate::audio::Bus::ALL`] と同じ並び）
 pub const VOLUMES: [&str; 4] = [AUTO_VOLUME, CHIP_VOLUME, METRONOME_VOLUME, SE_VOLUME];
 
@@ -1655,6 +1692,36 @@ pub const ALL: &[Def] = &[
         in_play: true,
     },
     Def {
+        key: HIT_DYNAMICS,
+        group: Group::Sound,
+        section: HIT_DYNAMICS_SECTION,
+        name: tr("Velocity Sensitivity", "叩く強さで音量を変える"),
+        kind: Kind::Choice {
+            choices: HIT_DYNAMICS_CHOICES,
+            default: 2,
+        },
+        desc: tr(
+            "Changes how loud the chart's drum sounds play by how hard you hit, on e-drums and pads that send velocity.\nHit at your usual strength and they play as charted; harder is louder, softer is quieter. Your usual strength is learned per device and pad from your hits. The keyboard always plays as charted.",
+            "電子ドラムやパッドで叩いた強さで、叩いた音（譜面の音）の大きさを変えます。\nいつもの強さで叩くと譜面どおり、強く叩くと大きく、弱く叩くと小さく鳴ります。いつもの強さは、機器とパッドごとに叩いた音から覚えます。キーボードはいつも譜面どおりです。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: CHART_DYNAMICS,
+        group: Group::Sound,
+        section: HIT_DYNAMICS_SECTION,
+        name: tr("Ghost Note Volume", "譜面の強弱（ゴーストなど）"),
+        kind: Kind::Choice {
+            choices: CHART_DYNAMICS_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "Many charts play the same sound quieter for ghost notes and soft hits.\nBy Velocity: on devices that send velocity, those notes play at the sound's normal volume and your hit sets how loud they are. As Charted: they stay quieter as the chart sets them. The keyboard and auto lanes always play as charted.",
+            "譜面には、同じ音を小さい音量で鳴らす音符（ゴーストや弱い打ち）がよくあります。\n叩いた強さで: 強さが届く機器では、その音符もその音のふつうの大きさにして、大きさは叩いた強さで決めます。譜面のまま: 譜面どおり小さく鳴らします。キーボードと自動で叩くレーンは、いつも譜面どおりです。",
+        ),
+        in_play: false,
+    },
+    Def {
         key: BGM_ADJUST,
         group: Group::Timing,
         section: EMPTY,
@@ -2011,6 +2078,16 @@ impl Values {
     /// 叩き分けを共通にしたとき、叩いたパッドの音を先にするか（ハイハット・フロアタム・シンバルの順）
     pub fn pad_sound_first(&self) -> [bool; 3] {
         [HH_PRIORITY, FT_PRIORITY, CY_PRIORITY].map(|k| self.choice(k) == 1)
+    }
+
+    /// 叩く強さで叩いた音の大きさを変える度合い
+    pub fn hit_dynamics(&self) -> crate::touch::Response {
+        crate::touch::Response::ALL[self.choice(HIT_DYNAMICS)]
+    }
+
+    /// 強さが届く機器で、譜面の小さい音量の音符（ゴーストなど）を叩いた強さに任せる
+    pub fn dynamics_by_touch(&self) -> bool {
+        self.choice(CHART_DYNAMICS) == 0
     }
 
     /// MISS のゲージの減りにかける数

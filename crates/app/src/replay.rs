@@ -334,6 +334,8 @@ pub struct Feed {
     pub matched: Vec<Option<usize>>,
     /// 打撃ごとの、鳴らす音とその音のレーン（鳴らす音が無ければ None）
     pub sounds: Vec<Option<(u16, DrumLane)>>,
+    /// 打撃ごとの、叩いた音にかける倍率（強さで音量を変えないときと、強さの無い記録は None。[`crate::touch::replay_levels`]）
+    pub levels: Vec<Option<f32>>,
     /// 次に判定にかける打撃と、次に出力へ渡す音
     pub next_hit: usize,
     pub next_sound: usize,
