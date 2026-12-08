@@ -484,6 +484,7 @@ const CHOKE_CHOICES: &[Choice] = choices![
 ];
 
 const CHOKE_GRAPHICS_CHOICES: &[Choice] = choices![
+    "line_clamp" => tr("Line and Clamp", "線でつなぎ、挟む形"),
     "line" => tr("Line to the Stop", "線でつなぐ"),
     "outline" => tr("Outline", "白抜き"),
     "clamp" => tr("Clamp", "挟む形"),
@@ -1177,8 +1178,8 @@ pub const ALL: &[Def] = &[
         tr("Choke Marks", "チョークの印"),
         CHOKE_GRAPHICS_CHOICES,
         tr(
-            "How the spot to grab a cymbal (a choke) looks. Line: a line runs from the cymbal note up to an outlined note. Outline: just the outlined note. Clamp: two arrows pinching from both sides.",
-            "シンバルを握って止める所（チョーク）の見た目です。線でつなぐ: シンバルの音符から止める所まで線を伸ばし、先にふちだけの音符。白抜き: ふちだけの音符だけ。挟む形: 両はしから挟む三角。",
+            "How the spot to grab a cymbal (a choke) looks. Line and Clamp: a line runs from the cymbal note up to two arrows pinching from both sides. Line: the line ends in an outlined note. Outline: just the outlined note. Clamp: just the arrows.",
+            "シンバルを握って止める所（チョーク）の見た目です。線でつなぎ、挟む形: シンバルの音符から止める所まで線を伸ばし、先に両はしから挟む三角。線でつなぐ: 線の先にふちだけの音符。白抜き: ふちだけの音符だけ。挟む形: 挟む三角だけ。",
         ),
     ),
     view_choice(
