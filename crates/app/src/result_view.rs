@@ -167,6 +167,8 @@ pub struct ResultView {
     sounds: Vec<(Duration, Se)>,
     /// 記録を更新した結果を画像で残すことを、もう頼んだ
     captured: bool,
+    /// 拾ったチョークを確かめる画面（2 ページ目から開く。開いているあいだは結果の代わりに出す）
+    pub review: Option<Box<crate::choke_review::ChokeReview>>,
 }
 
 impl ResultView {
@@ -195,6 +197,7 @@ impl ResultView {
             new_record,
             sounds,
             captured: false,
+            review: None,
         }
     }
 
@@ -275,6 +278,9 @@ impl ResultView {
         self.draw_rank(c, g, elapsed);
         crate::result_training::draw_weak(c, g, o);
         crate::lag_view::draw_result(c, g, o);
+        if let Some(p) = &o.picked_chokes {
+            draw_picked_notice(c, g, p);
+        }
     }
 
     /// 画面の下に、パッドの役目の帯を出す（どのページも）
@@ -290,7 +296,14 @@ impl ResultView {
             return drill_hints();
         }
         let replay = o.practice.is_none() && o.session_id.is_some();
-        result_hints(self.page, o.practice.is_some(), o.lag.as_ref(), replay)
+        let chokes = o.picked_chokes.as_ref().map(|p| p.written.is_some());
+        result_hints(
+            self.page,
+            o.practice.is_some(),
+            o.lag.as_ref(),
+            replay,
+            chokes,
+        )
     }
 
     /// 練習の結果の 2 ページ目（周ごとの成績の表）
@@ -499,6 +512,27 @@ fn today_hints(m: &crate::today::Mark, page: Page, practice: bool) -> Vec<ui::Hi
     v
 }
 
+/// 自分で握って拾ったチョークがあることを、1 ページ目の右下（苦手な小節の板の下）に 1 行で知らせる
+fn draw_picked_notice(c: &Canvas, g: &mut Gfx, p: &crate::choke_pick::PickedChokes) {
+    let text = if p.written.is_some() {
+        let n = p.list.iter().filter(|c| c.on).count();
+        tf!(
+            "Added {n} chokes you played to the chart",
+            "拾ったチョーク {n} か所を譜面に書き足しました"
+        )
+    } else {
+        let n = p.list.len();
+        tf!(
+            "Picked up {n} chokes you played (Details →)",
+            "チョークを {n} か所拾いました（詳しい結果 →）"
+        )
+    };
+    let style = Style::edged(16.0, Color32::WHITE, Color32::BLACK, 16.0 / 12.0);
+    if let Some(t) = g.texts.get(&text, &style) {
+        t.draw_fit(c, 840.0, 640.0, 430.0);
+    }
+}
+
 /// 今日のメニューの進み具合（左上の見出しの下）。全体の帯と、次に叩くもの
 fn draw_today(c: &Canvas, g: &mut Gfx, m: &crate::today::Mark) {
     // 見出し（スコアの場所）の下、スコアのパネルの上
@@ -624,11 +658,13 @@ fn draw_today(c: &Canvas, g: &mut Gfx, m: &crate::today::Mark) {
 
 /// 結果の画面のパッドの役目（`main.rs` の結果の画面のパッドと同じ）。足のパッドは使わない。
 /// `replay` なら、今のプレイのリプレイを見られる（記録に残した普通のプレイ）
+/// `chokes` は拾ったチョークがあるか（`Some(true)` なら譜面に書き足した後）
 fn result_hints(
     page: Page,
     practice: bool,
     lag: Option<&LagResult>,
     replay: bool,
+    chokes: Option<bool>,
 ) -> Vec<ui::Hint<'static>> {
     let turn: ui::Hint<'static> = match (page, practice) {
         (Page::Summary, true) => (&[Pad::HT, Pad::LT], t("Loop Table (→)", "周ごとの表（→）")),
@@ -672,6 +708,25 @@ fn result_hints(
                 ),
             ));
         }
+    }
+    // 拾ったチョークを譜面に書き足す（2 ページ目だけ）
+    if page == Page::Analysis
+        && let Some(written) = chokes
+    {
+        v.push(if written {
+            (
+                &[Pad::FT],
+                t("×2 Remove Added Chokes (C)", "×2 チョークを元に戻す（C）"),
+            )
+        } else {
+            (
+                &[Pad::FT],
+                t(
+                    "×2 Check and Add Chokes (C)",
+                    "×2 チョークを確かめて書く（C）",
+                ),
+            )
+        });
     }
     v.push(turn);
     v.push(if practice {
@@ -915,7 +970,7 @@ mod tests {
                 .is_some_and(|x| x.1.starts_with("×2 "))
         };
         // 練習の結果：SD でもう一度、CY・RD・LC で練習メニューへ（選曲へは戻らない）
-        let h = result_hints(Page::Summary, true, None, false);
+        let h = result_hints(Page::Summary, true, None, false, None);
         assert_eq!(pads(&h, "もう一度"), Some(vec![Pad::SD]));
         assert_eq!(
             pads(&h, "練習メニューへ"),
@@ -938,7 +993,7 @@ mod tests {
             applied: None,
             swapped: false,
         };
-        let h = result_hints(Page::Summary, false, Some(&lag), true);
+        let h = result_hints(Page::Summary, false, Some(&lag), true, None);
         assert_eq!(pads(&h, "区間練習"), Some(vec![Pad::RD]));
         assert_eq!(pads(&h, "リプレイ"), Some(vec![Pad::HH]));
         assert_eq!(pads(&h, "おすすめの補正にする"), Some(vec![Pad::FT]));
@@ -949,7 +1004,7 @@ mod tests {
         assert!(!twice(&h, "選曲へ"));
         assert_eq!(
             pads(
-                &result_hints(Page::Analysis, false, Some(&lag), true),
+                &result_hints(Page::Analysis, false, Some(&lag), true, None),
                 "補正"
             ),
             None
@@ -963,7 +1018,7 @@ mod tests {
         };
         assert_eq!(
             pads(
-                &result_hints(Page::Summary, false, Some(&none), false),
+                &result_hints(Page::Summary, false, Some(&none), false, None),
                 "補正"
             ),
             None
@@ -971,16 +1026,24 @@ mod tests {
         // 記録に残らなかったプレイ（自動演奏で飛ばしたものなど）はリプレイを出さない
         assert_eq!(
             pads(
-                &result_hints(Page::Summary, false, Some(&none), false),
+                &result_hints(Page::Summary, false, Some(&none), false, None),
                 "リプレイ"
             ),
             None
         );
+        // 拾ったチョークは 2 ページ目の FT（1 ページ目の FT は補正のまま）
+        let h = result_hints(Page::Analysis, false, None, true, Some(false));
+        assert_eq!(pads(&h, "チョークを確かめて書く"), Some(vec![Pad::FT]));
+        assert!(twice(&h, "チョークを確かめて書く"));
+        let h = result_hints(Page::Analysis, false, None, true, Some(true));
+        assert_eq!(pads(&h, "チョークを元に戻す"), Some(vec![Pad::FT]));
+        let h = result_hints(Page::Summary, false, Some(&none), true, Some(false));
+        assert_eq!(pads(&h, "チョークを確かめて書く"), None);
         // 足のパッドは使わない
         for page in [Page::Summary, Page::Analysis] {
             for practice in [true, false] {
                 assert!(
-                    result_hints(page, practice, None, !practice)
+                    result_hints(page, practice, None, !practice, None)
                         .iter()
                         .all(|h| !h.0.contains(&Pad::BD))
                 );

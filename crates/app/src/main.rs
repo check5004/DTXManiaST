@@ -24,6 +24,8 @@ mod capture;
 mod chart_picture;
 mod chart_sound;
 mod choke_look;
+mod choke_pick;
+mod choke_review;
 mod config;
 mod config_view;
 mod credits;
@@ -479,8 +481,13 @@ enum Guarded {
     Practice,
     /// 結果の画面から今のプレイのリプレイ（HH。キーボードは V）
     Replay,
-    /// 結果の画面の補正のおすすめ（FT。キーボードは O）
+    /// 結果の画面の補正のおすすめ（1 ページ目の FT。キーボードは O）
     Advice,
+    /// 結果の画面で、拾ったチョークを確かめる画面を開く・書き足したものを元に戻す（2 ページ目の FT。
+    /// キーボードは C）。開くのは確かめを出さずに 2 回目で開く
+    Chokes,
+    /// 拾ったチョークを確かめる画面で、譜面に書き足す（CY。キーボードは C）
+    WriteChokes,
     /// 基礎練習の画面のやり方（HH。キーボードは Tab）
     DrillWay,
     /// 基礎練習の画面の手順（RD。キーボードは H）
@@ -497,6 +504,8 @@ impl Guarded {
             Guarded::Practice | Guarded::ReplayPractice => t("Practice a Section", "区間練習"),
             Guarded::Replay => t("Replay", "リプレイ"),
             Guarded::Advice => t("Offset", "補正"),
+            Guarded::Chokes => t("Chokes", "チョーク"),
+            Guarded::WriteChokes => t("Write to Chart", "譜面に書く"),
             Guarded::DrillWay => t("Mode", "やり方"),
             Guarded::DrillLead => t("Lead Hand", "手順"),
         }
@@ -546,6 +555,8 @@ struct App {
     song_places: Option<sound_kinds::KindPlaces>,
     /// 簡易設定を開いたとき選んでいた譜面に、シンバルのチョークがある
     song_chokes: bool,
+    /// 前のフレームで、拾ったチョークを確かめる画面を開いていた（閉じずに画面が変わったら試聴の音を止める）
+    reviewing_chokes: bool,
     /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている
     song_quiet: bool,
     /// 選んでいる曲のドラムの音のバランスを、この曲だけ変えている（簡易設定の行）
@@ -892,6 +903,7 @@ impl App {
             song_kinds: Vec::new(),
             song_places: None,
             song_chokes: false,
+            reviewing_chokes: false,
             song_quiet: false,
             song_mixed: false,
             mixer: None,
@@ -1946,6 +1958,7 @@ impl App {
                 cross_rim_ok: v.flag(settings::CROSS_RIM_OK),
             },
             choke: game::ChokeMode::from_choice(v.choice(settings::CHOKE)),
+            pick_chokes: v.flag(settings::PICK_CHOKES),
             ride_bell: bell_look::BellLook::from_choice(v.choice(settings::RIDE_BELL)).shows(),
         }
     }
@@ -2262,7 +2275,7 @@ impl App {
                 (
                     self.history
                         .ranking(path, RANKING_LIMIT.max(place.unwrap_or(0))),
-                    std::fs::read(path).ok().map(|b| records::hash_bytes(&b)),
+                    std::fs::read(path).ok().map(|b| records::chart_hash(&b)),
                     self.songs.chart_label(path),
                 )
             }
@@ -2709,23 +2722,33 @@ impl App {
             }
             _ => {
                 let mut hits: Vec<(DrumLane, i64)> = Vec::new();
+                // シンバルを握った（拾ったチョークを確かめる画面で使う）
+                let mut grips: Vec<(DrumLane, i64)> = Vec::new();
                 for (raw, msgs) in &received {
                     let Some(input) = self.menu_inputs.get_mut(raw.port) else {
                         continue;
                     };
                     for &m in msgs {
-                        if let Some(InputEvent::Hit {
-                            lane: Some(lane),
-                            host_us,
-                            ..
-                        }) = input.feed(m, raw.arrival_us)
-                        {
-                            hits.push((lane, host_us));
+                        match input.feed(m, raw.arrival_us) {
+                            Some(InputEvent::Hit {
+                                lane: Some(lane),
+                                host_us,
+                                ..
+                            }) => hits.push((lane, host_us)),
+                            Some(InputEvent::Choke {
+                                lane: Some(lane),
+                                host_us,
+                                ..
+                            }) => grips.push((lane, host_us)),
+                            _ => {}
                         }
                     }
                 }
                 for (lane, at) in hits {
                     self.on_menu_pad(lane, at);
+                }
+                for (lane, at) in grips {
+                    self.on_menu_grip(lane, at);
                 }
             }
         }
@@ -2753,7 +2776,15 @@ impl App {
             for se in view.due_sounds() {
                 self.sfx.play(se);
             }
+            if let Some(r) = &mut view.review {
+                r.pump(&mut self.sfx);
+            }
         }
+        let reviewing = matches!(&self.screen, Screen::Result(_, v) if v.review.is_some());
+        if self.reviewing_chokes && !reviewing {
+            self.sfx.stop_section();
+        }
+        self.reviewing_chokes = reviewing;
         self.capture_new_record();
         let stage_failed = self.stage_failed_enabled();
         let mut failed_out = false;
@@ -4183,6 +4214,28 @@ impl App {
                 };
                 self.dev_input(input);
             }
+            // 拾ったチョークを確かめる画面
+            Screen::Result(_, view) if view.review.is_some() => {
+                use choke_review::Input as R;
+                let input = match code {
+                    KeyCode::ArrowUp => R::Up,
+                    KeyCode::ArrowDown => R::Down,
+                    KeyCode::ArrowLeft => R::Shift(-1),
+                    KeyCode::ArrowRight => R::Shift(1),
+                    KeyCode::KeyG => R::NextGrid,
+                    KeyCode::Space => R::Toggle,
+                    KeyCode::KeyC => {
+                        self.write_reviewed_chokes();
+                        return;
+                    }
+                    KeyCode::Escape | KeyCode::Backspace => {
+                        self.close_choke_review();
+                        return;
+                    }
+                    _ => return,
+                };
+                self.review_input(input);
+            }
             Screen::Result(o, view) => match code {
                 // 今日のメニューの結果では Enter で次へ
                 KeyCode::Enter | KeyCode::NumpadEnter if o.today.is_some() => {
@@ -4198,6 +4251,7 @@ impl App {
                 KeyCode::KeyR => self.result_action(ui::ResultAction::Retry),
                 KeyCode::KeyP => self.result_action(ui::ResultAction::Practice(None)),
                 KeyCode::KeyO => self.toggle_result_advice(),
+                KeyCode::KeyC => self.toggle_picked_chokes(),
                 KeyCode::KeyV => self.result_replay(),
                 _ => {}
             },
@@ -4505,7 +4559,9 @@ impl App {
             menu: self.menu.is_some(),
             // 読み込みの画面の特殊な音の板も、簡易設定の板と同じく開け閉めで少し止める
             quick: self.quick.is_some()
-                || matches!(&self.screen, Screen::Loading(l) if l.board_open()),
+                || matches!(&self.screen, Screen::Loading(l) if l.board_open())
+                // 拾ったチョークを確かめる画面も、開け閉めで少し止める（開いた FT の続きでずらさない）
+                || matches!(&self.screen, Screen::Result(_, v) if v.review.is_some()),
             confirm: self.confirm.is_some(),
             result: matches!(self.screen, Screen::Result(..)),
             check: self.checking(),
@@ -4518,6 +4574,12 @@ impl App {
         if self.quick.is_some() || self.menu.is_some() {
             return None;
         }
+        // 拾ったチョークを確かめる画面では、CY で書くだけ
+        if let Screen::Result(_, view) = &self.screen
+            && view.review.is_some()
+        {
+            return (lane == DrumLane::CY).then_some(Guarded::WriteChokes);
+        }
         match (&self.screen, lane) {
             (Screen::Result(..), DrumLane::SD) => Some(Guarded::Retry),
             // 練習・基礎練習の結果の RD は戻るだけ（練習メニュー・基礎練習の画面へ）
@@ -4525,6 +4587,9 @@ impl App {
                 Some(Guarded::Practice)
             }
             (Screen::Result(..), DrumLane::HH | DrumLane::HHO) => Some(Guarded::Replay),
+            (Screen::Result(_, view), DrumLane::FT) if view.page == Page::Analysis => {
+                Some(Guarded::Chokes)
+            }
             (Screen::Result(..), DrumLane::FT) => Some(Guarded::Advice),
             (Screen::Drills(_), DrumLane::HH | DrumLane::HHO) => Some(Guarded::DrillWay),
             (Screen::Drills(_), DrumLane::RD) => Some(Guarded::DrillLead),
@@ -4570,6 +4635,31 @@ impl App {
                     return None;
                 }
             }
+            (Screen::Result(o, view), Guarded::Chokes) if view.page == Page::Analysis => {
+                let picked = o.picked_chokes.as_ref()?;
+                if picked.written.is_some() {
+                    t(
+                        "Remove the chokes you added to the chart?",
+                        "譜面に書き足したチョークを元に戻しますか？",
+                    )
+                } else {
+                    return Some(tf!(
+                        "Add the {} chokes you played to the chart?",
+                        "拾ったチョーク {} か所を譜面に書き足しますか？",
+                        picked.list.len()
+                    ));
+                }
+            }
+            (Screen::Result(_, view), Guarded::WriteChokes) => {
+                let k = view.review.as_ref()?.chosen();
+                if k == 0 {
+                    return None;
+                }
+                return Some(tf!(
+                    "Write the {k} chokes to the chart?",
+                    "チョーク {k} か所を譜面に書き足しますか？"
+                ));
+            }
             (Screen::Drills(m), Guarded::DrillWay) if m.can_change_way() => {
                 return Some(tf!(
                     "Change the mode to {}?",
@@ -4602,6 +4692,15 @@ impl App {
         if !self.guard.hit(lane, action, at_us, Instant::now()) {
             return;
         }
+        // 確かめる画面を開くだけなら、確かめを出さずに開く（書くのはその画面で確かめてから）
+        if action == Guarded::Chokes
+            && matches!(&self.screen, Screen::Result(o, _)
+                if o.picked_chokes.as_ref().is_some_and(|p| p.written.is_none()))
+        {
+            self.guard.clear();
+            self.open_choke_review();
+            return;
+        }
         self.sfx.play(Se::Change);
         self.confirm = Some(Confirm {
             action,
@@ -4625,6 +4724,8 @@ impl App {
             Guarded::Practice => self.result_action(ui::ResultAction::Practice(None)),
             Guarded::Replay => self.result_replay(),
             Guarded::Advice => self.toggle_result_advice(),
+            Guarded::Chokes => self.toggle_picked_chokes(),
+            Guarded::WriteChokes => self.write_reviewed_chokes(),
             Guarded::DrillWay => self.drills_input(drill_menu::Input::Way),
             Guarded::DrillLead => self.drills_input(drill_menu::Input::Lead),
             Guarded::ReplayPractice => self.replay_input(DrumLane::RD),
@@ -4902,6 +5003,24 @@ impl App {
                     _ => {}
                 }
             }
+            // 拾ったチョークを確かめる画面（CY で書くのは `guarded_for`）
+            Screen::Result(_, view) if view.review.is_some() => {
+                use choke_review::Input as R;
+                let input = match lane {
+                    DrumLane::HT => R::Up,
+                    DrumLane::LT => R::Down,
+                    DrumLane::SD => R::Shift(-1),
+                    DrumLane::FT => R::Shift(1),
+                    DrumLane::HH | DrumLane::HHO => R::NextGrid,
+                    DrumLane::RD => R::Toggle,
+                    DrumLane::LC => {
+                        self.close_choke_review();
+                        return;
+                    }
+                    _ => return,
+                };
+                self.review_input(input);
+            }
             // 画面の下の帯に出す役目（`ResultView::hints`）
             Screen::Result(o, _) => match lane {
                 // 今日のメニューの結果では CY で次へ
@@ -4974,6 +5093,196 @@ impl App {
             && let Some(lag) = &mut o.lag
         {
             lag.applied = applied;
+        }
+    }
+
+    /// 結果の画面の 2 ページ目で、自分で握って拾ったチョークを確かめる画面を開く。書き足した直後なら元に戻す
+    fn toggle_picked_chokes(&mut self) {
+        let Screen::Result(o, view) = &self.screen else {
+            return;
+        };
+        if view.page != Page::Analysis || view.review.is_some() {
+            return;
+        }
+        let Some(picked) = &o.picked_chokes else {
+            return;
+        };
+        let Some(w) = &picked.written else {
+            self.open_choke_review();
+            return;
+        };
+        let path = o.path.clone();
+        match choke_pick::undo(&path, w) {
+            Ok(true) => {
+                self.sfx.play(Se::Cancel);
+                self.toast(
+                    t(
+                        "Removed the added chokes.",
+                        "書き足したチョークを元に戻しました。",
+                    )
+                    .to_owned(),
+                );
+            }
+            Ok(false) => {
+                self.sfx.play(Se::Cancel);
+                self.toast(
+                    t(
+                        "The chart was changed after adding, so it was left as it is.",
+                        "書き足したあとに譜面が変わっていたので、そのままにしました。",
+                    )
+                    .to_owned(),
+                );
+                return;
+            }
+            Err(e) => {
+                self.toast(tf!(
+                    "Could not change the chart: {e}",
+                    "譜面を書き換えられませんでした: {e}"
+                ));
+                return;
+            }
+        }
+        if let Screen::Result(o, _) = &mut self.screen
+            && let Some(p) = &mut o.picked_chokes
+        {
+            p.written = None;
+        }
+    }
+
+    /// 拾ったチョークを確かめる画面を開く（結果の 2 ページ目から。まだ譜面に書いていないとき）
+    fn open_choke_review(&mut self) {
+        let Screen::Result(o, view) = &self.screen else {
+            return;
+        };
+        let Some(picked) = o.picked_chokes.as_ref().filter(|p| p.written.is_none()) else {
+            return;
+        };
+        if view.review.is_some() {
+            return;
+        }
+        let looks = play_view::Looks::from_settings(&self.config.settings);
+        let auto = self.rules().auto_mix;
+        let opened = choke_review::ChokeReview::open(
+            &o.path,
+            &o.title,
+            &picked.list,
+            looks,
+            self.sfx.rate(),
+            auto,
+        );
+        match opened {
+            Ok(r) => {
+                self.sfx.play(Se::Decide);
+                if let Screen::Result(_, view) = &mut self.screen {
+                    view.review = Some(Box::new(r));
+                }
+            }
+            Err(e) => {
+                log::warn!("チョークを確かめる画面を開けませんでした: {e:#}");
+                self.toast(tf!(
+                    "Could not read the chart: {e}",
+                    "譜面を読めませんでした: {e}"
+                ));
+            }
+        }
+    }
+
+    /// 拾ったチョークを確かめる画面を閉じて結果の 2 ページ目に戻る（直したものは覚えておく）
+    fn close_choke_review(&mut self) {
+        let Screen::Result(o, view) = &mut self.screen else {
+            return;
+        };
+        let Some(mut r) = view.review.take() else {
+            return;
+        };
+        r.close(&mut self.sfx);
+        if let Some(p) = &mut o.picked_chokes {
+            p.list = r.list;
+        }
+        self.sfx.play(Se::Cancel);
+    }
+
+    /// 確かめる画面で書くことにしたチョークを譜面に書き足し、結果の 2 ページ目に戻る
+    fn write_reviewed_chokes(&mut self) {
+        let Screen::Result(o, view) = &mut self.screen else {
+            return;
+        };
+        let Some(r) = &view.review else {
+            return;
+        };
+        let k = r.chosen();
+        if k == 0 {
+            self.toast(
+                t(
+                    "No chokes are chosen to add.",
+                    "書くことにしたチョークがありません。",
+                )
+                .to_owned(),
+            );
+            return;
+        }
+        let list = r.list.clone();
+        let path = o.path.clone();
+        let backups = Config::dir().map_or_else(
+            || std::env::temp_dir().join("DTXManiaST-chart-backups"),
+            |d| d.join("chart-backups"),
+        );
+        match choke_pick::write(&path, &list, &backups) {
+            Ok(w) => {
+                if let Screen::Result(o, view) = &mut self.screen {
+                    if let Some(mut r) = view.review.take() {
+                        r.close(&mut self.sfx);
+                    }
+                    if let Some(p) = &mut o.picked_chokes {
+                        p.list = list;
+                        p.written = Some(w);
+                    }
+                }
+                self.sfx.play(Se::Decide);
+                self.toast(tf!(
+                    "Added {k} chokes to the chart. They're judged from the next play.",
+                    "チョークを {k} か所、譜面に書き足しました。次から判定されます。"
+                ));
+            }
+            Err(e) => {
+                self.toast(tf!(
+                    "Could not change the chart: {e}",
+                    "譜面を書き換えられませんでした: {e}"
+                ));
+            }
+        }
+    }
+
+    /// 拾ったチョークを確かめる画面の操作
+    fn review_input(&mut self, input: choke_review::Input) {
+        let Screen::Result(_, view) = &mut self.screen else {
+            return;
+        };
+        let Some(r) = &mut view.review else {
+            return;
+        };
+        if let Some(se) = r.input(input, &mut self.sfx) {
+            self.sfx.play(se);
+        }
+    }
+
+    /// シンバルのパッドを握った（メニューの画面で）。拾ったチョークを確かめる画面なら、試聴している所を置き直す
+    fn on_menu_grip(&mut self, lane: DrumLane, at_us: i64) {
+        let Screen::Result(o, view) = &self.screen else {
+            return;
+        };
+        if view.review.is_none() || self.confirm.is_some() || self.after_close.is_some() {
+            return;
+        }
+        let offset = self.config.input_offset_ms + self.history.song_offset(&o.path);
+        let groups = self.rules().groups;
+        let Screen::Result(_, view) = &mut self.screen else {
+            return;
+        };
+        if let Some(r) = &mut view.review
+            && let Some(se) = r.grip(lane, at_us, offset, &groups, &mut self.sfx)
+        {
+            self.sfx.play(se);
         }
     }
 
@@ -5068,6 +5377,14 @@ impl App {
         if self.after_close.is_some() {
             return;
         }
+        if action == ui::ResultAction::Chokes {
+            self.toggle_picked_chokes();
+            return;
+        }
+        if let ui::ResultAction::Review(input) = action {
+            self.review_input(input);
+            return;
+        }
         let Screen::Result(o, _) = &self.screen else {
             return;
         };
@@ -5084,7 +5401,9 @@ impl App {
                     return;
                 }
                 ui::ResultAction::Retry => {}
-                ui::ResultAction::Practice(_) => return,
+                ui::ResultAction::Practice(_)
+                | ui::ResultAction::Chokes
+                | ui::ResultAction::Review(_) => return,
             }
         } else if action == ui::ResultAction::Next {
             return;
@@ -5122,8 +5441,8 @@ impl App {
                 self.sfx.play(Se::Cancel);
                 self.close_then(AfterClose::Select, Duration::ZERO);
             }
-            // 次へは今日のメニューの結果だけ（上で受けている）
-            ui::ResultAction::Next => {}
+            // 次へは今日のメニューの結果だけ、チョークはどの結果でも（上で受けている）
+            ui::ResultAction::Next | ui::ResultAction::Chokes | ui::ResultAction::Review(_) => {}
             // もう一度は特殊な音の扱いを聞かない（読み込みの画面の 1 行から HH 2 回で選び直せる）
             ui::ResultAction::Retry => match options {
                 Some(o) => self.start_practice(path, o),
@@ -5634,14 +5953,28 @@ impl App {
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
                 view.draw_background(&c, &mut self.gfx);
-                match view.page {
-                    Page::Summary => view.draw_summary(&c, &mut self.gfx, o),
-                    Page::Analysis => match &o.practice {
-                        Some(p) => view.draw_practice_laps(&c, &mut self.gfx, p),
-                        None => *result_actions = ui::draw_result(ui, &mut self.gfx, o),
-                    },
+                if let Some(r) = &mut view.review {
+                    // 拾ったチョークを確かめる画面（結果の代わりに出す）
+                    r.draw(&c, &mut self.gfx, &self.sfx, self.config.scroll_px_per_ms);
+                    let pressed = ctx.input(|i| {
+                        i.pointer
+                            .primary_pressed()
+                            .then(|| i.pointer.interact_pos())
+                            .flatten()
+                    });
+                    if let Some(input) = pressed.and_then(|p| r.click(c.to_nx(p))) {
+                        result_actions.push(ui::ResultAction::Review(input));
+                    }
+                } else {
+                    match view.page {
+                        Page::Summary => view.draw_summary(&c, &mut self.gfx, o),
+                        Page::Analysis => match &o.practice {
+                            Some(p) => view.draw_practice_laps(&c, &mut self.gfx, p),
+                            None => *result_actions = ui::draw_result(ui, &mut self.gfx, o),
+                        },
+                    }
+                    view.draw_legend(&c, &mut self.gfx, o);
                 }
-                view.draw_legend(&c, &mut self.gfx, o);
                 // フェードは egui の窓より上に
                 let top = ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,

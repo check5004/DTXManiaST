@@ -15,8 +15,10 @@ use crate::rim_look::{CHIP_H, chip_bounds, crop, glow, over};
 /// チョークの印の出し方（設定「チョークの印」の並びと同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChokeLook {
-    /// 叩くシンバルの音符から止める所まで線を伸ばし、先に白抜き
+    /// 叩くシンバルの音符から止める所まで線を伸ばし、先に挟む三角（線と挟む形を合わせたもの）
     #[default]
+    LineClamp,
+    /// 叩くシンバルの音符から止める所まで線を伸ばし、先に白抜き
     Line,
     /// 止める所に白抜きだけ
     Outline,
@@ -41,9 +43,10 @@ impl ChokeLook {
     /// 設定「チョークの印」の選んだ番号から
     pub fn from_choice(i: usize) -> Self {
         match i {
-            1 => Self::Outline,
-            2 => Self::Clamp,
-            _ => Self::Line,
+            1 => Self::Line,
+            2 => Self::Outline,
+            3 => Self::Clamp,
+            _ => Self::LineClamp,
         }
     }
 
@@ -51,13 +54,13 @@ impl ChokeLook {
     pub fn mark_row(self) -> f32 {
         match self {
             Self::Line | Self::Outline => HOLLOW_ROW,
-            Self::Clamp => CLAMP_ROW,
+            Self::LineClamp | Self::Clamp => CLAMP_ROW,
         }
     }
 
     /// 叩くシンバルの音符から止める所まで線を伸ばすか
     pub fn draws_line(self) -> bool {
-        self == Self::Line
+        matches!(self, Self::LineClamp | Self::Line)
     }
 }
 

@@ -201,7 +201,7 @@ impl History {
                     path: &path,
                     title,
                     artist: &chart.head.artist,
-                    hash: records::hash_bytes(&chart_bytes),
+                    hash: records::chart_hash(&chart_bytes),
                 };
                 match records.import(&file, &key, &sessions, now) {
                     Ok(()) if !sessions.is_empty() => count += 1,

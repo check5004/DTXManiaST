@@ -193,6 +193,58 @@ impl TempoMap {
         self.beat_to_ms(self.measure_start_beat(m))
     }
 
+    /// 曲頭からのミリ秒 → 拍（[`Self::beat_to_ms`] の逆）
+    pub fn ms_to_beat(&self, ms: f64) -> f64 {
+        let i = self
+            .events
+            .partition_point(|e| e.ms <= ms)
+            .saturating_sub(1);
+        let e = self.events[i];
+        e.beat + (ms - e.ms) * e.bpm / 60_000.0
+    }
+
+    /// 小節 `m` の拍の数（4 × 小節長）。譜面の最後の小節より後は、最後の小節の長さが続くものとする
+    pub fn measure_beats(&self, m: u32) -> f64 {
+        let last = self.bar_len.len() - 1;
+        4.0 * self.bar_len[(m as usize).min(last)]
+    }
+
+    /// 小節 `m` の頭の拍。譜面の最後の小節より後も、最後の小節の長さで数える
+    fn measure_head(&self, m: u32) -> f64 {
+        let last = self.bar_len.len() - 1;
+        match self.measure_start.get(m as usize) {
+            Some(&beat) => beat,
+            None => {
+                let end = self.measure_start[last + 1];
+                end + f64::from(m - (last as u32 + 1)) * self.measure_beats(m)
+            }
+        }
+    }
+
+    /// 拍のある小節と、その小節の頭からの拍（0 より前は曲頭）
+    pub fn measure_of_beat(&self, beat: f64) -> (u32, f64) {
+        let beat = beat.max(0.0);
+        let last = self.bar_len.len() - 1;
+        let end = self.measure_start[last + 1];
+        if beat >= end {
+            let len = self.measure_beats(last as u32 + 1);
+            let k = ((beat - end) / len).floor();
+            return (last as u32 + 1 + k as u32, beat - end - k * len);
+        }
+        let m = self
+            .measure_start
+            .partition_point(|&s| s <= beat)
+            .saturating_sub(1)
+            .min(last);
+        (m as u32, beat - self.measure_start[m])
+    }
+
+    /// 譜面上の位置 → 曲頭からの拍（譜面の最後の小節より後の位置も数える）
+    pub fn beat_of_pos(&self, at: NotePos) -> f64 {
+        self.measure_head(at.measure)
+            + f64::from(at.num) / f64::from(at.den.max(1)) * self.measure_beats(at.measure)
+    }
+
     /// 叩く音符を時刻順に並べる
     pub fn drum_notes(&self, chart: &Chart) -> Vec<DrumNote> {
         let mut notes: Vec<DrumNote> = chart
@@ -247,5 +299,29 @@ mod tests {
         assert!((t.measure_start_ms(2) - 4000.0).abs() < 1e-6);
         // 最後の小節の次は曲の終わり
         assert!((t.measure_start_ms(3) - 6000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn times_go_back_to_beats_and_measures() {
+        // 小節 0 は 3/4（BPM 120 で 1500 ms）、小節 1 から 4/4 で BPM 60（小節長は変えるまで続く）
+        let c = parse("#BPM 120\n#00002: 0.75\n#00102: 1\n#00103: 3C\n#00111: 01\n");
+        let t = TempoMap::build(&c);
+        for beat in [0.0, 1.0, 2.9, 3.0, 4.5, 6.0] {
+            assert!(
+                (t.ms_to_beat(t.beat_to_ms(beat)) - beat).abs() < 1e-9,
+                "{beat}"
+            );
+        }
+        assert!((t.ms_to_beat(2500.0) - 4.0).abs() < 1e-9);
+        assert_eq!(t.measure_of_beat(2.0), (0, 2.0));
+        assert_eq!(t.measure_of_beat(3.0), (1, 0.0));
+        assert_eq!(t.measure_of_beat(-1.0), (0, 0.0));
+        // 最後の小節（1、4 拍）より後も、同じ長さで数える
+        assert_eq!(t.measure_of_beat(7.5), (2, 0.5));
+        assert_eq!(t.measure_of_beat(12.0), (3, 1.0));
+        assert!((t.beat_of_pos(NotePos::new(3, 1, 4)) - 12.0).abs() < 1e-9);
+        assert!((t.beat_of_pos(NotePos::new(0, 2, 3)) - 2.0).abs() < 1e-9);
+        assert!((t.measure_beats(0) - 3.0).abs() < 1e-9);
+        assert!((t.measure_beats(9) - 4.0).abs() < 1e-9);
     }
 }

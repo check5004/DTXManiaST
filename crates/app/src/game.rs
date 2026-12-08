@@ -20,6 +20,7 @@ use records::{Lap, NoteHit, SectionClear, Session, SessionKind, StrayHit};
 
 use crate::audio::{AudioOut, Bus, HitTiming, Sound, click, click_gain, drum_voice, load_sound};
 use crate::chart_sound::{AutoMix, ChartSounds, Hat};
+use crate::choke_pick::ChokePicker;
 use crate::drill::{DrillOutcome, DrillPlay};
 use crate::history::OvercomeCheck;
 use crate::midi::RawMidi;
@@ -181,6 +182,8 @@ pub struct Rules {
     pub snare: SnareRule,
     /// シンバルのチョーク（譜面の止める所）の扱い
     pub choke: ChokeMode,
+    /// 自分で握ったチョークを拾う（普通の演奏だけ。結果の画面から譜面に書き足せる）
+    pub pick_chokes: bool,
     /// ライドのベルの音符を見分ける（見た目を変えるだけで、判定は変えない）
     pub ride_bell: bool,
 }
@@ -405,6 +408,8 @@ pub struct Outcome {
     pub strokes: Option<StrokeTally>,
     /// シンバルのチョークの集計（自分で握るチョークが無ければ 0 / 0）
     pub chokes: ChokeTally,
+    /// 自分で握って拾ったチョーク（普通の演奏で拾ったものがあるときだけ。結果の画面から譜面に書き足せる）
+    pub picked_chokes: Option<crate::choke_pick::PickedChokes>,
     /// 記録に残したセッションの番号（普通のプレイなら、結果の画面からリプレイを見られる）
     pub session_id: Option<i64>,
     /// 今日のメニューの 1 つなら、その進み具合（結果の画面で CY で次へ）
@@ -674,6 +679,8 @@ pub struct Play {
     grips: bool,
     /// 自動で止めるチョークのうち、次に出力へ渡すもの（[`Self::lay_auto`]）
     choke_next: usize,
+    /// 自分で握ったチョークを拾う（普通の演奏で、拾う設定のときだけ）
+    pick: Option<ChokePicker>,
 }
 
 impl Play {
@@ -859,6 +866,15 @@ impl Play {
         }
         let tempo = TempoMap::build(&chart);
         let notes = tempo.drum_notes(&chart);
+        // 自分で握ったチョークを拾う（普通の演奏だけ）。譜面にもとからあるチョークは、使わない設定でも除く
+        let pick = (rules.pick_chokes && practice.is_none() && drill.is_none()).then(|| {
+            let chart_chokes = tempo
+                .chokes(&chart)
+                .into_iter()
+                .map(|c| (c.ms, c.lane))
+                .collect();
+            ChokePicker::new(tempo.clone(), notes.clone(), chart_chokes)
+        });
         // 曲中のテンポの変化の知らせ（基礎練習は段ごとのテンポを別に出すので知らせない）
         let tempo_guide = match (notes.first(), notes.last()) {
             (Some(first), Some(last)) if drill.is_none() => {
@@ -1131,7 +1147,7 @@ impl Play {
             last_input: None,
             hh_pedal: None,
             hit_offsets: Vec::new(),
-            chart_hash: records::hash_bytes(bytes),
+            chart_hash: records::chart_hash(bytes),
             started_at: unix_now(),
             time_kind: if practice.is_some() {
                 records::time_kind::PRACTICE
@@ -1176,6 +1192,7 @@ impl Play {
             choke_mode: rules.choke,
             grips: false,
             choke_next: 0,
+            pick,
         };
         play.refresh_chokes();
         play.lay_laps(start_ms);
@@ -2093,7 +2110,13 @@ impl Play {
         {
             let ms = self.judge_ms(self.song_ms_at(at_us));
             let groups = self.judge.groups();
-            self.chokes.grip(ms, lane, &groups);
+            // 譜面のチョークに当たらなければ、拾うか見る
+            if self.chokes.grip(ms, lane, &groups).is_none()
+                && let Some(p) = self.pick.as_mut()
+                && p.grip(lane, ms, &groups)
+            {
+                log::info!("チョークを拾いました: {lane:?} {ms:.0} ms");
+            }
         }
     }
 
@@ -2230,6 +2253,9 @@ impl Play {
             Target::Lane(lane) => lane,
             _ => self.kind_lane(kinds),
         };
+        if let Some(p) = self.pick.as_mut() {
+            p.hit(lane, ms);
+        }
         let timing = HitTiming {
             hit_us: at_us,
             arrival_us,
@@ -2873,6 +2899,15 @@ impl Play {
             started_at: self.started_at,
             strokes: self.stroke_tally(),
             chokes: self.chokes.tally(),
+            picked_chokes: self
+                .pick
+                .as_ref()
+                .filter(|p| !p.picked().is_empty() && !self.discarded)
+                .map(|p| crate::choke_pick::PickedChokes {
+                    list: p.picked().to_vec(),
+                    measures: self.notes_per_measure.len() as u32,
+                    written: None,
+                }),
             session_id: None,
             today: None,
             practice: self.practice.as_ref().map(|p| PracticeOutcome {
@@ -3309,7 +3344,7 @@ impl Play {
 
 /// 小節線と拍線を並べる（上流 `CDTX` の「拍子_拍線の挿入」と同じく、曲の終わりの小節まで小節線を引き、
 /// 小節の中は 1 拍ごとに拍線を引く。拍線のずらし（C1）と表示の切り替え（C2）はまだ読まない）
-fn beat_lines(tempo: &TempoMap) -> Vec<BeatLine> {
+pub(crate) fn beat_lines(tempo: &TempoMap) -> Vec<BeatLine> {
     let measures = tempo.measure_count();
     let mut out = Vec::new();
     for m in 0..=measures {
@@ -4038,6 +4073,43 @@ mod tests {
             let lc = p.chart_sounds.auto.iter().find(|v| v.wav == 2).unwrap();
             assert_eq!(lc.len_ms.is_some(), mode == ChokeMode::Auto);
         }
+    }
+
+    #[test]
+    fn chokes_you_grip_off_the_chart_are_picked_up_for_the_result() {
+        use DrumLane::*;
+        // BPM 120 で 1 小節 2000ms。右シンバルを 2000ms、ライドを 3000ms に叩き、ライドは譜面で 3500ms に止める
+        let text = "#BPM 120\n#00116: 01\n#00119: 0001\n#00149: 00000001\n";
+        let rules = Rules {
+            pick_chokes: true,
+            ..Rules::default()
+        };
+        let us = |p: &Play, ms: f64| p.fallback_origin_us + ((ms - p.start_ms) * 1000.0) as i64;
+        let mut p = load_text("pick", text, &rules);
+        p.set_inputs(vec![("V".into(), MidiProfile::roland_vdrums())]);
+        let at = us(&p, 2005.0);
+        p.hit(Target::Lane(CY), (100, None), (at, at), None, (None, false));
+        // 右シンバルを 2510ms に握る（譜面にチョークが無い）→ 2 拍目に寄せて拾う
+        p.choke(Pad::Crash2, Some(Target::Lane(CY)), us(&p, 2510.0));
+        let at = us(&p, 3000.0);
+        p.hit(Target::Lane(RD), (100, None), (at, at), None, (None, false));
+        // ライドは譜面のチョークに当たるので拾わない
+        p.choke(Pad::Ride, Some(Target::Lane(RD)), us(&p, 3490.0));
+        p.advance_to(f64::INFINITY);
+        let o = p.outcome();
+        assert_eq!(o.chokes, ChokeTally { made: 1, missed: 0 });
+        let picked = o.picked_chokes.expect("拾ったチョーク");
+        assert_eq!(picked.list.len(), 1);
+        assert_eq!(picked.list[0].lane, CY);
+        assert_eq!(picked.list[0].at, dtx::NotePos::new(1, 1, 4));
+        assert_eq!(picked.measures, 2);
+        // 拾わない設定では拾わない
+        let mut p = load_text("pick-off", text, &Rules::default());
+        p.set_inputs(vec![("V".into(), MidiProfile::roland_vdrums())]);
+        let at = us(&p, 2005.0);
+        p.hit(Target::Lane(CY), (100, None), (at, at), None, (None, false));
+        p.choke(Pad::Crash2, Some(Target::Lane(CY)), us(&p, 2510.0));
+        assert!(p.outcome().picked_chokes.is_none());
     }
 
     #[test]

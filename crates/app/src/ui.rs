@@ -48,6 +48,10 @@ pub enum ResultAction {
     Practice(Option<Section>),
     /// 今日のメニューの次へ
     Next,
+    /// 拾ったチョークを確かめる画面を開く（書き足した直後なら元に戻す）
+    Chokes,
+    /// 拾ったチョークを確かめる画面をマウスで操作した
+    Review(crate::choke_review::Input),
 }
 
 pub fn draw_result(ui: &mut egui::Ui, g: &mut Gfx, o: &Outcome) -> Vec<ResultAction> {
@@ -142,6 +146,12 @@ pub fn draw_result(ui: &mut egui::Ui, g: &mut Gfx, o: &Outcome) -> Vec<ResultAct
                 }
                 ui.add_space(24.0);
                 draw_tendencies(ui, &o.tendencies);
+                if let Some(p) = &o.picked_chokes {
+                    ui.add_space(24.0);
+                    if draw_picked_chokes(ui, p) {
+                        actions.push(ResultAction::Chokes);
+                    }
+                }
                 ui.add_space(24.0);
                 // ドラムのパッドは画面の下の帯に出す
                 if ui
@@ -212,6 +222,122 @@ fn result_page(ui: &mut egui::Ui, g: &mut Gfx, body: impl FnOnce(&mut egui::Ui))
                     });
             });
         });
+}
+
+/// 拾ったチョークを書き並べる数（残りは数だけ）
+const PICKED_LISTED: usize = 6;
+
+/// 自分で握って拾ったチョーク。小節の帯に印を付け、所を書き、譜面に書き足すボタンを出す。ボタンを押したら真
+fn draw_picked_chokes(ui: &mut egui::Ui, p: &crate::choke_pick::PickedChokes) -> bool {
+    let n = p.list.len();
+    let heading = if p.written.is_some() {
+        let n = p.list.iter().filter(|c| c.on).count();
+        tf!(
+            "Chokes you played ({n} added to the chart)",
+            "拾ったチョーク（{n} か所を譜面に書き足しました）"
+        )
+    } else {
+        tf!(
+            "Chokes you played ({n} not in the chart yet)",
+            "拾ったチョーク（譜面にまだ無いもの {n} か所）"
+        )
+    };
+    ui.label(RichText::new(heading).size(18.0));
+    // 小節の帯（曲の頭から終わりまで）と、拾った所の印（止めるシンバルのレーンの色の白抜き）
+    let width = ui.available_width().min(720.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::hover());
+    let strip = Rect::from_min_size(rect.min, Vec2::new(width, 22.0));
+    let painter = ui.painter();
+    painter.rect_filled(strip, 3.0, Color32::from_gray(44));
+    let measures = p.measures.max(1) as f32;
+    let x_of = |m: f32| strip.left() + width * (m / measures).clamp(0.0, 1.0);
+    // 小節の数字は 40 px ほど離して、5 の倍数ごとに
+    let every = [1u32, 2, 5, 10, 20, 50, 100]
+        .into_iter()
+        .find(|&k| width / measures * k as f32 >= 40.0)
+        .unwrap_or(200);
+    for m in (0..p.measures).step_by(every as usize) {
+        let x = x_of(m as f32);
+        if m > 0 {
+            painter.line_segment(
+                [Pos2::new(x, strip.top()), Pos2::new(x, strip.bottom())],
+                Stroke::new(1.5, Color32::from_rgb(20, 20, 24)),
+            );
+        }
+        painter.text(
+            Pos2::new(x + 2.0, strip.bottom() + 2.0),
+            Align2::LEFT_TOP,
+            m.to_string(),
+            FontId::proportional(10.0),
+            Color32::from_gray(200),
+        );
+    }
+    for c in &p.list {
+        let at = c.at.measure as f32 + c.at.num as f32 / c.at.den.max(1) as f32;
+        let x = x_of(at);
+        let mark = Rect::from_center_size(Pos2::new(x, strip.center().y), Vec2::new(10.0, 14.0));
+        let color = if c.on {
+            crate::settings_ui::lane_color(c.lane)
+        } else {
+            crate::settings_ui::MUTED
+        };
+        painter.rect(
+            mark,
+            3.0,
+            Color32::from_rgb(16, 16, 24),
+            Stroke::new(2.5, color),
+            StrokeKind::Middle,
+        );
+    }
+    let mut spots: Vec<String> = p
+        .list
+        .iter()
+        .take(PICKED_LISTED)
+        .map(|c| {
+            if c.on {
+                tf!("{} ({})", "{}（{}）", c.label(), lane_label(c.lane))
+            } else {
+                tf!(
+                    "{} ({}, won't be added)",
+                    "{}（{}・書かない）",
+                    c.label(),
+                    lane_label(c.lane)
+                )
+            }
+        })
+        .collect();
+    if n > PICKED_LISTED {
+        spots.push(tf!("{} more", "ほか {} か所", n - PICKED_LISTED));
+    }
+    ui.label(spots.join(i18n::t(", ", "、")));
+    let (note, button) = match &p.written {
+        Some(w) => (
+            match &w.backup {
+                Some(b) => tf!(
+                    "The chart before adding was copied to {}. You can remove them while this screen is open.",
+                    "書き足す前の譜面は {} に写しました。この画面のあいだは元に戻せます。",
+                    b.display()
+                ),
+                None => t(
+                    "You can remove them while this screen is open.",
+                    "この画面のあいだは元に戻せます。",
+                )
+                .to_owned(),
+            },
+            t("Remove Added Chokes (C)", "書き足したチョークを元に戻す（C）"),
+        ),
+        None => (
+            t(
+                "Listen to each spot with the song's sounds and fix the timing before adding. Once added, they're judged from the next play.",
+                "曲の音で 1 か所ずつ聞き、タイミングを直してから譜面に書けます。書くと次から判定されます。",
+            )
+            .to_owned(),
+            t("Check and Add to Chart (C)", "確かめて譜面に書く（C）"),
+        ),
+    };
+    ui.label(RichText::new(note).weak());
+    ui.add_space(4.0);
+    ui.button(button).clicked()
 }
 
 /// 練習でクリアした区間を、今回のプレイで克服したか

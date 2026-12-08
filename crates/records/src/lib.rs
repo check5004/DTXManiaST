@@ -1320,6 +1320,12 @@ fn hash_text(hash: u64) -> String {
     format!("{hash:016x}")
 }
 
+/// 譜面のハッシュ（[`hash_bytes`]）。シンバルのチョークの行は入れない（結果の画面から拾ったチョークを
+/// 書き足しても、記録・ランキング・リプレイは同じ譜面のままにする）
+pub fn chart_hash(bytes: &[u8]) -> u64 {
+    hash_bytes(&dtx::without_choke_lines(bytes))
+}
+
 /// ファイルの中身のハッシュ（FNV-1a 64 ビット）。Rust の版が変わっても値が変わらないものを使う
 pub fn hash_bytes(bytes: &[u8]) -> u64 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1379,6 +1385,17 @@ mod tests {
             clear: None,
             score: None,
         }
+    }
+
+    #[test]
+    fn chart_hashes_leave_out_the_choke_lines() {
+        let chart: &[u8] = b"#BPM 120\r\n#00116: 01\r\n";
+        // チョークが無ければ中身のハッシュそのもの（前に残した記録と同じ値）
+        assert_eq!(chart_hash(chart), hash_bytes(chart));
+        let with_chokes =
+            dtx::append_chokes(chart, &[(dtx::DrumLane::CY, dtx::NotePos::new(1, 1, 2))]);
+        assert_ne!(hash_bytes(&with_chokes), hash_bytes(chart));
+        assert_eq!(chart_hash(&with_chokes), chart_hash(chart));
     }
 
     #[test]
