@@ -120,7 +120,7 @@ Plug in your kit by USB-MIDI before starting and it's found automatically. The s
 - **Stray hits.** If a hit lands far too early, like the soft hi-hat some modules send when you press the pedal, a hit closer to the note can still take it.
 - **Velocity.** Accent drills show whether your accents stood out, compared with your own normal strokes.
 
-<p align="center"><img src="docs/readme/shots/special-sounds.jpg" width="720" alt="Loading screen of a song with special sounds: a panel lists Splash (8 in LC, Play), Cowbell (12 in RD, Play) and Clap (6 in SD, Auto), a Don't Ask Next Time switch and a Start with These Settings button."><br><sub>Before a song with splash, cowbell or clap sounds, choose which ones you play.</sub></p>
+<p align="center"><img src="docs/readme/shots/special-sounds.jpg" width="720" alt="Loading screen of a song with special sounds: a panel lists Splash (8 in LC, Play), Cowbell (12 in RD, Play) and Clap (6 in SD, Auto), Only for This Song and Don't Ask Again for This Song switches, and a Start with These Settings button."><br><sub>Before a song with splash, cowbell or clap sounds, choose which ones you play.</sub></p>
 
 ### Run it from your kit
 

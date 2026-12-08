@@ -4,7 +4,11 @@
 //!
 //! 板にはその曲にある種類だけを、数と置かれたレーン付きで並べる。最初は「この設定で始める」を選んだ状態にして、
 //! 変えなければ CY を 1 回叩くだけで始まる。扱いは 叩く・追加レーン 1・追加レーン 2・自動 の 4 つ
-//! （追加レーンは 2026-12-06 から）。選んだ扱いは種類ごとに覚えてほかの曲でも使うか、「この曲だけ」ならこの譜面だけに使う。
+//! （追加レーンは 2026-12-06 から）。選んだ扱いは種類ごとに覚えてほかの曲でも使うか、「この曲だけ」ならこの曲だけに使う。
+//!
+//! 「次から聞かずに始める」は曲ごと（2026-12-07 ユーザー「曲ごとに設定されるイメージだったけど、全体になってる。
+//! まだ未設定の曲はどうするん？」）。決めていない曲は、全体の設定が聞くなら今までどおり板を出す。
+//! 全体の設定で聞かないときは、この行は出さない。
 
 use egui::Color32;
 use i18n::t;
@@ -52,8 +56,8 @@ pub struct Choice {
     pub kinds: Vec<(SoundKind, KindPlace)>,
     /// この曲だけに使う（OFF なら全部の曲の設定にする）
     pub this_song: bool,
-    /// 次からも曲を始める前に聞くか
-    pub ask: bool,
+    /// この曲を次から聞かずに始めるか（行を出していなければ None で、今のまま）
+    pub dont_ask: Option<bool>,
 }
 
 /// 特殊な音の扱いを選ぶ板
@@ -66,9 +70,9 @@ pub struct KindBoard {
     this_song: bool,
     /// 譜面が追加レーンを決めている（説明に出す）
     chart_lanes: bool,
-    /// 次からは聞かずにこの設定で始める
-    dont_ask: bool,
-    /// 選んでいる行（種類の行、「この曲だけ」、「次からは聞かずに」、「この設定で始める」の順）
+    /// この曲は次から聞かずに始める（全体の設定で聞かないなら None で、行を出さない）
+    dont_ask: Option<bool>,
+    /// 選んでいる行（種類の行、「この曲だけ」、「この曲は次から聞かずに」、「この設定で始める」の順）
     cursor: usize,
     /// 特殊な音の音符の見た目の設定（行の左に、演奏の画面と同じ音符の絵を出す）
     look: KindLook,
@@ -83,24 +87,25 @@ pub struct BoardStart {
     pub this_song: bool,
     /// 譜面が追加レーンを決めている
     pub chart_lanes: bool,
-    /// 今の「曲を始める前に聞く」
-    pub ask: bool,
+    /// この曲を次から聞かずに始めるか（全体の設定で聞かないなら None で、行を出さない）
+    pub dont_ask: Option<bool>,
 }
 
 impl KindBoard {
     /// `counts` はこの曲にある種類、`start` は今の扱い、`look` は設定の特殊な音の音符の見た目
     pub fn new(counts: Vec<KindCount>, start: BoardStart, look: KindLook) -> Self {
         let places = counts.iter().map(|c| start.places.get(c.kind)).collect();
-        let cursor = counts.len() + 2;
-        Self {
+        let mut board = Self {
             counts,
             places,
             this_song: start.this_song,
             chart_lanes: start.chart_lanes,
-            dont_ask: !start.ask,
-            cursor,
+            dont_ask: start.dont_ask,
+            cursor: 0,
             look,
-        }
+        };
+        board.cursor = board.start_row();
+        board
     }
 
     /// この曲にある種類
@@ -109,19 +114,20 @@ impl KindBoard {
     }
 
     fn rows(&self) -> usize {
-        self.counts.len() + 3
+        self.start_row() + 1
     }
 
     fn this_song_row(&self) -> usize {
         self.counts.len()
     }
 
-    fn dont_ask_row(&self) -> usize {
-        self.counts.len() + 1
+    /// 「この曲は次から聞かずに」の行（出していなければ None）
+    fn dont_ask_row(&self) -> Option<usize> {
+        self.dont_ask.map(|_| self.counts.len() + 1)
     }
 
     fn start_row(&self) -> usize {
-        self.counts.len() + 2
+        self.counts.len() + 1 + usize::from(self.dont_ask.is_some())
     }
 
     /// 選んだもの
@@ -134,7 +140,7 @@ impl KindBoard {
                 .map(|(c, &p)| (c.kind, p))
                 .collect(),
             this_song: self.this_song,
-            ask: !self.dont_ask,
+            dont_ask: self.dont_ask,
         }
     }
 
@@ -159,8 +165,9 @@ impl KindBoard {
                 self.this_song = !self.this_song;
                 Some(BoardResult::Changed)
             }
-            _ if row == self.dont_ask_row() => {
-                self.dont_ask = !self.dont_ask;
+            _ if Some(row) == self.dont_ask_row() => {
+                let on = self.dont_ask.as_mut()?;
+                *on = !*on;
                 Some(BoardResult::Changed)
             }
             _ => {
@@ -182,7 +189,8 @@ impl KindBoard {
         let inner = x + 18.0;
         let right = x + W - 18.0;
         let row_h = self.kind_row_h();
-        let main_h = 74.0 + row_h * self.counts.len() as f32 + 14.0 + 42.0 + 42.0 + 58.0;
+        let toggles = if self.dont_ask.is_some() { 2.0 } else { 1.0 };
+        let main_h = 74.0 + row_h * self.counts.len() as f32 + 14.0 + 42.0 * toggles + 58.0;
         ui::pick_panel(c, x, TOP, W, main_h);
         ui::text(
             c,
@@ -271,22 +279,24 @@ impl KindBoard {
         let on_off = if self.this_song { "ON" } else { "OFF" };
         value(c, g, right, y + 8.0, on_off, false, sel);
         y += 42.0;
-        let sel = self.cursor == self.dont_ask_row();
-        if sel {
-            ui::selection(c, inner - 8.0, y, right - inner + 16.0, 36.0, 1.0);
+        if let Some(dont_ask) = self.dont_ask {
+            let sel = Some(self.cursor) == self.dont_ask_row();
+            if sel {
+                ui::selection(c, inner - 8.0, y, right - inner + 16.0, 36.0, 1.0);
+            }
+            ui::text(
+                c,
+                g,
+                dont_ask_name(),
+                inner + 4.0,
+                y + 8.0,
+                &plain(15.0, TEXT),
+                right - inner - 110.0,
+            );
+            let on_off = if dont_ask { "ON" } else { "OFF" };
+            value(c, g, right, y + 8.0, on_off, false, sel);
+            y += 42.0;
         }
-        ui::text(
-            c,
-            g,
-            t("Don't Ask Next Time", "次からは聞かずにこの設定で始める"),
-            inner + 4.0,
-            y + 8.0,
-            &plain(15.0, TEXT),
-            right - inner - 110.0,
-        );
-        let on_off = if self.dont_ask { "ON" } else { "OFF" };
-        value(c, g, right, y + 8.0, on_off, false, sel);
-        y += 42.0;
         // 「この設定で始める」（選んでいなくても押せる形に見せる）
         let (bx, bw, bh) = (inner - 8.0, right - inner + 16.0, 44.0);
         if self.cursor == self.start_row() {
@@ -372,12 +382,12 @@ impl KindBoard {
                 .to_owned(),
             );
         }
-        if row == self.dont_ask_row() {
+        if Some(row) == self.dont_ask_row() {
             return (
-                t("Don't Ask Next Time", "次からは聞かずにこの設定で始める"),
+                dont_ask_name(),
                 t(
-                    "When ON, songs with special sounds start right away with these settings. To choose again, hit HH twice on the loading screen (Tab on the keyboard).",
-                    "ON にすると、次からは特殊な音がある曲もこの設定ですぐ始めます。選び直すときは、読み込みの画面で HH を 2 回叩きます（キーボードは Tab）。",
+                    "When ON, this song starts right away with these settings from next time. Other songs still ask until you choose for them. To choose again, hit HH twice on the loading screen (Tab on the keyboard).",
+                    "ON にすると、次からこの曲は聞かずにこの設定ですぐ始めます。ほかの曲は、決めるまでこれまでどおり聞きます。選び直すときは、読み込みの画面で HH を 2 回叩きます（キーボードは Tab）。",
                 )
                 .to_owned(),
             );
@@ -388,6 +398,14 @@ impl KindBoard {
             how_long(count.kind, place).to_owned(),
         )
     }
+}
+
+/// 「この曲は次から聞かずに始める」の行の名前
+fn dont_ask_name() -> &'static str {
+    t(
+        "Don't Ask Again for This Song",
+        "この曲は次から聞かずに始める",
+    )
 }
 
 /// 行の右の値の一番広い幅（「追加レーン 1」が入る）
@@ -539,7 +557,7 @@ mod tests {
             places: p,
             this_song,
             chart_lanes: false,
-            ask: true,
+            dont_ask: Some(false),
         }
     }
 
@@ -556,7 +574,7 @@ mod tests {
                     (SoundKind::Clap, KindPlace::Auto)
                 ],
                 this_song: false,
-                ask: true,
+                dont_ask: Some(false),
             }))
         );
     }
@@ -575,7 +593,7 @@ mod tests {
         // クラップは左で自動に（叩くから戻ると端で回る）
         b.input(BoardInput::Down);
         assert_eq!(b.input(BoardInput::Left), Some(BoardResult::Changed));
-        // 「この曲だけ」と「次からは聞かずに」を ON にして始める
+        // 「この曲だけ」と「この曲は次から聞かずに」を ON にして始める
         b.input(BoardInput::Down);
         assert_eq!(b.input(BoardInput::Right), Some(BoardResult::Changed));
         b.input(BoardInput::Down);
@@ -592,7 +610,32 @@ mod tests {
                     (SoundKind::Clap, KindPlace::Auto)
                 ],
                 this_song: true,
-                ask: false,
+                dont_ask: Some(true),
+            }))
+        );
+    }
+
+    #[test]
+    fn the_dont_ask_row_is_hidden_when_no_song_asks() {
+        // 全体の設定で聞かないなら「この曲は次から聞かずに」の行は無く、「この曲だけ」のすぐ下が「この設定で始める」
+        let s = BoardStart {
+            dont_ask: None,
+            ..start(&[], false)
+        };
+        let mut b = KindBoard::new(counts(), s, KindLook::Both);
+        assert_eq!(b.input(BoardInput::Up), Some(BoardResult::Moved));
+        assert_eq!(b.input(BoardInput::Right), Some(BoardResult::Changed));
+        assert_eq!(b.input(BoardInput::Down), Some(BoardResult::Moved));
+        assert_eq!(b.input(BoardInput::Down), None);
+        assert_eq!(
+            b.input(BoardInput::Decide),
+            Some(BoardResult::Start(Choice {
+                kinds: vec![
+                    (SoundKind::China, KindPlace::Play),
+                    (SoundKind::Clap, KindPlace::Play)
+                ],
+                this_song: true,
+                dont_ask: None,
             }))
         );
     }

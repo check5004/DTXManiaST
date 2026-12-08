@@ -1138,6 +1138,8 @@ pub struct ConfigInfo<'a> {
     pub import: Option<ImportInfo<'a>>,
     /// 曲ごとの音源のキット（簡易設定だけ。対応している音源をつないでいなければ None）
     pub kit: Option<KitInfo>,
+    /// つないでいる、パッドの音を消せる音源の機種の名前（`V51`。つないでいなければ None）
+    pub module: Option<String>,
     /// 更新のようす（「アップデートを確認」の行）
     pub update: update::View,
     /// 叩いて確かめているところか、その結果（設定の画面だけ）
@@ -1146,6 +1148,10 @@ pub struct ConfigInfo<'a> {
     pub song_kinds: &'a [KindCount],
     /// 選んでいる曲の特殊な音の扱いが全部の曲の設定と違えば、その扱い（この曲だけの扱いか、譜面の追加レーン）
     pub song_places: Option<crate::sound_kinds::KindPlaces>,
+    /// 選んでいる譜面にシンバルのチョークがある（簡易設定だけ）
+    pub song_chokes: bool,
+    /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている（読み込みの画面の板で決めたもの）
+    pub song_quiet: bool,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1701,6 +1707,10 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                         .to_owned(),
                     ));
                 }
+                // チョークを書いてある譜面なら、握るか自動で止めるかをここでも変えられる
+                if info.song_chokes {
+                    r.push(table_row(settings::def(settings::CHOKE), v));
+                }
                 if let Some(k) = &info.kit {
                     r.push(kit_row(k));
                 }
@@ -1835,7 +1845,18 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at(t("Note Hiding", "音符を隠す"));
             s.table(Group::View, v);
         }
-        Page::Cat(Cat::Pads) => s.table(Group::Pads, v),
+        Page::Cat(Cat::Pads) => {
+            s.table(Group::Pads, v);
+            // 特殊な音を叩いたときの音は、つないでいる音源ならアプリがパッドの音を消す
+            if let Some(m) = &info.module {
+                for r in s.at(settings::kind_sound_section()) {
+                    r.desc = tf!(
+                        "The sound when you hit this kind of note.\nDrum Module: your {m}'s own sound.\nChart: the app plays the chart's sound and mutes that pad on your {m} just around these notes, then turns it back.\nWith Hit Sounds ON, the chart's sound plays either way.",
+                        "この音の音符を叩いたときの音です。\n電子ドラム: {m} の音のままです。\n譜面の音: アプリが譜面の音を鳴らし、{m} のそのパッドの音をこの音符の前後だけ消します（終わったら戻します）。\n「叩いた音」が ON なら、どちらでも譜面の音が鳴ります。"
+                    );
+                }
+            }
+        }
         Page::Cat(Cat::Timing) => {
             let r = s.at("");
             r.push(value_row(Setting::InputAdjust, c));
@@ -1873,10 +1894,16 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             }
             let mut ask = table_row(settings::def(settings::ASK_SOUND_KINDS), &c.settings);
             ask.desc = t(
-                "Choose how to handle special sounds before such a song starts. When OFF, hit HH twice on the loading screen to choose.",
-                "特殊な音がある曲を始める前に、扱いを選ぶ板を出します。OFF でも、読み込みの画面で HH を 2 回叩くと選べます。",
+                "Choose how to handle special sounds before such a song starts. Songs set to Don't Ask Again skip it. Hit HH twice on the loading screen to choose anyway.",
+                "特殊な音がある曲を始める前に、扱いを選ぶ板を出します。「次から聞かずに始める」にした曲には出しません。どちらでも、読み込みの画面で HH を 2 回叩くと選べます。",
             )
             .to_owned();
+            if info.song_quiet && c.settings.flag(settings::ASK_SOUND_KINDS) {
+                ask.desc += t(
+                    "\nThis song is set to start without asking.",
+                    "\nこの曲は聞かずに始めます。",
+                );
+            }
             r.push(ask);
         }
         Page::Cat(Cat::Input) => {
@@ -5165,6 +5192,8 @@ mod tests {
             config,
             song_kinds: &[],
             song_places: None,
+            song_chokes: false,
+            song_quiet: false,
             kinds: BTreeMap::new(),
             all_kinds: Vec::new(),
             extras: Default::default(),
@@ -5219,6 +5248,7 @@ mod tests {
             monitors: &[],
             import: None,
             kit: None,
+            module: None,
             update: update::View::default(),
             check: None,
         }
@@ -5734,6 +5764,7 @@ mod tests {
             song: true,
             song_kinds: &kinds,
             song_places: None,
+            song_chokes: false,
             ..info(&c)
         };
         let list = rows(Page::Quick, &with_kinds);
@@ -5769,6 +5800,7 @@ mod tests {
             song: true,
             song_kinds: &kinds,
             song_places: Some(own),
+            song_chokes: false,
             ..info(&c)
         };
         let list = rows(Page::Quick, &with_own);
@@ -5776,6 +5808,18 @@ mod tests {
         assert_eq!(list[i].value, "チャイナ 追加レーン 1・クラップ 自動");
         let page = rows(Page::SongSounds, &with_own);
         assert!(page[0].desc.contains("曲ごとの扱い（追加レーン 1）"));
+        // 「次から聞かずに始める」にした曲は、聞く行の説明でそう知らせる
+        let ask_desc = |quiet: bool| {
+            let i = ConfigInfo {
+                song: true,
+                song_kinds: &kinds,
+                song_quiet: quiet,
+                ..info(&c)
+            };
+            rows(Page::SongSounds, &i).last().unwrap().desc.clone()
+        };
+        assert!(ask_desc(true).ends_with("この曲は聞かずに始めます。"));
+        assert!(!ask_desc(false).contains("この曲は聞かずに"));
         assert_eq!(
             page_title(Page::SongSounds, &with_kinds),
             "この曲の特殊な音"
@@ -5861,6 +5905,41 @@ mod tests {
         assert_eq!(
             v.input(ConfigInput::Decide, &list).action,
             Some(ConfigAction::Set(hit, 0))
+        );
+    }
+
+    #[test]
+    fn special_hit_sounds_name_the_connected_module() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let mut config = Config::default();
+        config
+            .settings
+            .set_raw(settings::kind_sound_key(SoundKind::China), 1);
+        assert_eq!(
+            config.settings.chart_sound_kinds(),
+            KindSet::one(SoundKind::China)
+        );
+        let china = ItemId::Table(settings::kind_sound_key(SoundKind::China));
+        let plain = rows(Page::Cat(Cat::Pads), &info(&config));
+        let i = find(&plain, china);
+        assert_eq!(plain[i].value, "譜面の音");
+        assert!(plain[i].desc.contains("本体で下げてください"));
+        assert!(!plain[i].desc.contains("V51"));
+        // 見出しは種類の行の上
+        let head = plain[..i]
+            .iter()
+            .rposition(|r| r.ctl == Ctl::Heading)
+            .unwrap();
+        assert_eq!(plain[head].name, "特殊な音を叩いたときの音");
+        let with = ConfigInfo {
+            module: Some("V51".to_owned()),
+            ..info(&config)
+        };
+        let rows = rows(Page::Cat(Cat::Pads), &with);
+        assert!(
+            rows[find(&rows, china)]
+                .desc
+                .contains("V51 のそのパッドの音")
         );
     }
 

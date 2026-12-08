@@ -22,6 +22,7 @@ mod band;
 mod capture;
 mod chart_picture;
 mod chart_sound;
+mod choke_look;
 mod config;
 mod config_view;
 mod credits;
@@ -50,6 +51,7 @@ mod lag_view;
 mod lane_layout;
 mod loading;
 mod logging;
+mod medley;
 mod midi;
 mod model_check;
 mod module_kits;
@@ -58,6 +60,7 @@ mod module_probe;
 mod movie;
 mod nx_import;
 mod pad_guard;
+mod pad_mute;
 mod perf;
 mod play_view;
 mod practice;
@@ -535,6 +538,10 @@ struct App {
     song_kinds: Vec<sound_kinds::KindCount>,
     /// 選んでいる曲の特殊な音の扱いが、全部の曲の設定と違えば（この曲だけの扱いか、譜面の追加レーン）その扱い
     song_places: Option<sound_kinds::KindPlaces>,
+    /// 簡易設定を開いたとき選んでいた譜面に、シンバルのチョークがある
+    song_chokes: bool,
+    /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている
+    song_quiet: bool,
     /// 最後に LC を叩いた時刻（間違えて始めた曲から 2 回で戻る）
     last_lc_us: Option<i64>,
     /// 場面（画面と、重ねている練習メニュー・板）が変わった直後は、パッドと Esc を少しのあいだ受け付けない
@@ -556,6 +563,12 @@ struct App {
     kits: module_kits::Kits,
     /// 簡易設定で V51 のキットを選んで、V51 を切り替えている（簡易設定を閉じたら前のキットに戻す）
     auditioning: bool,
+    /// 譜面の音で鳴らすパッドの用意を音源に頼んだ（頼みの番号と、音源の機器の割り当て）。答えを待っている
+    pad_wait: Option<(u64, BTreeMap<u8, engine::input::Target>)>,
+    /// 最後に頼んだ番号
+    pad_ticket: u64,
+    /// 音源のパッドの音を消すことがある演奏をしている（終わったら戻す）
+    pads_live: bool,
     /// キットを選ぶあいだに流す、曲の見せ場
     kit_demo: kit_demo::KitDemo,
     /// 選曲で選んでいる譜面と、その曲に決めた V51 のキット（譜面が変わったら読み直す）
@@ -868,6 +881,8 @@ impl App {
             last_hh_us: None,
             song_kinds: Vec::new(),
             song_places: None,
+            song_chokes: false,
+            song_quiet: false,
             last_lc_us: None,
             gate: InputGate::new(Instant::now()),
             guard: PadGuard::default(),
@@ -879,6 +894,9 @@ impl App {
             quit: false,
             kits: module_kits::Kits::start(),
             auditioning: false,
+            pad_wait: None,
+            pad_ticket: 0,
+            pads_live: false,
             kit_demo: kit_demo::KitDemo::default(),
             select_kit: (None, None),
             startup_error: None,
@@ -1137,6 +1155,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         info.import = Some(self.import.info());
         info.check = self.model_check.as_ref();
@@ -1416,6 +1435,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         if info.devices.is_empty() {
             rows.push(("MIDI".to_owned(), t("No devices", "機器なし").to_owned()));
@@ -1773,20 +1793,26 @@ impl App {
     }
 
     /// 読み込みの画面を開く。`practice` があれば区間の練習。
-    /// 練習でなければ特殊な音を数え、`ask_kinds` で設定が聞くなら扱いを選ぶ板を出す（もう一度では聞かない）
+    /// 練習でなければ特殊な音を数え、`ask_kinds` で、全体の設定が聞き、この曲を「次から聞かずに」にしていなければ、
+    /// 扱いを選ぶ板を出す（もう一度では聞かない）
     fn open_loading(&mut self, path: PathBuf, practice: Option<PracticeOptions>, ask_kinds: bool) {
         // やり直しなどで途中の曲を捨てるときも、そこまでの記録は残す
         self.save_unfinished();
         // 選曲で HH を叩いていた続きで、特殊な音の板を開き直さないように
         self.last_hh_us = None;
-        let kinds = practice.is_none().then(|| loading::KindAsk {
-            ask: ask_kinds && self.config.settings.flag(settings::ASK_SOUND_KINDS),
-            global: self.config.settings.kind_places(),
-            song: self.history.song_sound_kinds(&path),
-            use_chart: self.config.settings.flag(settings::CHART_EXTRA_LANES),
-            look: kind_look::KindLook::from_choice(
-                self.config.settings.choice(settings::SPECIAL_NOTES),
-            ),
+        let kinds = practice.is_none().then(|| {
+            let asks = self.config.settings.flag(settings::ASK_SOUND_KINDS);
+            let quiet = self.history.song_sound_kinds_quiet(&path);
+            loading::KindAsk {
+                ask: ask_kinds && asks && !quiet,
+                dont_ask: asks.then_some(quiet),
+                global: self.config.settings.kind_places(),
+                song: self.history.song_sound_kinds(&path),
+                use_chart: self.config.settings.flag(settings::CHART_EXTRA_LANES),
+                look: kind_look::KindLook::from_choice(
+                    self.config.settings.choice(settings::SPECIAL_NOTES),
+                ),
+            }
         });
         let label = self.songs.chart_label(&path);
         // 音が無いときも、読み込みの画面が一瞬で消えないように少しは出す
@@ -1903,6 +1929,7 @@ impl App {
                 split: rim_look::RimLook::from_choice(v.choice(settings::RIM_GRAPHICS)).splits(),
                 cross_rim_ok: v.flag(settings::CROSS_RIM_OK),
             },
+            choke: game::ChokeMode::from_choice(v.choice(settings::CHOKE)),
         }
     }
 
@@ -1930,6 +1957,8 @@ impl App {
     /// 読み込んだ曲を鳴らし始め、演奏の画面にする
     fn enter_play(&mut self, mut play: Play) {
         let label = self.songs.chart_label(&play.path);
+        play.set_chart_kinds(self.config.settings.chart_sound_kinds());
+        self.prepare_pads(&play);
         play.begin();
         let lag = play_view::LagDigits::from_config(&self.config);
         let looks = play_view::Looks::from_settings(&self.config.settings);
@@ -1947,6 +1976,72 @@ impl App {
             );
         }
         self.screen = Screen::Play(Box::new(play), Box::new(view));
+    }
+
+    /// 譜面の音で鳴らす特殊な音の音符があり、対応している音源をつないでいれば、その音符を叩くパッドの音を
+    /// 消せるよう音源に用意を頼む（音量を読んで覚える）。用意ができたら [`Self::pump_pad_mute`] で予定を立てる
+    fn prepare_pads(&mut self, play: &Play) {
+        self.pad_wait = None;
+        if std::mem::take(&mut self.pads_live) {
+            self.kits.release_pads();
+        }
+        if play.replay().is_some() || !play.has_chart_kinds() {
+            return;
+        }
+        let Some(model) = self.kits.model() else {
+            return;
+        };
+        // 音源の MIDI 入力のポート（機種の名前のポート）の割り当て
+        let ports = self.ports();
+        let Some(i) = ports
+            .iter()
+            .position(|p| p.open && module_link::port_model(&p.name) == Some(model))
+        else {
+            log::info!("chart sounds: no MIDI input from the {}", model.name);
+            return;
+        };
+        let profile = &inputs::profiles(&self.config, ports)[i];
+        let targets: BTreeMap<u8, engine::input::Target> = profile
+            .notes
+            .keys()
+            .filter_map(|&n| Some((n, profile.note_target(n)?)))
+            .collect();
+        let needed = play.chart_pad_notes(&targets);
+        if needed.is_empty() {
+            log::info!("chart sounds: no {} pad plays those notes", model.name);
+            return;
+        }
+        self.pad_ticket += 1;
+        self.kits
+            .prepare_pads(self.pad_ticket, targets.keys().copied().collect(), needed);
+        self.pad_wait = Some((self.pad_ticket, targets));
+    }
+
+    /// 演奏しているあいだ、譜面の音で鳴らす音符の前後で音源のパッドの音を消す・戻す（画面のフレームごと）。
+    /// 演奏の画面でなくなったら全部戻す
+    fn pump_pad_mute(&mut self) {
+        let Screen::Play(play, _) = &mut self.screen else {
+            if std::mem::take(&mut self.pads_live) || self.pad_wait.take().is_some() {
+                self.kits.release_pads();
+            }
+            return;
+        };
+        if let Some((ticket, _)) = &self.pad_wait {
+            let ready = {
+                let mut st = self.kits.state();
+                match &st.pads {
+                    Some((t, _)) if t == ticket => st.pads.take(),
+                    _ => None,
+                }
+            };
+            if let (Some((_, units)), Some((_, targets))) = (ready, self.pad_wait.take()) {
+                play.set_pad_units(targets, units);
+                self.pads_live = true;
+            }
+        }
+        if self.pads_live {
+            self.kits.mute_pads(play.pad_changes());
+        }
     }
 
     /// 演奏中のやり直し。読み込みの画面を出さずにすぐ始める
@@ -2475,6 +2570,7 @@ impl App {
             self.kits.end_audition();
         }
         self.pump_kit_demo();
+        self.pump_pad_mute();
         // つないでいる音源の機種が分かった・変わったら、この曲のキットをその機種のものに読み直す
         let kit_for = self.kits.model().map(|m| m.key);
         if let Some(t) = &mut self.timing
@@ -2872,6 +2968,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         info.timing = self.timing.as_ref().map(SongTiming::info);
         info.import = Some(self.import.info());
@@ -3135,10 +3232,13 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         info.song = self.songs.selected_chart().is_some();
         info.song_kinds = &self.song_kinds;
         info.song_places = self.song_places;
+        info.song_chokes = self.song_chokes;
+        info.song_quiet = self.song_quiet;
         info.timing = self.timing.as_ref().map(SongTiming::info);
         if let Screen::Play(p, _) = &self.screen {
             info.play = Some(play_pos(p));
@@ -3262,6 +3362,13 @@ impl App {
             let places = self.song_kind_places(p, lanes);
             (places != self.config.settings.kind_places()).then_some(places)
         });
+        self.song_chokes = chart
+            .as_deref()
+            .and_then(|p| std::fs::read(p).ok())
+            .is_some_and(|b| dtx::load(&b).has_chokes());
+        self.song_quiet = chart
+            .as_deref()
+            .is_some_and(|p| self.history.song_sound_kinds_quiet(p));
         // 起動したあとで音源をつないでいれば、ここで見つけてキットの名前を読む
         self.kits.check();
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Quick)));
@@ -4483,7 +4590,7 @@ impl App {
         }
     }
 
-    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いを設定に残す（ほかの曲でも使う）
+    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いを、この曲（難易度すべて）か全部の曲の設定に残す
     fn board_input(&mut self, input: BoardInput) {
         let Screen::Loading(l) = &mut self.screen else {
             return;
@@ -4493,20 +4600,29 @@ impl App {
             Some(BoardResult::Changed) => self.sfx.play(Se::Change),
             Some(BoardResult::Start(choice)) => {
                 self.sfx.play(Se::Decide);
-                // 「この曲だけ」なら曲の記録に、そうでなければ全部の曲の設定に残す（曲だけの扱いは消す）
                 let path = l.path().to_owned();
-                if choice.this_song {
-                    self.history.set_song_sound_kinds(&path, &choice.kinds);
-                } else {
-                    self.history.set_song_sound_kinds(&path, &[]);
+                let charts = self.songs.song_charts(&path);
+                // 「この曲だけ」なら曲の記録に（ほかの難易度で選んだ種類は残す）、そうでなければ
+                // 全部の曲の設定に残す（曲だけの扱いは消す）
+                for chart in &charts {
+                    let kinds = if choice.this_song {
+                        let old = self.history.song_sound_kinds(chart);
+                        sound_kinds::merge_song_places(&old, &choice.kinds)
+                    } else {
+                        Vec::new()
+                    };
+                    self.history.set_song_sound_kinds(chart, &kinds);
+                }
+                if !choice.this_song {
                     for &(kind, place) in &choice.kinds {
                         self.config.settings.set_kind_place(kind, place);
                     }
+                    self.config.save();
                 }
-                self.config
-                    .settings
-                    .set_raw(settings::ASK_SOUND_KINDS, i64::from(choice.ask));
-                self.config.save();
+                // 「この曲は次から聞かずに」はこの曲だけ（決めていない曲は今までどおり聞く）
+                if let Some(quiet) = choice.dont_ask {
+                    self.history.set_song_sound_kinds_quiet(&charts, quiet);
+                }
                 self.track_scene();
             }
             None => {}
@@ -5253,6 +5369,7 @@ impl App {
                     &self.songs,
                     &self.monitor_list,
                     &self.updater,
+                    &self.kits,
                 );
                 info.timing = self.timing.as_ref().map(SongTiming::info);
                 info.import = Some(self.import.info());
@@ -5310,10 +5427,13 @@ impl App {
                         &self.songs,
                         &self.monitor_list,
                         &self.updater,
+                        &self.kits,
                     );
                     info.song = self.songs.selected_chart().is_some();
                     info.song_kinds = &self.song_kinds;
                     info.song_places = self.song_places;
+                    info.song_chokes = self.song_chokes;
+                    info.song_quiet = self.song_quiet;
                     info.timing = self.timing.as_ref().map(SongTiming::info);
                     info.kit = kit_info;
                     let rows = config_view::rows(q.page(), &info);
@@ -5358,6 +5478,7 @@ impl App {
                         &self.songs,
                         &self.monitor_list,
                         &self.updater,
+                        &self.kits,
                     );
                     info.play = Some(play_pos(play));
                     info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -5421,6 +5542,7 @@ fn config_info<'a>(
     songs: &SongList,
     monitors: &'a [window_mode::MonitorInfo],
     updater: &update::Updater,
+    kits: &module_kits::Kits,
 ) -> ConfigInfo<'a> {
     let ports = midi.as_ref().map_or(&[][..], |m| m.ports.as_slice());
     let profiles = inputs::profiles(config, ports);
@@ -5460,10 +5582,13 @@ fn config_info<'a>(
         monitors,
         import: None,
         kit: None,
+        module: kits.model().map(|m| m.name.to_owned()),
         update: updater.view(),
         check: None,
         song_kinds: &[],
         song_places: None,
+        song_chokes: false,
+        song_quiet: false,
     }
 }
 

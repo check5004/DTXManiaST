@@ -27,6 +27,8 @@ struct Expected {
     sound_kinds: Option<Vec<ExpectedKind>>,
     /// 譜面が決めた特殊な音の追加レーン（1 本目・2 本目の種類。省略できる）
     extra_lanes: Option<[Vec<String>; 2]>,
+    /// シンバルのチョーク（止める時刻と、止めるシンバルのレーン。省略できる）
+    chokes: Option<Vec<ExpectedNote>>,
 }
 
 #[derive(Deserialize)]
@@ -197,6 +199,30 @@ fn shared_test_charts() {
             for (i, kinds) in want.iter().enumerate() {
                 let got: Vec<&str> = got.kinds(i).iter().map(|k| k.key()).collect();
                 assert_eq!(got, *kinds, "{name}: extra lane {}", i + 1);
+            }
+        }
+        if let Some(want) = &expected.chokes {
+            let got = tempo.chokes(&chart);
+            let got_ms: Vec<(f64, &str)> = got.iter().map(|c| (c.ms, c.lane.name())).collect();
+            let want_ms: Vec<(f64, &str)> = want.iter().map(|c| (c.ms, c.lane.as_str())).collect();
+            assert_eq!(got_ms.len(), want_ms.len(), "{name}: chokes {got_ms:?}");
+            for (i, (g, w)) in got_ms.iter().zip(&want_ms).enumerate() {
+                assert!(
+                    (g.0 - w.0).abs() < 0.01 && g.1 == w.1,
+                    "{name}: choke {i}: got {g:?}, want {w:?}"
+                );
+            }
+            for (i, (c, w)) in got.iter().zip(want).enumerate() {
+                if let Some(m) = w.measure {
+                    assert_eq!(c.at.measure, m, "{name}: choke {i}: measure");
+                }
+                if let Some(pos) = &w.pos {
+                    assert_eq!(
+                        (c.at.num, c.at.den),
+                        fraction(pos),
+                        "{name}: choke {i}: pos"
+                    );
+                }
             }
         }
         if let Some(want) = &expected.rim_names {

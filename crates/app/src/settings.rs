@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use dtx::{DrumLane, SoundKind};
+use dtx::{DrumLane, KindSet, SoundKind};
 
 use crate::sound_kinds::{KindPlace, KindPlaces};
 use engine::judge::{BdGroup, CyGroup, FtGroup, HhGroup, HitWindows, LaneGroups};
@@ -470,6 +470,22 @@ pub const FT_PRIORITY: &str = "ft_priority";
 pub const CY_PRIORITY: &str = "cy_priority";
 /// 閉じたハイハットと左ペダルで、鳴っているハイハットの音を止める（上流の Muting LP）
 pub const MUTING_LP: &str = "muting_lp";
+/// 譜面のシンバルのチョーク（握って止める所）の扱い（並びは [`crate::game::ChokeMode`] と同じ）
+pub const CHOKE: &str = "choke";
+/// チョークの印の形（並びは [`crate::choke_look::ChokeLook`] と同じ）
+pub const CHOKE_GRAPHICS: &str = "choke_graphics";
+
+const CHOKE_CHOICES: &[Choice] = choices![
+    "grab" => tr("Grab", "自分で握る"),
+    "auto" => tr("Auto", "自動で止める"),
+    "off" => tr("OFF", "使わない"),
+];
+
+const CHOKE_GRAPHICS_CHOICES: &[Choice] = choices![
+    "line" => tr("Line to the Stop", "線でつなぐ"),
+    "outline" => tr("Outline", "白抜き"),
+    "clamp" => tr("Clamp", "挟む形"),
+];
 
 const GROUP_SECTION: Tr = tr("Pad Grouping", "叩き分け");
 /// 叩き分けを共通にしたとき鳴らす音（NX では Group の隣）
@@ -535,8 +551,13 @@ const fn priority(key: &'static str, name: Tr, desc: Tr) -> Def {
     }
 }
 
-/// 特殊な音（ドラムのレーンに無い音。スプラッシュ・チャイナ・クラップなど）を曲を始める前に聞く
-pub const ASK_SOUND_KINDS: &str = "ask_sound_kinds";
+/// 特殊な音（ドラムのレーンに無い音。スプラッシュ・チャイナ・クラップなど）を曲を始める前に聞く。
+/// 板で「この曲は次から聞かずに」にした曲は、ON でも聞かない（曲ごとの記録）
+pub const ASK_SOUND_KINDS: &str = "ask_special_sounds";
+
+/// 0.20 までの「曲を始める前に聞く」のキー。板の「次からは聞かずに」が全部の曲について書いていたので、
+/// 曲ごとに変えたときに読まずに消し、どの曲も一度は聞き直す（[`Values::upgrade`]）
+const OLD_ASK_SOUND_KINDS: &str = "ask_sound_kinds";
 
 /// 特殊な音の種類ごとの扱いのキー（[`SoundKind::ALL`] の並び）
 pub const SOUND_KIND_KEYS: [&str; 7] = [
@@ -580,6 +601,55 @@ const fn sound_kind(key: &'static str, name: Tr, auto: bool, desc: Tr) -> Def {
             default: if auto { SOUND_KIND_AUTO } else { 0 },
         },
         desc,
+        in_play: false,
+    }
+}
+
+/// 特殊な音を叩いたときに鳴らす音のキー（[`SoundKind::ALL`] の並び）。0 が電子ドラム、1 が譜面の音
+pub const KIND_SOUND_KEYS: [&str; 7] = [
+    "kind_sound_splash",
+    "kind_sound_china",
+    "kind_sound_cowbell",
+    "kind_sound_clap",
+    "kind_sound_tambourine",
+    "kind_sound_shaker",
+    "kind_sound_percussion",
+];
+
+/// 特殊な音の種類 `kind` を叩いたときに鳴らす音のキー
+pub fn kind_sound_key(kind: SoundKind) -> &'static str {
+    let i = SoundKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+    KIND_SOUND_KEYS[i]
+}
+
+const KIND_SOUND_SECTION: Tr = tr("Special Hit Sounds", "特殊な音を叩いたときの音");
+
+/// 特殊な音を叩いたときの音の小見出し
+pub fn kind_sound_section() -> &'static str {
+    KIND_SOUND_SECTION.get()
+}
+
+/// 特殊な音を叩いたときの音の選択肢
+const KIND_SOUND_CHOICES: &[Choice] = choices![
+    "module" => tr("Drum Module", "電子ドラム"),
+    "chart" => tr("Chart", "譜面の音"),
+];
+
+/// 特殊な音を叩いたときの音。既定は電子ドラム
+const fn kind_sound(key: &'static str, name: Tr) -> Def {
+    Def {
+        key,
+        group: Group::Pads,
+        section: KIND_SOUND_SECTION,
+        name,
+        kind: Kind::Choice {
+            choices: KIND_SOUND_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "The sound when you hit this kind of note.\nDrum Module: your drum module's own sound.\nChart: the app plays the chart's sound. Turn that pad down on your module.\nWith Hit Sounds ON, the chart's sound plays either way.",
+            "この音の音符を叩いたときの音です。\n電子ドラム: 電子ドラムの音のままです。\n譜面の音: アプリが譜面の音を鳴らします。電子ドラムのそのパッドの音量は本体で下げてください。\n「叩いた音」が ON なら、どちらでも譜面の音が鳴ります。",
+        ),
         in_play: false,
     }
 }
@@ -1186,6 +1256,16 @@ pub const ALL: &[Def] = &[
         ),
     ),
     view_choice(
+        CHOKE_GRAPHICS,
+        VIEW_ORDER,
+        tr("Choke Marks", "チョークの印"),
+        CHOKE_GRAPHICS_CHOICES,
+        tr(
+            "How the spot to grab a cymbal (a choke) looks. Line: a line runs from the cymbal note up to an outlined note. Outline: just the outlined note. Clamp: two arrows pinching from both sides.",
+            "シンバルを握って止める所（チョーク）の見た目です。線でつなぐ: シンバルの音符から止める所まで線を伸ばし、先にふちだけの音符。白抜き: ふちだけの音符だけ。挟む形: 両はしから挟む三角。",
+        ),
+    ),
+    view_choice(
         AUTO_SOUND_NOTES,
         VIEW_ORDER,
         tr("Auto Sound Notes", "自動で鳴らす音の音符"),
@@ -1394,14 +1474,29 @@ pub const ALL: &[Def] = &[
         in_play: false,
     },
     Def {
+        key: CHOKE,
+        group: Group::Pads,
+        section: tr("Cymbals", "シンバル"),
+        name: tr("Cymbal Chokes", "シンバルのチョーク"),
+        kind: Kind::Choice {
+            choices: CHOKE_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "Some charts mark where to grab a cymbal to stop its sound (a choke).\nGrab: you grab the cymbal edge. It's counted apart from your score. Drum kits that can't send chokes stop the sound for you.\nAuto: the sound always stops by itself. OFF: chokes are ignored.",
+            "シンバルを握って音を止める所（チョーク）が書いてある譜面の扱いです。\n自分で握る: ふちを握って止めます。スコアとは別に数えます。チョークを送れない電子ドラムでは自動で止めます。\n自動で止める: いつも自動で止めます。使わない: チョークを無視します。",
+        ),
+        in_play: false,
+    },
+    Def {
         key: ASK_SOUND_KINDS,
         group: Group::Pads,
         section: SOUND_KIND_SECTION,
         name: tr("Ask Before Playing", "曲を始める前に聞く"),
         kind: Kind::Toggle { default: true },
         desc: tr(
-            "Songs can have sounds the drum lanes don't have, like splash, china or clap. When ON, you choose below how to handle them each time such a song starts.\nWhen OFF, songs start with the settings below. Hit HH twice on the loading screen to choose again.",
-            "スプラッシュ・チャイナ・クラップなど、ドラムのレーンに無い音がある曲を始めるとき、下の扱いをその場で選びます。\nOFF にすると聞かずに下の設定で始めます。読み込みの画面で HH を 2 回叩くと選び直せます。",
+            "Songs can have sounds the drum lanes don't have, like splash, china or clap. When ON, such a song asks how to handle them before it starts, until you choose \"Don't Ask Again for This Song\" for it.\nWhen OFF, no song asks. Hit HH twice on the loading screen to choose again.",
+            "スプラッシュ・チャイナ・クラップなど、ドラムのレーンに無い音がある曲を始めるとき、扱いをその場で選びます。「この曲は次から聞かずに始める」にした曲は聞きません。\nOFF にすると、どの曲も聞かずに始めます。読み込みの画面で HH を 2 回叩くと選び直せます。",
         ),
         in_play: false,
     },
@@ -1506,6 +1601,16 @@ pub const ALL: &[Def] = &[
         ),
         in_play: false,
     },
+    kind_sound("kind_sound_splash", tr("Splash", "スプラッシュ")),
+    kind_sound("kind_sound_china", tr("China", "チャイナ")),
+    kind_sound("kind_sound_cowbell", tr("Cowbell", "カウベル")),
+    kind_sound("kind_sound_clap", tr("Clap", "クラップ")),
+    kind_sound("kind_sound_tambourine", tr("Tambourine", "タンバリン")),
+    kind_sound("kind_sound_shaker", tr("Shaker", "シェイカー")),
+    kind_sound(
+        "kind_sound_percussion",
+        tr("Other Percussion", "そのほかの打楽器"),
+    ),
     volume(
         AUTO_VOLUME,
         tr("BGM Volume", "BGM の音量"),
@@ -1877,6 +1982,9 @@ impl Values {
             self.set_vsync(if on { Vsync::On } else { Vsync::Off });
             changed = true;
         }
+        if self.0.remove(OLD_ASK_SOUND_KINDS).is_some() {
+            changed = true;
+        }
         changed
     }
 
@@ -2002,6 +2110,14 @@ impl Values {
     /// 特殊な音の種類 `kind` の扱いを決める
     pub fn set_kind_place(&mut self, kind: SoundKind, place: KindPlace) {
         self.set_raw(sound_kind_key(kind), place.index() as i64);
+    }
+
+    /// 叩いたら譜面の音を鳴らす特殊な音の種類（特殊な音を叩いたときの音で「譜面の音」にしたもの）
+    pub fn chart_sound_kinds(&self) -> KindSet {
+        SoundKind::ALL
+            .into_iter()
+            .filter(|&k| self.choice(kind_sound_key(k)) == 1)
+            .fold(KindSet::EMPTY, |s, k| s.union(KindSet::one(k)))
     }
 
     /// 特殊な音の種類ごとの扱い（全部の曲の設定）
@@ -2217,6 +2333,12 @@ mod tests {
         assert!(text.contains("display_mode = \"fullscreen\""), "{text}");
         // 2 回目は何もしない
         assert!(!v.upgrade());
+
+        // 前の「曲を始める前に聞く」は読まずに消し、どの曲も聞き直す
+        let mut ask: Values = toml::from_str("ask_sound_kinds = false\n").unwrap();
+        assert!(ask.upgrade());
+        assert!(ask.flag(ASK_SOUND_KINDS));
+        assert!(ask.is_empty());
 
         let mut off: Values = toml::from_str("fullscreen = false\n").unwrap();
         assert!(off.upgrade());

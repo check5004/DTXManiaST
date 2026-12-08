@@ -24,7 +24,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use drum_module::vseries::{self, Model};
+use drum_module::vseries::{self, Model, Unit};
 use dtx::DrumLane;
 use midir::MidiOutput;
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,7 @@ use crate::kit_demo::{self, Score};
 use crate::kit_phrase;
 use crate::midi;
 use crate::module_link::{ModuleLink, Restored, port_model};
+use crate::pad_mute;
 use crate::time::{host_us, us_to_instant};
 
 /// キットを書いてから、鳴る音が変わりきるまで待つ時間（測定では 0.5 秒でもまだ小さく鳴った）
@@ -50,6 +51,8 @@ const NAMES_DELAY: Duration = Duration::from_secs(5);
 const QUIT_WAIT: Duration = Duration::from_millis(2500);
 /// 書き戻しの記録に残すわけ
 const REASON: &str = "kit for a song";
+/// パッドの音量を書き戻しの記録に残すわけ
+const PAD_REASON: &str = "pad muted for chart sounds";
 /// フレーズの音がこれより近づいたら、受け取りを待たずに眠って時刻どおりに送る
 /// （`recv_timeout` は Windows では 15 ms ほど遅れることがある）
 const EXACT: Duration = Duration::from_millis(20);
@@ -77,6 +80,8 @@ pub struct State {
     pub busy: bool,
     /// このアプリが切り替えて、まだ戻していない
     pub switched: bool,
+    /// 譜面の音で鳴らすパッドの用意ができた（頼みの番号と、調べたこと）
+    pub pads: Option<(u64, pad_mute::Units)>,
 }
 
 impl State {
@@ -129,6 +134,17 @@ enum Cmd {
     Gone,
     /// 演奏しているあいだは名前を読まない
     Quiet(bool),
+    /// 譜面の音で鳴らすパッドの用意。今のキットで `all` のノート番号を鳴らす音の単位を調べ、
+    /// `needed` のノート番号の単位は音量を読んで書き戻しの記録に残す（キットの切り替えのあとで行う）
+    PreparePads {
+        ticket: u64,
+        all: Vec<u8>,
+        needed: Vec<u8>,
+    },
+    /// パッドの音を消す（true）か元の音量に戻す
+    MutePads(Vec<(Unit, bool)>),
+    /// 消しているパッドを全部元の音量に戻す
+    ReleasePads,
 }
 
 /// 曲ごとのキットを受け持つスレッドとのつながり
@@ -243,6 +259,34 @@ impl Kits {
         self.send(port.map_or(Cmd::Gone, Cmd::Detect));
     }
 
+    /// 譜面の音で鳴らすパッドを用意する（[`Cmd::PreparePads`]）。用意ができたら [`State::pads`] に `ticket` と一緒に入る
+    pub fn prepare_pads(&self, ticket: u64, all: Vec<u8>, needed: Vec<u8>) {
+        {
+            let mut st = self.state();
+            st.pads = None;
+            // 戻すものができるので、選曲に戻るときに書き戻す
+            st.switched = true;
+        }
+        self.send(Cmd::PreparePads {
+            ticket,
+            all,
+            needed,
+        });
+    }
+
+    /// パッドの音を消す（true）か元の音量に戻す
+    pub fn mute_pads(&self, changes: Vec<(Unit, bool)>) {
+        if !changes.is_empty() {
+            self.send(Cmd::MutePads(changes));
+        }
+    }
+
+    /// 消しているパッドを全部元の音量に戻す
+    pub fn release_pads(&self) {
+        self.state().pads = None;
+        self.send(Cmd::ReleasePads);
+    }
+
     /// 演奏しているあいだは音源に名前を聞かない（変わったときだけ送る）
     pub fn set_quiet(&mut self, on: bool) {
         if self.quiet != on {
@@ -347,6 +391,22 @@ struct Worker {
     demo: Option<DemoRun>,
     /// 見つからなかったことをログに書いた（続けて書かない）
     missing_logged: bool,
+    /// 譜面の音で鳴らすパッドの用意の頼み（キットの切り替えのあとで行う）
+    prepare: Option<(u64, Vec<u8>, Vec<u8>)>,
+    /// 音量を覚えたパッド
+    pads: Option<PadVolumes>,
+}
+
+/// 譜面の音で鳴らすために音量を覚えたパッド
+#[derive(Debug, Clone, Default, PartialEq)]
+struct PadVolumes {
+    kit: u16,
+    /// 単位ごとの元の音量（DT1 で送るバイト列）
+    original: BTreeMap<Unit, Vec<u8>>,
+    /// 今消している単位
+    muted: std::collections::BTreeSet<Unit>,
+    /// 書いた回数（ログ用）
+    writes: usize,
 }
 
 impl Worker {
@@ -362,6 +422,8 @@ impl Worker {
             playing: None,
             demo: None,
             missing_logged: false,
+            prepare: None,
+            pads: None,
         }
     }
 
@@ -391,6 +453,7 @@ impl Worker {
             }
         }
         self.stop_phrase();
+        self.release_pads();
         // 終えるときは、選んでいたキットも曲のキットも前のキットに戻す
         if self.state().switched {
             self.switch(None, Then::Nothing);
@@ -403,6 +466,8 @@ impl Worker {
             Cmd::Apply(kit) => {
                 self.stop_phrase();
                 self.demo = None;
+                self.release_pads();
+                self.prepare = None;
                 self.want = Some(Want {
                     kit,
                     at: now,
@@ -478,6 +543,19 @@ impl Worker {
                     self.demo = None;
                 }
             }
+            Cmd::PreparePads {
+                ticket,
+                all,
+                needed,
+            } => {
+                self.release_pads();
+                self.prepare = Some((ticket, all, needed));
+            }
+            Cmd::MutePads(changes) => self.mute_pads(&changes),
+            Cmd::ReleasePads => {
+                self.prepare = None;
+                self.release_pads();
+            }
         }
     }
 
@@ -487,6 +565,9 @@ impl Worker {
         let until = |t: Instant| t.saturating_duration_since(now);
         if let Some(w) = self.want {
             return until(w.at);
+        }
+        if self.prepare.is_some() {
+            return Duration::ZERO;
         }
         if let Some(p) = &self.playing {
             // 見せ場のドラムを送り終えても、次の回の知らせを待つ（名前は読まない）
@@ -500,7 +581,8 @@ impl Worker {
                 return until(t);
             }
         }
-        if self.link.is_some() {
+        // パッドの音量を覚えているあいだ（演奏中）は、つながりを閉じない（つなぎ直すと消すのが遅れる）
+        if self.link.is_some() && self.pads.is_none() {
             return until(self.used + LINK_IDLE);
         }
         Duration::from_secs(3600)
@@ -515,6 +597,10 @@ impl Worker {
             return;
         }
         if self.want.is_some() {
+            return;
+        }
+        if let Some((ticket, all, needed)) = self.prepare.take() {
+            self.prepare_pads(ticket, &all, &needed);
             return;
         }
         // フレーズを鳴らしているあいだ（鳴る音が変わるのを待つあいだも）は名前を読まない
@@ -533,7 +619,7 @@ impl Worker {
                 return;
             }
         }
-        if self.link.is_some() && self.used.elapsed() >= LINK_IDLE {
+        if self.link.is_some() && self.pads.is_none() && self.used.elapsed() >= LINK_IDLE {
             self.link = None;
         }
     }
@@ -585,10 +671,69 @@ impl Worker {
         self.link.as_mut()
     }
 
+    /// 譜面の音で鳴らすパッドの音量を読んで覚える（[`Cmd::PreparePads`]）
+    fn prepare_pads(&mut self, ticket: u64, all: &[u8], needed: &[u8]) {
+        let Some(link) = self.link() else {
+            return;
+        };
+        match prepare_pads(link, all, needed) {
+            Ok((pads, units)) => {
+                log::info!(
+                    "drum module: pads for chart sounds on kit {}: {}",
+                    pads.kit,
+                    units
+                        .ready
+                        .iter()
+                        .map(|u| u.label())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                self.pads = Some(pads);
+                let mut st = self.state();
+                st.pads = Some((ticket, units));
+                st.switched = true;
+            }
+            Err(e) => self.lost(&e),
+        }
+    }
+
+    /// パッドの音を消す（true）か元の音量に戻す
+    fn mute_pads(&mut self, changes: &[(Unit, bool)]) {
+        let Some(mut pads) = self.pads.take() else {
+            return;
+        };
+        let result = match self.link() {
+            Some(link) => mute_pads(link, &mut pads, changes),
+            None => Ok(()),
+        };
+        self.pads = Some(pads);
+        if let Err(e) = result {
+            self.lost(&e);
+        }
+    }
+
+    /// 消しているパッドを全部戻して、覚えたパッドを忘れる（記録は選曲に戻るときに書き戻す）
+    fn release_pads(&mut self) {
+        let Some(pads) = &self.pads else {
+            return;
+        };
+        let back: Vec<(Unit, bool)> = pads.muted.iter().map(|&u| (u, false)).collect();
+        if !back.is_empty() && self.link.is_some() {
+            self.mute_pads(&back);
+        }
+        if let Some(p) = self.pads.take()
+            && p.writes > 0
+        {
+            log::info!("drum module: pad volume written {} times", p.writes);
+        }
+    }
+
     /// やり取りに失敗した。つながりを閉じ、名前を読むのもフレーズもやめる
     fn lost(&mut self, e: &anyhow::Error) {
         log::warn!("drum module kits: {e:#}");
         self.link = None;
+        self.pads = None;
+        self.prepare = None;
         self.names.clear();
         self.playing = None;
         self.demo = None;
@@ -867,6 +1012,81 @@ fn switch_to(link: &mut impl Link, kit: u16) -> Result<bool> {
     Ok(true)
 }
 
+/// 今のキットで `all` のノート番号を鳴らす音の単位を調べ、`needed` のノート番号の単位は音量を読んで
+/// 書き戻しの記録に残す
+fn prepare_pads(
+    link: &mut impl Link,
+    all: &[u8],
+    needed: &[u8],
+) -> Result<(PadVolumes, pad_mute::Units)> {
+    let current = link.read(vseries::current())?;
+    let kit = vseries::KIT_NUM
+        .read(&current)
+        .and_then(|n| u16::try_from(n + 1).ok())
+        .ok_or_else(|| anyhow!("no kit number in {current:?}"))?;
+    let midi = link.read(vseries::kit_midi(kit))?;
+    let pairs = vseries::unit_notes(&midi);
+    let units_of = |note: u8| -> Vec<Unit> {
+        let mut us: Vec<Unit> = pairs
+            .iter()
+            .filter(|&&(_, n)| n == note)
+            .map(|&(u, _)| u)
+            .collect();
+        us.dedup();
+        us
+    };
+    let by_note: Vec<(u8, Vec<Unit>)> = all
+        .iter()
+        .map(|&n| (n, units_of(n)))
+        .filter(|(_, us)| !us.is_empty())
+        .collect();
+    let mut ready: Vec<Unit> = needed.iter().flat_map(|&n| units_of(n)).collect();
+    ready.sort();
+    ready.dedup();
+    let mut pads = PadVolumes {
+        kit,
+        ..PadVolumes::default()
+    };
+    let field = vseries::UNIT_VOLUME;
+    for &u in &ready {
+        let block = vseries::unit_common(kit, u);
+        let data = link.read(block)?;
+        let raw = field
+            .raw(&data)
+            .ok_or_else(|| anyhow!("no volume in {}", u.label()))?
+            .to_vec();
+        link.remember(block, &data, field.offset, field.len, PAD_REASON)?;
+        pads.original.insert(u, raw);
+    }
+    Ok((pads, pad_mute::Units { by_note, ready }))
+}
+
+/// パッドの音を消す（true）か元の音量に戻す。覚えていない単位と、もうその状態の単位は書かない
+fn mute_pads(link: &mut impl Link, pads: &mut PadVolumes, changes: &[(Unit, bool)]) -> Result<()> {
+    let field = vseries::UNIT_VOLUME;
+    for &(u, mute) in changes {
+        let Some(original) = pads.original.get(&u) else {
+            continue;
+        };
+        if pads.muted.contains(&u) == mute {
+            continue;
+        }
+        let value = if mute {
+            field.encode(vseries::VOLUME_OFF)
+        } else {
+            original.clone()
+        };
+        link.write(vseries::unit_common(pads.kit, u).at(field.offset), &value)?;
+        pads.writes += 1;
+        if mute {
+            pads.muted.insert(u);
+        } else {
+            pads.muted.remove(&u);
+        }
+    }
+    Ok(())
+}
+
 /// 書き戻しの記録から前のキットに戻し、今のキットを読み直す。書き戻したら true も返す
 fn restore(link: &mut impl Link) -> Result<(Option<u16>, bool)> {
     let mut wrote = false;
@@ -1091,6 +1311,112 @@ mod tests {
         assert_eq!(v.pending(), 0);
         // 戻すものが無くても今のキットは読む
         assert_eq!(restore(&mut v).unwrap(), (Some(5), false));
+    }
+
+    /// 作りものの音源の中身（番地ごとの値と、書き戻しの記録に残した範囲）
+    #[derive(Default)]
+    struct Memory {
+        bytes: BTreeMap<u32, u8>,
+        kept: Vec<(u32, usize)>,
+        writes: Vec<(drum_module::roland::Address, Vec<u8>)>,
+    }
+
+    impl Memory {
+        fn put(&mut self, addr: drum_module::roland::Address, data: &[u8]) {
+            for (i, &b) in data.iter().enumerate() {
+                self.bytes.insert(addr.to_index() + i as u32, b);
+            }
+        }
+        fn get(&self, addr: drum_module::roland::Address, len: usize) -> Vec<u8> {
+            (0..len as u32)
+                .map(|i| *self.bytes.get(&(addr.to_index() + i)).unwrap_or(&0))
+                .collect()
+        }
+    }
+
+    impl Link for Memory {
+        fn read(&mut self, block: vseries::Block) -> Result<Vec<u8>> {
+            Ok(self.get(block.addr, block.size as usize))
+        }
+        fn remember(
+            &mut self,
+            block: vseries::Block,
+            _data: &[u8],
+            offset: u32,
+            len: usize,
+            _reason: &str,
+        ) -> Result<()> {
+            self.kept.push((block.at(offset).to_index(), len));
+            Ok(())
+        }
+        fn write(&mut self, addr: drum_module::roland::Address, data: &[u8]) -> Result<()> {
+            let at = addr.to_index();
+            anyhow::ensure!(
+                self.kept
+                    .iter()
+                    .any(|&(k, l)| k <= at && at + data.len() as u32 <= k + l as u32),
+                "not kept"
+            );
+            self.put(addr, data);
+            self.writes.push((addr, data.to_vec()));
+            Ok(())
+        }
+        fn pending(&self) -> usize {
+            self.kept.len()
+        }
+        fn restore(&mut self) -> Result<Restored> {
+            Ok(Restored::default())
+        }
+    }
+
+    #[test]
+    fn pads_are_muted_and_turned_back_to_their_own_volume() {
+        let mut m = Memory::default();
+        // キット 7。AUX1 HEAD はノート 52、RIDE HEAD は 51
+        m.put(vseries::current().addr, &vseries::KIT_NUM.encode(6));
+        let midi = vseries::kit_midi(7);
+        for u in Unit::ALL {
+            m.put(
+                midi.at(u.note_field().offset),
+                &u.note_field().encode(vseries::NOTE_OFF),
+            );
+        }
+        m.put(
+            midi.at(Unit::Aux1Head.note_field().offset),
+            &Unit::Aux1Head.note_field().encode(52),
+        );
+        m.put(
+            midi.at(Unit::RideHead.note_field().offset),
+            &Unit::RideHead.note_field().encode(51),
+        );
+        let vol = vseries::UNIT_VOLUME;
+        let aux = vseries::unit_common(7, Unit::Aux1Head);
+        let aux_vol = aux.at(vol.offset);
+        m.put(aux_vol, &vol.encode(-35));
+        let volume = |m: &Memory| vol.read(&m.get(aux.addr, aux.size as usize));
+        let (mut pads, units) = prepare_pads(&mut m, &[51, 52, 60], &[52]).unwrap();
+        assert_eq!(pads.kit, 7);
+        assert_eq!(
+            units.by_note,
+            vec![(51, vec![Unit::RideHead]), (52, vec![Unit::Aux1Head])]
+        );
+        assert_eq!(units.ready, vec![Unit::Aux1Head]);
+        assert_eq!(m.kept, vec![(aux_vol.to_index(), 4)]);
+        // 消す・同じ状態は書かない・覚えていない単位は書かない・元の音量に戻す
+        mute_pads(&mut m, &mut pads, &[(Unit::Aux1Head, true)]).unwrap();
+        assert_eq!(volume(&m), Some(vseries::VOLUME_OFF));
+        mute_pads(
+            &mut m,
+            &mut pads,
+            &[(Unit::Aux1Head, true), (Unit::RideHead, true)],
+        )
+        .unwrap();
+        assert_eq!(m.writes.len(), 1);
+        mute_pads(&mut m, &mut pads, &[(Unit::Aux1Head, false)]).unwrap();
+        assert_eq!(volume(&m), Some(-35));
+        assert_eq!(m.writes.len(), 2);
+        assert_eq!(pads.writes, 2);
+        assert!(pads.muted.is_empty());
     }
 
     #[test]

@@ -75,6 +75,8 @@ pub struct AutoVoice {
     pub len_ms: Option<f64>,
     /// ハイハットの音の止め方での役目（ハイハットと左ペダルの音だけ）
     pub hat: Option<Hat>,
+    /// 自動で叩く音符の音なら、その音符のレーン（シンバルのチョークで止める音を探すのに使う）
+    pub lane: Option<DrumLane>,
 }
 
 /// 1 曲の譜面の音
@@ -134,6 +136,7 @@ impl ChartSounds {
                     len_ms: a.cut_ms.map(|cut| cut - a.ms),
                     // 0x84 は自動で鳴らす閉じたハイハット（上流は 0x11 と同じに扱う）
                     hat: (a.channel == AutoChannel::Drum(0x84)).then_some(Hat::Closed),
+                    lane: None,
                 }
             })
             .collect();
@@ -154,6 +157,7 @@ impl ChartSounds {
                     pan,
                     len_ms: None,
                     hat: Hat::of_lane(lane),
+                    lane: Some(lane),
                 }
             })
             .collect();
@@ -186,6 +190,19 @@ impl ChartSounds {
             }
             if hat.is_hat() {
                 ringing.push(i);
+            }
+        }
+    }
+
+    /// シンバルのチョーク: 自動で叩くシンバルの音を、同じレーンの後のチョーク（時刻、レーン）の時刻で止める。
+    /// 握れば鳴っている音がみな止まるのと同じく、チョークより前に鳴り始めたそのレーンの音をすべて止める
+    /// （同じ時刻に鳴り始める音は止めない）。自動で鳴らす音をすべて足してから呼ぶ
+    pub fn choke(&mut self, chokes: impl IntoIterator<Item = (f64, DrumLane)>) {
+        for (at, lane) in chokes {
+            let end = self.auto.partition_point(|v| v.ms < at);
+            for v in self.auto[..end].iter_mut().filter(|v| v.lane == Some(lane)) {
+                let len = at - v.ms;
+                v.len_ms = Some(v.len_ms.map_or(len, |l| l.min(len)));
             }
         }
     }
@@ -293,7 +310,8 @@ mod tests {
                     gain: 1.0,
                     pan: 0.0,
                     len_ms: None,
-                    hat: None
+                    hat: None,
+                    lane: None
                 },
                 AutoVoice {
                     ms: 2000.0,
@@ -301,7 +319,8 @@ mod tests {
                     gain: 0.6,
                     pan: -0.5,
                     len_ms: Some(1000.0),
-                    hat: None
+                    hat: None,
+                    lane: None
                 },
                 AutoVoice {
                     ms: 3000.0,
@@ -309,7 +328,8 @@ mod tests {
                     gain: 0.6,
                     pan: -0.5,
                     len_ms: None,
-                    hat: None
+                    hat: None,
+                    lane: None
                 },
             ]
         );
@@ -375,6 +395,33 @@ mod tests {
         assert_eq!(len(3500.0, 3), None);
         assert_eq!(len(3500.0, 4), None);
         assert_eq!(len(4000.0, 2), None);
+    }
+
+    #[test]
+    fn chokes_cut_the_auto_cymbals_before_them_in_their_lane() {
+        use DrumLane::*;
+        let mut s = sounds("#BPM 120\n#00101: 09\n");
+        s.add_auto_notes([
+            (1000.0, 1, CY),
+            (1500.0, 1, CY),
+            (1500.0, 2, LC),
+            (2500.0, 1, CY),
+        ]);
+        s.choke([(2000.0, CY), (2500.0, CY)]);
+        let len = |ms: f64, wav: u16| {
+            s.auto
+                .iter()
+                .find(|v| v.ms == ms && v.wav == wav)
+                .unwrap()
+                .len_ms
+        };
+        // 2000ms のチョークで、前に鳴った右シンバルをどちらも止める。左シンバルと BGM は止めない
+        assert_eq!(len(1000.0, 1), Some(1000.0));
+        assert_eq!(len(1500.0, 1), Some(500.0));
+        assert_eq!(len(1500.0, 2), None);
+        assert_eq!(len(2000.0, 9), None);
+        // 同じ時刻に鳴り始める音は止めない
+        assert_eq!(len(2500.0, 1), None);
     }
 
     #[test]
