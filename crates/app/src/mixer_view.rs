@@ -43,6 +43,8 @@ pub enum MixerInput {
     Down,
     Left,
     Right,
+    /// この曲と全曲を切り替える
+    Switch,
     /// 選んでいるつまみを元に戻す（この曲なら全曲の値、全曲なら 100 %）
     Reset,
     Back,
@@ -210,6 +212,14 @@ impl MixerView {
                 self.cursor = (self.cursor + 1) % PARTS;
                 Some(Se::Move)
             }
+            MixerInput::Switch if self.charts.is_empty() => None,
+            MixerInput::Switch => {
+                self.scope = match self.scope {
+                    Scope::Song => Scope::All,
+                    Scope::All => Scope::Song,
+                };
+                Some(Se::Change)
+            }
             MixerInput::Up | MixerInput::Down => {
                 let step = i16::from(FADER_STEP);
                 let delta = if input == MixerInput::Up { step } else { -step };
@@ -287,6 +297,12 @@ impl MixerView {
             (&[Pad::LT], t("Down", "下げる")),
             (&[Pad::SD, Pad::FT], t("Next Slider", "となりへ")),
         ];
+        if !self.charts.is_empty() {
+            h.push((
+                &[Pad::CY, Pad::RD],
+                t("This Song / All Songs", "この曲 / 全曲"),
+            ));
+        }
         h.push((&[Pad::LC], t("Back (Esc)", "戻る（Esc）")));
         h.push((&[], t("Del: Reset", "Del で元に戻す")));
         h
@@ -322,25 +338,31 @@ impl MixerView {
         sui::legend(c, g, &self.hints());
     }
 
-    /// 右上の「この曲」か「全曲」（どちらを変えるかは開いた所で決まり、ここでは切り替えない）
+    /// 右上の「この曲」「全曲」
     fn draw_scope(&self, c: &Canvas, g: &mut Gfx) {
         let right = PANEL_X + PANEL_W - 22.0;
-        let label = match self.scope {
-            Scope::Song => t("This Song", "この曲"),
-            Scope::All => t("All Songs", "全曲"),
-        };
-        let w = sui::text_width(g, label, &bold(14.0, TEXT)) + 22.0;
-        let x = right - w;
-        round_fill(c, x, PANEL_Y + 14.0, w, 24.0, 12.0, ORANGE);
-        text(
-            c,
-            g,
-            label,
-            x + 11.0,
-            PANEL_Y + 17.0,
-            &bold(14.0, Color32::BLACK),
-            w,
-        );
+        let items = [
+            (Scope::Song, t("This Song", "この曲")),
+            (Scope::All, t("All Songs", "全曲")),
+        ];
+        let style = bold(14.0, TEXT);
+        let mut x = right;
+        for (scope, label) in items.iter().rev() {
+            if *scope == Scope::Song && self.charts.is_empty() {
+                continue;
+            }
+            let w = sui::text_width(g, label, &style) + 22.0;
+            x -= w;
+            let on = self.scope == *scope;
+            let (bg, fg) = if on {
+                (ORANGE, Color32::BLACK)
+            } else {
+                (Color32::from_rgb(40, 36, 56), DIM)
+            };
+            round_fill(c, x, PANEL_Y + 14.0, w, 24.0, 12.0, bg);
+            text(c, g, label, x + 11.0, PANEL_Y + 17.0, &bold(14.0, fg), w);
+            x -= 6.0;
+        }
     }
 
     /// つまみ 1 本
@@ -454,13 +476,7 @@ impl MixerView {
         let (x, y, w) = (PANEL_X + 24.0, 486.0, PANEL_W - 48.0);
         let head = plain(14.0, DIM);
         let Some(demo) = &self.demo else {
-            let msg = if self.failed && self.scope == Scope::All {
-                // 設定の画面から開いた全曲の画面は、選曲で選んでいる曲を流す
-                t(
-                    "Can't play the song picked in song select here.",
-                    "選曲で選んでいる曲の音は流せません。",
-                )
-            } else if self.failed {
+            let msg = if self.failed {
                 t(
                     "Can't play this song's sounds here.",
                     "この曲の音は流せません。",
@@ -536,19 +552,19 @@ impl MixerView {
             ));
             x += 12.0;
             x += text(c, g, t("All-songs value", "全曲の値"), x, y, &style, 200.0) + 18.0;
-            c.painter()
-                .circle_filled(c.pos(x + 3.0, y + 8.0), 3.5 * c.scale(), ORANGE);
-            x += 12.0;
-            x += text(
-                c,
-                g,
-                t("Changed for this song", "この曲だけ変えたつまみ"),
-                x,
-                y,
-                &style,
-                220.0,
-            ) + 18.0;
         }
+        c.painter()
+            .circle_filled(c.pos(x + 3.0, y + 8.0), 3.5 * c.scale(), ORANGE);
+        x += 12.0;
+        x += text(
+            c,
+            g,
+            t("Changed for this song", "この曲だけ変えたつまみ"),
+            x,
+            y,
+            &style,
+            220.0,
+        ) + 18.0;
         c.fill(x, y + 3.0, 4.0, 5.0, Color32::from_rgb(110, 230, 120));
         c.fill(x, y + 9.0, 4.0, 5.0, Color32::from_rgb(110, 230, 120));
         x += 10.0;
@@ -596,7 +612,7 @@ impl MixerView {
             .to_owned(),
             (Scope::All, Part::Bgm) => t(
                 "How loud the BGM and sound effects play in every song. Songs you changed on their own keep their difference on top.",
-                "全部の曲の BGM と効果音の大きさです。曲ごとに変えた曲は、その差をこの上に乗せます。",
+                "全部の曲の BGM と効果音の大きさです。この曲だけ変えた曲は、その差を上に乗せます。",
             )
             .to_owned(),
             (Scope::Song, _) => tf!(
@@ -606,7 +622,7 @@ impl MixerView {
             ),
             (Scope::All, _) => tf!(
                 "How loud the {} plays in every song. Songs you changed on their own keep their difference on top. 100% is the evened-out balance.",
-                "全部の曲で鳴らす{}の大きさです。曲ごとに変えた曲は、その差をこの上に乗せます。100 % はパートの大きさをそろえた釣り合いです。",
+                "全部の曲で鳴らす{}の大きさです。この曲だけ変えた曲は、その差を上に乗せます。100 % はパートの大きさをそろえた釣り合いです。",
                 part_name(part)
             ),
         };
@@ -720,33 +736,30 @@ mod tests {
     fn this_song_keeps_its_difference_from_all_songs() {
         let mut v = view(vec![PathBuf::from("a/bas.dtx"), PathBuf::from("a/mas.dtx")]);
         assert_eq!(v.cursor, Part::Sd.index());
-        // スネアを 2 回下げる → この曲だけ 90 %（全曲は変えない）
+        // スネアを 2 回下げる → この曲だけ 90 %
         v.input(MixerInput::Down);
         v.input(MixerInput::Down);
         assert_eq!(v.shown(Part::Sd.index()), 90);
-        assert_eq!(v.all[Part::Sd.index()], 100);
+        // 全曲に切り替えて、ハイハットを 1 つ上げる
+        v.input(MixerInput::Switch);
+        assert_eq!(v.scope, Scope::All);
+        v.input(MixerInput::Left);
+        v.input(MixerInput::Left);
+        v.input(MixerInput::Up);
+        assert_eq!(v.all[Part::Hh.index()], 105);
+        // この曲のスネアは差のまま（全曲を 100 → 90 に下げても、この曲は 80）
+        v.cursor = Part::Sd.index();
+        v.input(MixerInput::Down);
+        v.input(MixerInput::Down);
+        assert_eq!(v.faders()[Part::Sd.index()], 80);
         let r = v.result();
-        assert_eq!(r.all, None);
+        let mut all = drum_mix::UNITY;
+        all[Part::Hh.index()] = 105;
+        all[Part::Sd.index()] = 90;
+        assert_eq!(r.all, Some(all));
         let (charts, song) = r.song.unwrap();
         assert_eq!(charts.len(), 2);
         assert_eq!(song[Part::Sd.index()], -10);
-        // 全曲の値が違っても、この曲は差で覚える（全曲 80 % なら、この曲を 90 % にすると +10）
-        let mut all = drum_mix::UNITY;
-        all[Part::Sd.index()] = 80;
-        let mut v = MixerView::open(
-            None,
-            vec![PathBuf::from("a/bas.dtx")],
-            Scope::Song,
-            all,
-            [0; PARTS],
-            None,
-            None,
-            AutoMix::default(),
-        );
-        assert_eq!(v.shown(Part::Sd.index()), 80);
-        v.input(MixerInput::Up);
-        v.input(MixerInput::Up);
-        assert_eq!(v.result().song.unwrap().1[Part::Sd.index()], 10);
     }
 
     #[test]
@@ -787,11 +800,8 @@ mod tests {
     fn without_a_song_only_all_songs_can_change() {
         let mut v = view(Vec::new());
         assert_eq!(v.scope, Scope::All);
-        v.input(MixerInput::Up);
-        assert_eq!(v.all[Part::Sd.index()], 105);
+        assert_eq!(v.input(MixerInput::Switch), (false, None));
+        assert_eq!(v.scope, Scope::All);
         assert!(v.input(MixerInput::Back).0);
-        let r = v.result();
-        assert!(r.all.is_some());
-        assert_eq!(r.song, None);
     }
 }
