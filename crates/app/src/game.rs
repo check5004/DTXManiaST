@@ -2027,10 +2027,8 @@ impl Play {
                         hh_pedal,
                         half_open,
                     });
-                    let target = lane
-                        .map(Target::Lane)
-                        .or((!kinds.is_empty()).then_some(Target::Kinds(kinds)))
-                        .or(extra.map(Target::Extra));
+                    let target = pad_target(lane, kinds, extra);
+                    let take = pad_kinds(&self.extra_lanes, kinds, extra);
                     if let Some(target) = target {
                         // 叩いた強さを、その機器のそのパッドのいつもの強さと比べる
                         let level = crate::touch::level(
@@ -2039,7 +2037,7 @@ impl Play {
                             velocity,
                         );
                         hits.push((
-                            target,
+                            (target, take),
                             (velocity, level),
                             host_us,
                             articulation,
@@ -2056,11 +2054,9 @@ impl Play {
                     kinds,
                     extra,
                 }) => {
-                    let target = lane
-                        .map(Target::Lane)
-                        .or((!kinds.is_empty()).then_some(Target::Kinds(kinds)))
-                        .or(extra.map(Target::Extra));
-                    chokes.push((pad, target, host_us));
+                    let target = pad_target(lane, kinds, extra);
+                    let take = pad_kinds(&self.extra_lanes, kinds, extra);
+                    chokes.push((pad, target.map(|t| (t, take)), host_us));
                 }
                 None => {}
             }
@@ -2081,19 +2077,16 @@ impl Play {
     }
 
     /// シンバルのパッド `pad` を時刻 `at_us`（ホスト時刻）に握った（チョーク）。そのシンバルで叩いて鳴っている音を
-    /// 止め、譜面のチョークに合えば成功にする。`target` は叩いたときと同じパッドの割り当て
-    fn choke(&mut self, pad: Pad, target: Option<Target>, at_us: i64) {
+    /// 止め、譜面のチョークに合えば成功にする。`target` は叩いたときと同じパッドの割り当てと、取る特殊な音の種類
+    /// （[`pad_kinds`]）
+    fn choke(&mut self, pad: Pad, target: Option<(Target, KindSet)>, at_us: i64) {
         if self.paused() {
             return;
         }
         let lane = match target {
-            Some(Target::Lane(lane)) => Some(lane),
-            Some(Target::Kinds(kinds)) => Some(self.kind_lane(kinds)),
-            Some(Target::Extra(i)) => {
-                let kinds = self.extra_lanes.kinds(usize::from(i));
-                (!kinds.is_empty()).then(|| self.kind_lane(kinds))
-            }
-            None => None,
+            Some((Target::Lane(lane), _)) => Some(lane),
+            Some((_, kinds)) if !kinds.is_empty() => Some(self.kind_lane(kinds)),
+            _ => None,
         };
         let tag = match lane.map(|l| hat_tag(Hat::of_lane(l)) | choke_tag(l)) {
             Some(tag) if tag != 0 => tag,
@@ -2188,7 +2181,7 @@ impl Play {
             half_open: false,
         });
         self.hit(
-            Target::Lane(lane),
+            (Target::Lane(lane), KindSet::EMPTY),
             (crate::touch::KEYBOARD_VELOCITY, None),
             (at_us, at_us),
             None,
@@ -2213,7 +2206,7 @@ impl Play {
         });
         let level = crate::touch::level(crate::inputs::keyboard(), &format!("{lane:?}"), velocity);
         self.hit(
-            Target::Lane(lane),
+            (Target::Lane(lane), KindSet::EMPTY),
             (velocity, level),
             (at_us, at_us),
             Some(Articulation::Head),
@@ -2223,10 +2216,10 @@ impl Play {
 
     /// `velocity` は強さと、叩いた音にかける倍率（いつもの強さと比べたもの。強さが届かない入力なら None）。
     /// `at_us` は叩いた時刻と、アプリに届いた時刻（ホスト時刻）。`hh_pedal` は叩いた瞬間のハイハットの開き具合と、
-    /// 半開きだったか（[`InputEvent::Hit`]）
+    /// 半開きだったか（[`InputEvent::Hit`]）。`target` はパッドの割り当てと、特殊な音のパッドが取る種類（[`pad_kinds`]）
     fn hit(
         &mut self,
-        target: Target,
+        (target, kinds): (Target, KindSet),
         (velocity, level): (u8, Option<f32>),
         (at_us, arrival_us): (i64, i64),
         articulation: Option<Articulation>,
@@ -2239,15 +2232,9 @@ impl Play {
         let ms = self.judge_ms(self.song_ms_at(at_us));
         let kinds = match target {
             Target::Lane(_) => KindSet::EMPTY,
-            Target::Kinds(kinds) => kinds,
-            // 追加レーンのパッドは、この曲でそのレーンに出している種類を取る（使っていないレーンなら何もしない）
-            Target::Extra(i) => {
-                let kinds = self.extra_lanes.kinds(usize::from(i));
-                if kinds.is_empty() {
-                    return;
-                }
-                kinds
-            }
+            // 取る種類が無い特殊な音のパッド（どの種類も、出していない追加レーンにある）は何もしない
+            _ if kinds.is_empty() => return,
+            _ => kinds,
         };
         let lane = match target {
             Target::Lane(lane) => lane,
@@ -3485,9 +3472,76 @@ pub(crate) fn load_sounds(
     out
 }
 
+/// 叩いたパッドの割り当て先（音源の音を消しているパッドかどうかを見分ける。[`MidiProfile::note_target`] と同じ）。
+/// 特殊な音の種類と追加レーンの両方を割り当てたパッドは種類
+///
+/// [`MidiProfile::note_target`]: engine::input::MidiProfile::note_target
+fn pad_target(lane: Option<DrumLane>, kinds: KindSet, extra: Option<u8>) -> Option<Target> {
+    lane.map(Target::Lane)
+        .or((!kinds.is_empty()).then_some(Target::Kinds(kinds)))
+        .or(extra.map(Target::Extra))
+}
+
+/// 特殊な音のパッドが取る種類: 割り当てた種類と、追加レーンのパッドならそのレーンの種類（[`extra_pad_kinds`]）。
+/// 1 枚のパッドに両方を割り当てたら両方を取る
+fn pad_kinds(lanes: &ExtraLanes, kinds: KindSet, extra: Option<u8>) -> KindSet {
+    match extra {
+        Some(i) => kinds.union(extra_pad_kinds(lanes, i)),
+        None => kinds,
+    }
+}
+
+/// 追加レーン `i`（0 が 1 本目）のパッドが取る種類: この曲でそのレーンに出している種類。
+/// この曲でそのレーンを出していなければ、どの追加レーンにも出していない特殊な音（元のレーンにあるもの）を取る
+/// （追加レーンを出さない曲でも、そのパッドで特殊な音を叩ける）
+fn extra_pad_kinds(lanes: &ExtraLanes, i: u8) -> KindSet {
+    let i = usize::from(i);
+    if lanes.used().get(i).copied().unwrap_or(false) {
+        return lanes.kinds(i);
+    }
+    KindSet::ALL.minus(lanes.kinds(0)).minus(lanes.kinds(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_lane_pads_take_special_sounds_in_any_song() {
+        use SoundKind::*;
+        let set = |k: &[SoundKind]| k.iter().copied().collect::<KindSet>();
+        // 追加レーンを出さない曲では、追加レーンのパッドは元のレーンにある特殊な音を取る（前は何も取らなかった）
+        assert_eq!(extra_pad_kinds(&ExtraLanes::NONE, 0), KindSet::ALL);
+        assert_eq!(extra_pad_kinds(&ExtraLanes::NONE, 1), KindSet::ALL);
+        // 1 本目だけ出す曲: 1 本目のパッドはそのレーンの種類、2 本目のパッドはほかの特殊な音
+        let mut lanes = ExtraLanes::NONE;
+        lanes.set(Splash, Some(0));
+        lanes.set(China, Some(0));
+        assert_eq!(extra_pad_kinds(&lanes, 0), set(&[Splash, China]));
+        assert_eq!(
+            extra_pad_kinds(&lanes, 1),
+            KindSet::ALL.minus(set(&[Splash, China]))
+        );
+        // カウベルと追加レーン 1 を 1 枚のパッドに: 割り当て先は種類（音源の音を消すパッドの見分けに使う）、
+        // 取るのは両方
+        assert_eq!(
+            pad_target(None, KindSet::one(Cowbell), Some(0)),
+            Some(Target::Kinds(KindSet::one(Cowbell)))
+        );
+        assert_eq!(
+            pad_kinds(&lanes, KindSet::one(Cowbell), Some(0)),
+            set(&[Splash, China, Cowbell])
+        );
+        assert_eq!(
+            pad_target(None, KindSet::EMPTY, Some(1)),
+            Some(Target::Extra(1))
+        );
+        assert_eq!(pad_kinds(&lanes, KindSet::EMPTY, None), KindSet::EMPTY);
+        assert_eq!(
+            pad_target(Some(DrumLane::CY), KindSet::EMPTY, None),
+            Some(Target::Lane(DrumLane::CY))
+        );
+    }
 
     /// 待ちモードで待っている音符のレーン
     fn waiting_lanes(play: &Play) -> Vec<DrumLane> {
@@ -4054,7 +4108,7 @@ mod tests {
         );
         // 2520ms に右シンバルを握れば成功。叩く音符の判定とは別に数える
         let at_us = p.fallback_origin_us + ((2520.0 - p.start_ms) * 1000.0) as i64;
-        p.choke(Pad::Crash2, Some(Target::Lane(CY)), at_us);
+        p.choke(Pad::Crash2, Some((Target::Lane(CY), KindSet::EMPTY)), at_us);
         p.advance_to(f64::INFINITY);
         let o = p.outcome();
         assert_eq!(o.chokes, ChokeTally { made: 1, missed: 0 });
@@ -4088,13 +4142,33 @@ mod tests {
         let mut p = load_text("pick", text, &rules);
         p.set_inputs(vec![("V".into(), MidiProfile::roland_vdrums())]);
         let at = us(&p, 2005.0);
-        p.hit(Target::Lane(CY), (100, None), (at, at), None, (None, false));
+        p.hit(
+            (Target::Lane(CY), KindSet::EMPTY),
+            (100, None),
+            (at, at),
+            None,
+            (None, false),
+        );
         // 右シンバルを 2510ms に握る（譜面にチョークが無い）→ 2 拍目に寄せて拾う
-        p.choke(Pad::Crash2, Some(Target::Lane(CY)), us(&p, 2510.0));
+        p.choke(
+            Pad::Crash2,
+            Some((Target::Lane(CY), KindSet::EMPTY)),
+            us(&p, 2510.0),
+        );
         let at = us(&p, 3000.0);
-        p.hit(Target::Lane(RD), (100, None), (at, at), None, (None, false));
+        p.hit(
+            (Target::Lane(RD), KindSet::EMPTY),
+            (100, None),
+            (at, at),
+            None,
+            (None, false),
+        );
         // ライドは譜面のチョークに当たるので拾わない
-        p.choke(Pad::Ride, Some(Target::Lane(RD)), us(&p, 3490.0));
+        p.choke(
+            Pad::Ride,
+            Some((Target::Lane(RD), KindSet::EMPTY)),
+            us(&p, 3490.0),
+        );
         p.advance_to(f64::INFINITY);
         let o = p.outcome();
         assert_eq!(o.chokes, ChokeTally { made: 1, missed: 0 });
@@ -4107,8 +4181,18 @@ mod tests {
         let mut p = load_text("pick-off", text, &Rules::default());
         p.set_inputs(vec![("V".into(), MidiProfile::roland_vdrums())]);
         let at = us(&p, 2005.0);
-        p.hit(Target::Lane(CY), (100, None), (at, at), None, (None, false));
-        p.choke(Pad::Crash2, Some(Target::Lane(CY)), us(&p, 2510.0));
+        p.hit(
+            (Target::Lane(CY), KindSet::EMPTY),
+            (100, None),
+            (at, at),
+            None,
+            (None, false),
+        );
+        p.choke(
+            Pad::Crash2,
+            Some((Target::Lane(CY), KindSet::EMPTY)),
+            us(&p, 2510.0),
+        );
         assert!(p.outcome().picked_chokes.is_none());
     }
 
