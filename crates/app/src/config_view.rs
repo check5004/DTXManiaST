@@ -2292,7 +2292,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     t("This pad hits only notes of this sound, in any lane. The pad of the note's lane works too.\n", "このパッドは、この音の音符だけを、どのレーンにあっても取ります。置かれたレーンのパッドでも取れます。\n")
                 });
                 desc.push_str(
-                    t("For an extra pad, like a splash cymbal. Select, then hit the pad to add it. If it's already assigned to this sound, it's removed.\nOne pad can be added to several sounds.", "スプラッシュ用のシンバルなど、追加のパッドに。決定してからパッドを叩くと追加します。この音に割り当て済みなら外します。\n1 つのパッドを、いくつもの音に追加できます。"),
+                    t("For an extra pad, like a splash cymbal. Select, then hit the pad to add it. If it's already assigned to this sound, it's removed.\nOne pad can be added to several sounds, and to an extra lane too.", "スプラッシュ用のシンバルなど、追加のパッドに。決定してからパッドを叩くと追加します。この音に割り当て済みなら外します。\n1 つのパッドを、いくつもの音と追加レーンに一緒に割り当てられます。"),
                 );
                 kinds.push(row(
                     ItemId::Kind(kind),
@@ -2310,8 +2310,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     .map(|s| format!("{}: {}\n", s.source, s.inputs.join(", ")))
                     .collect();
                 desc.push_str(t(
-                    "For an extra pad placed where this lane is. It hits whatever sounds the song shows in this extra lane, so it follows each song's setting.\nSelect, then hit the pad to add it. If it's already assigned to this lane, it's removed.",
-                    "追加レーンの位置に置いたパッドに。曲ごとにこのレーンに出している音を取るので、曲ごとの担当が変わってもそのまま叩けます。\n決定してからパッドを叩くと追加します。このレーンに割り当て済みなら外します。",
+                    "For an extra pad placed where this lane is. It hits whatever sounds the song shows in this lane. In songs without this lane, it hits special sounds in their own lanes.\nSelect, then hit the pad to add it. A pad on the special sounds above keeps them too. If it's already on this lane, it's removed.",
+                    "追加レーンの位置に置いたパッドに。曲ごとにこのレーンに出している音を取ります。このレーンを出さない曲では、元のレーンにある特殊な音を取ります。\n決定してからパッドを叩くと追加します。上の特殊な音に割り当てたパッドも、そのまま両方に使えます。このレーンに割り当て済みなら外します。",
                 ));
                 let label = if i == 0 {
                     t("Extra Lane 1", "追加レーン 1")
