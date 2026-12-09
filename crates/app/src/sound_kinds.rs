@@ -41,9 +41,31 @@ impl KindPlace {
         }
     }
 
-    /// 選択肢をひとつ進める（`step` が負なら戻す。端で回る）
-    pub fn step(self, step: i32) -> Self {
-        Self::from_index((self.index() as i32 + step).rem_euclid(4) as usize)
+    /// 追加レーンを `lanes` 本使うときの選択肢（叩く・追加レーン 1・追加レーン 2・自動のうち、使えるもの）
+    pub fn choices(lanes: usize) -> Vec<Self> {
+        let lanes = lanes.min(EXTRA_LANES);
+        std::iter::once(Self::Play)
+            .chain((0..lanes).map(Self::Lane))
+            .chain(std::iter::once(Self::Auto))
+            .collect()
+    }
+
+    /// 追加レーンを `lanes` 本使うときの扱い（使わない追加レーンなら、置かれたレーンで叩く）
+    pub fn within(self, lanes: usize) -> Self {
+        match self {
+            Self::Lane(i) if i >= lanes => Self::Play,
+            p => p,
+        }
+    }
+
+    /// 追加レーンを `lanes` 本使うときの選択肢で、ひとつ進める（`step` が負なら戻す。端で回る）
+    pub fn step(self, step: i32, lanes: usize) -> Self {
+        let choices = Self::choices(lanes);
+        let at = choices
+            .iter()
+            .position(|&p| p == self.within(lanes))
+            .unwrap_or(0);
+        choices[(at as i32 + step).rem_euclid(choices.len() as i32) as usize]
     }
 
     /// 記録に書く名前（一度出したら変えない）
@@ -95,12 +117,14 @@ pub fn decode_song_places(s: &str) -> Vec<(SoundKind, KindPlace)> {
 }
 
 /// この曲で使う扱い。種類ごとに、この曲だけの扱い `song` があればそれ、無ければ譜面が決めた追加レーン `chart`
-/// （使う設定 `use_chart` のとき）、どちらも無ければ全部の曲の設定 `global`
+/// （使う設定 `use_chart` のとき）、どちらも無ければ全部の曲の設定 `global`。
+/// 追加レーンは `lanes` 本まで使い、それより後の追加レーンの種類は置かれたレーンで叩く
 pub fn song_places(
     global: KindPlaces,
     song: &[(SoundKind, KindPlace)],
     chart: Option<ExtraLanes>,
     use_chart: bool,
+    lanes: usize,
 ) -> KindPlaces {
     let mut out = match chart {
         Some(c) if use_chart => global.with_chart(&c),
@@ -109,7 +133,7 @@ pub fn song_places(
     for &(k, p) in song {
         out.set(k, p);
     }
-    out
+    out.within(lanes)
 }
 
 /// 曲の記録に残っている扱い `old` に、選んだ扱い `chosen` を重ねる（同じ種類は `chosen`、ほかは `old` のまま）。
@@ -139,6 +163,11 @@ impl KindPlaces {
 
     pub fn set(&mut self, kind: SoundKind, place: KindPlace) {
         self.0[kind_index(kind)] = place;
+    }
+
+    /// 追加レーンを `lanes` 本使うときの扱い（[`KindPlace::within`]）
+    pub fn within(self, lanes: usize) -> Self {
+        Self(self.0.map(|p| p.within(lanes)))
     }
 
     /// 自動で鳴らす種類
@@ -392,24 +421,51 @@ mod tests {
         chart.set(China, Some(0));
         chart.set(Clap, Some(1));
         // 譜面の追加レーンを使う: 自動のクラップは自動のまま、スプラッシュは譜面で出さないので元のレーン
-        let p = song_places(global, &[], Some(chart), true);
+        let p = song_places(global, &[], Some(chart), true, 2);
         assert_eq!(
             (p.get(Splash), p.get(China), p.get(Clap)),
             (KindPlace::Play, KindPlace::Lane(0), KindPlace::Auto)
         );
         // 使わない設定なら全部の曲の設定
-        assert_eq!(song_places(global, &[], Some(chart), false), global);
+        assert_eq!(song_places(global, &[], Some(chart), false, 2), global);
         // この曲だけの扱いがいちばん強い（書いていない種類は譜面、譜面を使わなければ全部の曲の設定）
-        let p = song_places(global, &[(Clap, KindPlace::Lane(0))], Some(chart), true);
+        let p = song_places(global, &[(Clap, KindPlace::Lane(0))], Some(chart), true, 2);
         assert_eq!(
             (p.get(Splash), p.get(China), p.get(Clap)),
             (KindPlace::Play, KindPlace::Lane(0), KindPlace::Lane(0))
         );
-        let p = song_places(global, &[(Clap, KindPlace::Lane(0))], Some(chart), false);
+        let p = song_places(global, &[(Clap, KindPlace::Lane(0))], Some(chart), false, 2);
         assert_eq!(
             (p.get(Splash), p.get(China), p.get(Clap)),
             (KindPlace::Lane(1), KindPlace::Play, KindPlace::Lane(0))
         );
+        // 追加レーンを 1 本だけ使うなら、2 本目の種類は元のレーン。使わないなら全部元のレーン（自動は自動）
+        let p = song_places(global, &[(Clap, KindPlace::Lane(0))], Some(chart), false, 1);
+        assert_eq!(
+            (p.get(Splash), p.get(China), p.get(Clap)),
+            (KindPlace::Play, KindPlace::Play, KindPlace::Lane(0))
+        );
+        let p = song_places(global, &[], Some(chart), true, 0);
+        assert_eq!(
+            (p.get(Splash), p.get(China), p.get(Clap)),
+            (KindPlace::Play, KindPlace::Play, KindPlace::Auto)
+        );
+        assert!(p.extra_lanes().is_empty());
+    }
+
+    #[test]
+    fn choices_follow_the_number_of_extra_lanes() {
+        use KindPlace::*;
+        assert_eq!(KindPlace::choices(0), [Play, Auto]);
+        assert_eq!(KindPlace::choices(1), [Play, Lane(0), Auto]);
+        assert_eq!(KindPlace::choices(2), [Play, Lane(0), Lane(1), Auto]);
+        // 叩く → 追加レーン 1 → 自動 → 叩く（1 本のとき）。使わない追加レーンにしていた種類は叩くから進む
+        assert_eq!(Play.step(1, 1), Lane(0));
+        assert_eq!(Lane(0).step(1, 1), Auto);
+        assert_eq!(Auto.step(1, 1), Play);
+        assert_eq!(Play.step(-1, 0), Auto);
+        assert_eq!(Lane(1).step(1, 1), Lane(0));
+        assert_eq!(Lane(1).step(1, 2), Auto);
     }
 
     #[test]

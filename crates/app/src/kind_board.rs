@@ -72,6 +72,8 @@ pub struct KindBoard {
     chart_lanes: bool,
     /// この曲は次から聞かずに始める（全体の設定で聞かないなら None で、行を出さない）
     dont_ask: Option<bool>,
+    /// 使う追加レーンの数（設定の「追加レーン」。選択肢に出す追加レーン）
+    lanes: usize,
     /// 選んでいる行（種類の行、「この曲だけ」、「この曲は次から聞かずに」、「この設定で始める」の順）
     cursor: usize,
     /// 特殊な音の音符の見た目の設定（行の左に、演奏の画面と同じ音符の絵を出す）
@@ -89,6 +91,8 @@ pub struct BoardStart {
     pub chart_lanes: bool,
     /// この曲を次から聞かずに始めるか（全体の設定で聞かないなら None で、行を出さない）
     pub dont_ask: Option<bool>,
+    /// 使う追加レーンの数（設定の「追加レーン」）
+    pub lanes: usize,
 }
 
 impl KindBoard {
@@ -101,6 +105,7 @@ impl KindBoard {
             this_song: start.this_song,
             chart_lanes: start.chart_lanes,
             dont_ask: start.dont_ask,
+            lanes: start.lanes,
             cursor: 0,
             look,
         };
@@ -172,8 +177,9 @@ impl KindBoard {
             }
             _ => {
                 // 右（FT）・決める（CY・RD）で 叩く → 追加レーン 1 → 追加レーン 2 → 自動 の順、左（SD）で戻る
+                // （使わない追加レーンは飛ばす）
                 let p = self.places.get_mut(row)?;
-                *p = p.step(if input == BoardInput::Left { -1 } else { 1 });
+                *p = p.step(if input == BoardInput::Left { -1 } else { 1 }, self.lanes);
                 Some(BoardResult::Changed)
             }
         }
@@ -209,10 +215,15 @@ impl KindBoard {
                     "This song sets its own extra lanes. Change them here if you like.",
                     "この曲は譜面で追加レーンが決めてあります。ここで変えることもできます",
                 )
-            } else {
+            } else if self.lanes > 0 {
                 t(
                     "Play them, show them in an extra lane, or play them automatically?",
                     "叩くか、追加レーンに出すか、自動で鳴らすかを選んでください",
+                )
+            } else {
+                t(
+                    "Play them, or play them automatically?",
+                    "叩くか、自動で鳴らすかを選んでください",
                 )
             },
             inner + 4.0,
@@ -434,10 +445,7 @@ fn how_short(kind: SoundKind, place: KindPlace) -> &'static str {
             "Plays by itself and doesn't count",
             "自動で鳴らす（判定に入れない）",
         ),
-        (KindPlace::Lane(_), _) => t(
-            "Shown in its own lane on the edge",
-            "端の追加レーンに出して叩く",
-        ),
+        (KindPlace::Lane(_), _) => t("Shown in its own extra lane", "追加レーンに出して叩く"),
         (KindPlace::Play, true) => t(
             "Hit it on an extra cymbal or its lane's pad",
             "追加のシンバルか、置かれたレーンのパッドで",
@@ -457,8 +465,8 @@ fn how_long(kind: SoundKind, place: KindPlace) -> &'static str {
             "自動: 音だけ自動で鳴らし、判定に入れません。CY か RD で切り替えます（SD で 1 つ戻ります）。",
         ),
         (KindPlace::Lane(_), _) => t(
-            "Extra lane: the notes get their own lane on the edge of the screen. Hit them on a pad assigned to this sound or to the extra lane in Input, or on the pad of the lane they came from. Change it with CY or RD (SD goes back).",
-            "追加レーン: 音符を画面の端の追加レーンに出します。入力でこの音か追加レーンに割り当てたパッド、または元のレーンのパッドで叩きます。CY か RD で切り替えます（SD で 1 つ戻ります）。",
+            "Extra lane: the notes get their own lane. Hit them on a pad assigned to this sound or to the extra lane in Input, or on the pad of the lane they came from. Change it with CY or RD (SD goes back).",
+            "追加レーン: 音符を追加レーンに出します。入力でこの音か追加レーンに割り当てたパッド、または元のレーンのパッドで叩きます。CY か RD で切り替えます（SD で 1 つ戻ります）。",
         ),
         (KindPlace::Play, true) => t(
             "Play: hit them on an extra cymbal assigned to this sound in Input, or on the pad of their lane. Change it with CY or RD (SD goes back).",
@@ -558,6 +566,7 @@ mod tests {
             this_song,
             chart_lanes: false,
             dont_ask: Some(false),
+            lanes: 2,
         }
     }
 
@@ -613,6 +622,39 @@ mod tests {
                 dont_ask: Some(true),
             }))
         );
+    }
+
+    #[test]
+    fn unused_extra_lanes_are_not_offered() {
+        // 追加レーンを使わない設定なら、叩く → 自動 → 叩く
+        let s = BoardStart {
+            lanes: 0,
+            ..start(&[], false)
+        };
+        let mut b = KindBoard::new(counts(), s, KindLook::Both);
+        for _ in 0..4 {
+            b.input(BoardInput::Up);
+        }
+        b.input(BoardInput::Right);
+        assert_eq!(b.places[0], KindPlace::Auto);
+        b.input(BoardInput::Right);
+        assert_eq!(b.places[0], KindPlace::Play);
+        // 1 本なら 叩く → 追加レーン 1 → 自動
+        let mut one = KindBoard::new(
+            counts(),
+            BoardStart {
+                lanes: 1,
+                ..start(&[], false)
+            },
+            KindLook::Both,
+        );
+        for _ in 0..4 {
+            one.input(BoardInput::Up);
+        }
+        one.input(BoardInput::Right);
+        assert_eq!(one.places[0], KindPlace::Lane(0));
+        one.input(BoardInput::Right);
+        assert_eq!(one.places[0], KindPlace::Auto);
     }
 
     #[test]

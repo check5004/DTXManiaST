@@ -591,6 +591,17 @@ pub fn sound_kind_key(kind: SoundKind) -> &'static str {
 
 const SOUND_KIND_SECTION: Tr = tr("Special Sounds", "特殊な音");
 
+/// 特殊な音の追加レーンの設定の欄（使う数・場所・パッドの絵・幅・譜面の追加レーン）
+const EXTRA_LANE_SECTION: Tr = tr("Extra Lanes", "追加レーン");
+
+/// 特殊な音の追加レーンを使う数（使わない・1 本・2 本）。使わない追加レーンにした種類は元のレーンで叩く
+pub const EXTRA_LANE_COUNT: &str = "extra_lanes";
+
+/// 追加レーンを使い始めたとき（使わない → 1 本・2 本）、どの種類も追加レーンに出していなければ出す種類。
+/// 1 本なら全部を 1 本目、2 本ならシンバルを 1 本目・カウベルを 2 本目（[`Values::fill_extra_lanes`]）
+const EXTRA_LANE_STARTERS: [SoundKind; 3] =
+    [SoundKind::Splash, SoundKind::China, SoundKind::Cowbell];
+
 /// 特殊な音の扱い（置かれたレーンで叩く、追加レーンで叩く、自動で鳴らす。[`crate::sound_kinds::KindPlace`] の順）
 pub const SOUND_KIND_CHOICES: &[Choice] = choices![
     "play" => tr("Play", "叩く"),
@@ -699,7 +710,7 @@ const fn extra_lane_place(i: usize, name: Tr, desc: Tr, default: usize) -> Def {
     Def {
         key: EXTRA_LANE_PLACES[i],
         group: Group::Pads,
-        section: SOUND_KIND_SECTION,
+        section: EXTRA_LANE_SECTION,
         name,
         kind: Kind::Choice {
             choices: EXTRA_PLACE_CHOICES,
@@ -715,7 +726,7 @@ const fn extra_lane_pad(i: usize, name: Tr, desc: Tr) -> Def {
     Def {
         key: EXTRA_LANE_PADS[i],
         group: Group::Pads,
-        section: SOUND_KIND_SECTION,
+        section: EXTRA_LANE_SECTION,
         name,
         kind: Kind::Choice {
             choices: EXTRA_PAD_CHOICES,
@@ -731,13 +742,13 @@ pub const EXTRA_LANE_WIDTH: &str = "extra_lane_width";
 pub const CHART_EXTRA_LANES: &str = "chart_extra_lanes";
 
 const CYMBAL_KIND_DESC: Tr = tr(
-    "Notes whose sound is named like this (they sit in the CY, LC or RD lane).\nPlay: hit them on a pad assigned to this sound in Input, or on the pad of their lane. Extra Lane 1 or 2: show them in an extra lane of their own. Auto: they play by themselves and don't count.",
-    "音の名前でこの音と分かった音符です（CY・LC・RD などのレーンにあります）。\n叩く: 入力でこの音に割り当てたパッドか、置かれたレーンのパッドで叩きます。追加レーン 1・2: 足したレーン（追加レーン）に出します。自動: 音だけ鳴らし、判定に入れません。",
+    "Notes whose sound is named like this (they sit in the CY, LC or RD lane).\nPlay: hit them on a pad assigned to this sound in Input, or on the pad of their lane. Extra Lane: show them in an extra lane of their own (when Extra Lanes below is on). Auto: they play by themselves and don't count.",
+    "音の名前でこの音と分かった音符です（CY・LC・RD などのレーンにあります）。\n叩く: 入力でこの音に割り当てたパッドか、置かれたレーンのパッドで叩きます。追加レーン: 足したレーンに出します（下の「追加レーン」を使うとき）。自動: 音だけ鳴らし、判定に入れません。",
 );
 
 const AUTO_KIND_DESC: Tr = tr(
-    "Notes whose sound is named like this (authors put them in a nearby lane, like HT or SD).\nAuto: they play by themselves and don't count toward your score. Play: hit them like any note in their lane, or on a pad assigned to this sound. Extra Lane 1 or 2: show them in an extra lane of their own.",
-    "音の名前でこの音と分かった音符です（作者が HT や SD など近いレーンに置いています）。\n自動: 音だけ鳴らし、判定やスコアに入れません。叩く: 置かれたレーンの音符として、またはこの音に割り当てたパッドで叩きます。追加レーン 1・2: 足したレーン（追加レーン）に出します。",
+    "Notes whose sound is named like this (authors put them in a nearby lane, like HT or SD).\nAuto: they play by themselves and don't count toward your score. Play: hit them like any note in their lane, or on a pad assigned to this sound. Extra Lane: show them in an extra lane of their own (when Extra Lanes below is on).",
+    "音の名前でこの音と分かった音符です（作者が HT や SD など近いレーンに置いています）。\n自動: 音だけ鳴らし、判定やスコアに入れません。叩く: 置かれたレーンの音符として、またはこの音に割り当てたパッドで叩きます。追加レーン: 足したレーンに出します（下の「追加レーン」を使うとき）。",
 );
 
 /// 音量と鳴らすもの（上流の ChipVolume、AutoVolume、BGM Sound、BGMAdjust、Metronome）
@@ -1577,6 +1588,25 @@ pub const ALL: &[Def] = &[
         true,
         AUTO_KIND_DESC,
     ),
+    Def {
+        key: EXTRA_LANE_COUNT,
+        group: Group::Pads,
+        section: EXTRA_LANE_SECTION,
+        name: tr("Extra Lanes", "追加レーン"),
+        kind: Kind::Choice {
+            choices: choices![
+                "off" => tr("Off", "使わない"),
+                "1" => tr("1 Lane", "1 本"),
+                "2" => tr("2 Lanes", "2 本"),
+            ],
+            default: 0,
+        },
+        desc: tr(
+            "Extra lanes for special sounds like splash or cowbell, for a kit with extra pads.\nOff: special sounds stay in their lanes. 1 or 2 Lanes: choose which sounds go to each lane in Special Sounds above. A lane shows in songs that have its sounds.",
+            "スプラッシュやカウベルなどの特殊な音を、いつものレーンとは別のレーンに出します。パッドを足したセット向けです。\n使わない: 特殊な音は元のレーンに出します。1 本・2 本: どの音をどのレーンに出すかは、上の「特殊な音」で選びます。その音がある曲にだけレーンが出ます。",
+        ),
+        in_play: false,
+    },
     extra_lane_place(
         0,
         tr("Extra Lane 1 Position", "追加レーン 1 の場所"),
@@ -1614,7 +1644,7 @@ pub const ALL: &[Def] = &[
     Def {
         key: EXTRA_LANE_WIDTH,
         group: Group::Pads,
-        section: SOUND_KIND_SECTION,
+        section: EXTRA_LANE_SECTION,
         name: tr("Extra Lane Width", "追加レーンの幅"),
         kind: Kind::Choice {
             choices: choices![
@@ -1632,12 +1662,12 @@ pub const ALL: &[Def] = &[
     Def {
         key: CHART_EXTRA_LANES,
         group: Group::Pads,
-        section: SOUND_KIND_SECTION,
+        section: EXTRA_LANE_SECTION,
         name: tr("Use the Song's Extra Lanes", "曲で決めた追加レーンを使う"),
         kind: Kind::Toggle { default: true },
         desc: tr(
-            "Some songs say which sounds go to the extra lanes (set in DTX Web Editor). When ON, those songs use their own extra lanes instead of the settings above. Sounds set to Auto stay auto.",
-            "どの音を追加レーンに出すかを決めてある曲があります（DTX Web Editor で決められます）。ON なら、その曲では上の設定の代わりに曲で決めた追加レーンを使います。自動にした音は自動のままです。",
+            "Some songs say which sounds go to the extra lanes (set in DTX Web Editor). When ON, those songs use their own extra lanes instead of the Special Sounds settings, up to the number of lanes above. Sounds set to Auto stay auto.",
+            "どの音を追加レーンに出すかを決めてある曲があります（DTX Web Editor で決められます）。ON なら、その曲では「特殊な音」の設定の代わりに曲で決めた追加レーンを使います（上で選んだ本数まで）。自動にした音は自動のままです。",
         ),
         in_play: false,
     },
@@ -1977,6 +2007,9 @@ impl Values {
                 if key == DARK {
                     self.apply_dark(i);
                 }
+                if key == EXTRA_LANE_COUNT {
+                    self.fill_extra_lanes();
+                }
             }
             Kind::Number { min, max, step, .. } => {
                 self.set(key, toml::Value::Integer(snap(v, min, max, step)));
@@ -2037,7 +2070,46 @@ impl Values {
         if self.0.remove(OLD_ASK_SOUND_KINDS).is_some() {
             changed = true;
         }
+        // 0.21 までは、音を追加レーンにした数だけ追加レーンを出していた（使う・使わないの設定は 0.22 から）
+        if !self.0.contains_key(EXTRA_LANE_COUNT) {
+            let used = SoundKind::ALL
+                .into_iter()
+                .filter_map(|k| match self.kind_place(k) {
+                    KindPlace::Lane(i) => Some(i + 1),
+                    _ => None,
+                })
+                .max();
+            if let Some(n) = used {
+                self.set(
+                    EXTRA_LANE_COUNT,
+                    toml::Value::String(n.min(dtx::EXTRA_LANES).to_string()),
+                );
+                changed = true;
+            }
+        }
         changed
+    }
+
+    /// 追加レーンを使い始めたとき、どの種類も使う追加レーンに出していなければ、よく使う種類を出す
+    /// （ON にしたのに何も出ない、にならないように。設定の画面で、すぐ上の音ごとの扱いに見える）
+    fn fill_extra_lanes(&mut self) {
+        let lanes = self.extra_lane_count();
+        if lanes == 0 || !self.kind_places().extra_lanes().is_empty() {
+            return;
+        }
+        for (i, kind) in EXTRA_LANE_STARTERS.into_iter().enumerate() {
+            if self.kind_place(kind) == KindPlace::Auto {
+                continue;
+            }
+            // 2 本ならシンバル（スプラッシュ・チャイナ）を 1 本目、カウベルを 2 本目
+            let lane = if lanes >= 2 && i == 2 { 1 } else { 0 };
+            self.set_kind_place(kind, KindPlace::Lane(lane));
+        }
+    }
+
+    /// 使う追加レーンの数（0〜2。設定の「追加レーン」）
+    pub fn extra_lane_count(&self) -> usize {
+        self.choice(EXTRA_LANE_COUNT)
     }
 
     /// 垂直同期
@@ -2172,9 +2244,18 @@ impl Values {
             .fold(KindSet::EMPTY, |s, k| s.union(KindSet::one(k)))
     }
 
-    /// 特殊な音の種類ごとの扱い（全部の曲の設定）
+    /// 特殊な音の種類ごとの扱い（全部の曲の設定）。使わない追加レーンにした種類は、元のレーンで叩く
     pub fn kind_places(&self) -> KindPlaces {
-        KindPlaces(SoundKind::ALL.map(|k| self.kind_place(k)))
+        KindPlaces(SoundKind::ALL.map(|k| self.kind_place(k))).within(self.extra_lane_count())
+    }
+
+    /// 特殊な音の種類 `kind` の扱いを、設定の画面の選択肢（[`KindPlace::choices`]。使う追加レーンだけ）の
+    /// `i` 番目にする
+    pub fn set_kind_choice(&mut self, kind: SoundKind, i: usize) {
+        let choices = KindPlace::choices(self.extra_lane_count());
+        if let Some(&p) = choices.get(i) {
+            self.set_kind_place(kind, p);
+        }
     }
 
     /// 特殊な音の追加レーン 1 本目・2 本目を差し込む所
@@ -2402,6 +2483,68 @@ mod tests {
             toml::from_str("fullscreen = true\ndisplay_mode = \"borderless\"\n").unwrap();
         assert!(both.upgrade());
         assert_eq!(both.display_mode(), DisplayMode::Borderless);
+    }
+
+    #[test]
+    fn extra_lanes_are_switched_on_and_off() {
+        use SoundKind::*;
+        let mut v = Values::default();
+        // 既定は使わない。追加レーンにしていた種類も、元のレーンで叩く
+        assert_eq!(v.extra_lane_count(), 0);
+        v.set_kind_place(Splash, KindPlace::Lane(1));
+        assert_eq!(v.kind_places().get(Splash), KindPlace::Play);
+        assert!(v.kind_places().extra_lanes().is_empty());
+        // 1 本にすると、どの種類も使う追加レーンに無い（2 本目のスプラッシュは元のレーン）ので、
+        // よく使う種類を 1 本目に入れる（自動の種類はそのまま）
+        v.set_raw(EXTRA_LANE_COUNT, 1);
+        assert_eq!(
+            [Splash, China, Cowbell, Clap].map(|k| v.kind_places().get(k)),
+            [
+                KindPlace::Lane(0),
+                KindPlace::Lane(0),
+                KindPlace::Lane(0),
+                KindPlace::Auto
+            ]
+        );
+        // 使わないに戻して 2 本にしても、選んだ扱いはそのまま
+        v.set_raw(EXTRA_LANE_COUNT, 0);
+        v.set_raw(EXTRA_LANE_COUNT, 2);
+        assert_eq!(v.kind_places().get(Cowbell), KindPlace::Lane(0));
+        // 何も入れていない設定から 2 本なら、シンバルが 1 本目、カウベルが 2 本目
+        let mut fresh = Values::default();
+        fresh.set_raw(EXTRA_LANE_COUNT, 2);
+        assert_eq!(
+            [Splash, China, Cowbell].map(|k| fresh.kind_places().get(k)),
+            [KindPlace::Lane(0), KindPlace::Lane(0), KindPlace::Lane(1)]
+        );
+        // 設定の画面の選択肢は、使う追加レーンだけ（使わないなら 叩く・自動）
+        let mut off = Values::default();
+        off.set_kind_choice(Splash, 1);
+        assert_eq!(off.kind_place(Splash), KindPlace::Auto);
+        fresh.set_kind_choice(Clap, 2);
+        assert_eq!(fresh.kind_place(Clap), KindPlace::Lane(1));
+    }
+
+    #[test]
+    fn old_extra_lane_kinds_switch_the_lanes_on() {
+        // 0.21 までに音を追加レーンにしていたら、その本数で使う
+        let mut two: Values =
+            toml::from_str("sound_splash = \"lane1\"\nsound_cowbell = \"lane2\"\n").unwrap();
+        assert!(two.upgrade());
+        assert_eq!(two.extra_lane_count(), 2);
+        assert!(!two.upgrade());
+        let mut one: Values = toml::from_str("sound_china = \"lane1\"\n").unwrap();
+        assert!(one.upgrade());
+        assert_eq!(one.extra_lane_count(), 1);
+        // 追加レーンにしていなければ使わない（キーも書かない）
+        let mut none: Values = toml::from_str("sound_clap = \"play\"\n").unwrap();
+        assert!(!none.upgrade());
+        assert_eq!(none.extra_lane_count(), 0);
+        // 新しいキーがあればそのまま
+        let mut set: Values =
+            toml::from_str("extra_lanes = \"off\"\nsound_splash = \"lane1\"\n").unwrap();
+        assert!(!set.upgrade());
+        assert_eq!(set.extra_lane_count(), 0);
     }
 
     #[test]

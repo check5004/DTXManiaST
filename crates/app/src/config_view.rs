@@ -934,6 +934,48 @@ fn table_row(d: &'static settings::Def, v: &settings::Values) -> Row {
     )
 }
 
+/// 特殊な音の種類 `kind` の扱いの行。選択肢は使う追加レーンだけ（設定の「追加レーン」が使わないなら 叩く・自動）
+fn kind_row(kind: SoundKind, v: &settings::Values) -> Row {
+    use crate::sound_kinds::KindPlace;
+    let key = settings::sound_kind_key(kind);
+    let lanes = v.extra_lane_count();
+    let choices = KindPlace::choices(lanes);
+    let index = |p: KindPlace| choices.iter().position(|&c| c == p.within(lanes));
+    let at = index(v.kind_place(kind)).unwrap_or(0);
+    let default = settings::default_raw(key).and_then(|d| index(KindPlace::from_index(d as usize)));
+    let d = settings::def(key);
+    let label = |p: KindPlace| settings::SOUND_KIND_CHOICES[p.index()].label.get();
+    row(
+        ItemId::Table(key),
+        d.name.get(),
+        label(choices[at]).to_owned(),
+        d.desc.get().to_owned(),
+        Ctl::Choice {
+            labels: choices.iter().map(|&p| Cow::Borrowed(label(p))).collect(),
+            at,
+            default,
+        },
+    )
+}
+
+/// 設定の表の項目 `d` を出すか（追加レーンの設定は、使う追加レーンの分だけ）
+fn table_shown(d: &settings::Def, v: &settings::Values) -> bool {
+    let lanes = v.extra_lane_count();
+    if let Some(i) = settings::EXTRA_LANE_PLACES
+        .iter()
+        .chain(&settings::EXTRA_LANE_PADS)
+        .position(|&k| k == d.key)
+    {
+        return i % settings::EXTRA_LANE_PLACES.len() < lanes;
+    }
+    match d.key {
+        // 幅が変わるのは 2 本のときだけ（1 本なら右の列は小さくならない）
+        settings::EXTRA_LANE_WIDTH => lanes >= 2,
+        settings::CHART_EXTRA_LANES => lanes > 0,
+        _ => true,
+    }
+}
+
 /// 「アップデートを確認」の行。新しい版を見つけたら、決定でダウンロード、ダウンロードし終えたら再起動して
 /// アップデートする行になる（タイトルの「アップデート」の行と同じ）
 fn check_update_row(u: &update::View) -> Row {
@@ -1066,8 +1108,12 @@ impl Sections {
 
     /// 設定の表の分類 `group` の項目を、それぞれの小見出しへ
     fn table(&mut self, group: Group, v: &settings::Values) {
-        for d in settings::in_group(group) {
-            self.at(d.section.get()).push(table_row(d, v));
+        for d in settings::in_group(group).filter(|d| table_shown(d, v)) {
+            let row = match settings::SOUND_KIND_KEYS.iter().position(|&k| k == d.key) {
+                Some(i) => kind_row(SoundKind::ALL[i], v),
+                None => table_row(d, v),
+            };
+            self.at(d.section.get()).push(row);
         }
     }
 
@@ -1916,13 +1962,19 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             let r = s.at("");
             // 説明は板の下の 2 行に収まるよう、設定の画面より短く（この曲のどこにいくつあるかも）
             for k in info.song_kinds {
-                let mut row =
-                    table_row(settings::def(settings::sound_kind_key(k.kind)), &c.settings);
+                let mut row = kind_row(k.kind, &c.settings);
                 let at = sound_kinds::where_text(k);
-                row.desc = tf!(
-                    "{at}. Play: hit them in their lane. Extra 1 or 2: they get their own lane on the edge. Auto: they play by themselves and don't count.",
-                    "{at}。叩く: 元のレーンで叩きます。追加レーン 1・2: 端の追加レーンに出します。自動: 音だけ鳴らし、判定に入れません。"
-                );
+                row.desc = if c.settings.extra_lane_count() > 0 {
+                    tf!(
+                        "{at}. Play: hit them in their lane. Extra Lane: they get their own lane. Auto: they play by themselves and don't count.",
+                        "{at}。叩く: 元のレーンで叩きます。追加レーン: 追加レーンに出します。自動: 音だけ鳴らし、判定に入れません。"
+                    )
+                } else {
+                    tf!(
+                        "{at}. Play: hit them in their lane. Auto: they play by themselves and don't count.",
+                        "{at}。叩く: 元のレーンで叩きます。自動: 音だけ鳴らし、判定に入れません。"
+                    )
+                };
                 if let Some(p) = info.song_places {
                     let now = p.get(k.kind).label();
                     row.desc += &tf!(
@@ -2246,8 +2298,10 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 ));
             }
             // 特殊な音の追加レーンを叩くパッド（どの音を取るかは、その曲で追加レーンに出している音で決まる）
+            // 使う追加レーンの分だけ（設定の「追加レーン」が使わないなら出さない）
             let extras = s.at(t("Extra Lanes", "追加レーン"));
-            for (i, sources) in info.extras.iter().enumerate() {
+            let lanes = c.settings.extra_lane_count();
+            for (i, sources) in info.extras.iter().enumerate().take(lanes) {
                 let mut desc: String = sources
                     .iter()
                     .map(|s| format!("{}: {}\n", s.source, s.inputs.join(", ")))
@@ -5542,6 +5596,8 @@ mod tests {
     fn every_table_item_appears_once_with_its_label() {
         let mut c = Config::default();
         c.settings.set_raw(settings::RISKY, 0);
+        // 追加レーンの行は、2 本使うときに全部出る
+        c.settings.set_raw(settings::EXTRA_LANE_COUNT, 2);
         let info = info(&c);
         for d in settings::ALL {
             let found: Vec<Row> = CATS
@@ -6094,6 +6150,67 @@ mod tests {
         v.input(ConfigInput::Cancel, &lanes);
         assert!(v.flow.is_none());
         assert!(v.toast.as_ref().unwrap().0.contains("2 レーン"));
+    }
+
+    #[test]
+    fn extra_lane_rows_follow_the_number_of_lanes() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let extra_rows = |c: &Config| {
+            rows(Page::Lanes, &info(c))
+                .iter()
+                .filter(|r| matches!(r.id, Some(ItemId::ExtraLane(_))))
+                .count()
+        };
+        let table = |c: &Config, key: &str| {
+            rows(Page::Cat(Cat::Pads), &info(c))
+                .into_iter()
+                .find(|r| r.id == Some(ItemId::Table(settings::def(key).key)))
+        };
+        let labels = |r: &Row| match &r.ctl {
+            Ctl::Choice { labels, at, .. } => (labels.join("・"), *at),
+            _ => panic!(),
+        };
+        // 使わない: 音ごとの選択肢は 叩く・自動、追加レーンの行は出さない（入力の画面も）
+        let mut c = Config::default();
+        assert_eq!(extra_rows(&c), 0);
+        assert_eq!(
+            labels(&table(&c, "sound_splash").unwrap()),
+            ("叩く・自動".to_owned(), 0)
+        );
+        assert_eq!(
+            labels(&table(&c, "sound_clap").unwrap()),
+            ("叩く・自動".to_owned(), 1)
+        );
+        for key in [
+            "extra_lane1_place",
+            "extra_lane2_pad",
+            settings::EXTRA_LANE_WIDTH,
+            settings::CHART_EXTRA_LANES,
+        ] {
+            assert!(table(&c, key).is_none(), "{key}");
+        }
+        assert_eq!(
+            table(&c, settings::EXTRA_LANE_COUNT).unwrap().value,
+            "使わない"
+        );
+        // 1 本: 1 本目の行だけ。スプラッシュは追加レーン 1 に入っている
+        c.settings.set_raw(settings::EXTRA_LANE_COUNT, 1);
+        assert_eq!(extra_rows(&c), 1);
+        let splash = table(&c, "sound_splash").unwrap();
+        assert_eq!(labels(&splash), ("叩く・追加レーン 1・自動".to_owned(), 1));
+        assert_eq!(splash.value, "追加レーン 1");
+        assert!(table(&c, "extra_lane1_place").is_some());
+        assert!(table(&c, "extra_lane2_place").is_none());
+        assert!(table(&c, settings::EXTRA_LANE_WIDTH).is_none());
+        assert!(table(&c, settings::CHART_EXTRA_LANES).is_some());
+        // 2 本: 全部
+        c.settings.set_raw(settings::EXTRA_LANE_COUNT, 2);
+        assert_eq!(extra_rows(&c), 2);
+        assert_eq!(
+            labels(&table(&c, "sound_clap").unwrap()),
+            ("叩く・追加レーン 1・追加レーン 2・自動".to_owned(), 3)
+        );
+        assert!(table(&c, settings::EXTRA_LANE_WIDTH).is_some());
     }
 
     #[test]
