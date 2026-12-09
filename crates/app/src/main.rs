@@ -3840,11 +3840,11 @@ impl App {
         }
     }
 
-    /// 設定の画面の動かす項目
-    /// ドラムの音のバランスの画面を開く。簡易設定からならこの曲、設定の画面からなら全曲を変える。
-    /// 選曲で曲を選んでいれば、その曲を流しながら整える
+    /// ドラムの音のバランスの画面を開く。簡易設定からならこの曲だけ、設定の画面からなら全曲だけを変える
+    /// （設定の画面はどの曲のことか出ないので、この曲は変えない）。選曲で曲を選んでいれば、その曲を流しながら整える
     fn open_mixer(&mut self) {
-        let scope = if self.quick.is_some() {
+        let from_quick = self.quick.is_some();
+        let scope = if from_quick {
             mixer_view::Scope::Song
         } else {
             mixer_view::Scope::All
@@ -3852,12 +3852,16 @@ impl App {
         let path = self.songs.selected_chart();
         let charts = path
             .as_deref()
+            .filter(|_| from_quick)
             .map_or_else(Vec::new, |p| self.songs.song_charts(p));
         let song = path
             .as_deref()
+            .filter(|_| from_quick)
             .map_or([0; drum_mix::PARTS], |p| self.history.song_mix(p));
+        // 設定の画面からは、この曲だけの扱いを入れずに全曲の決まりで流す
         let auto = path
             .as_deref()
+            .filter(|_| from_quick)
             .map_or_else(|| self.rules().auto_mix, |p| self.song_rules(p).auto_mix);
         let preview = self.view.preview_path(&self.songs);
         self.sfx.preview(None);
@@ -4168,7 +4172,6 @@ impl App {
                 KeyCode::ArrowDown => MixerInput::Down,
                 KeyCode::ArrowLeft => MixerInput::Left,
                 KeyCode::ArrowRight => MixerInput::Right,
-                KeyCode::Tab => MixerInput::Switch,
                 KeyCode::Delete => MixerInput::Reset,
                 KeyCode::Escape | KeyCode::Backspace => MixerInput::Back,
                 _ => return,
@@ -4952,7 +4955,6 @@ impl App {
                 DrumLane::LT => MixerInput::Down,
                 DrumLane::SD => MixerInput::Left,
                 DrumLane::FT => MixerInput::Right,
-                DrumLane::CY | DrumLane::RD => MixerInput::Switch,
                 DrumLane::LC => MixerInput::Back,
                 _ => return,
             };
