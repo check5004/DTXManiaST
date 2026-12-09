@@ -338,14 +338,7 @@ impl KindBoard {
             );
         }
         if Some(row) == self.dont_ask_row() {
-            return (
-                dont_ask_name(),
-                t(
-                    "When ON, this song starts right away with these settings from next time. Other songs still ask until you choose for them. To choose again, hit HH twice on the loading screen (Tab on the keyboard).",
-                    "ON にすると、次からこの曲は聞かずにこの設定ですぐ始めます。ほかの曲は、決めるまでこれまでどおり聞きます。選び直すときは、読み込みの画面で HH を 2 回叩きます（キーボードは Tab）。",
-                )
-                .to_owned(),
-            );
+            return (dont_ask_name(), dont_ask_desc().to_owned());
         }
         let (count, place) = (&self.counts[row], self.places[row]);
         (
@@ -355,11 +348,19 @@ impl KindBoard {
     }
 }
 
-/// 「この曲は次から聞かずに始める」の行の名前
-fn dont_ask_name() -> &'static str {
+/// 「この曲は次から聞かずに始める」の行の名前（簡易設定の「この曲の特殊な音」でも使う）
+pub fn dont_ask_name() -> &'static str {
     t(
         "Don't Ask Again for This Song",
         "この曲は次から聞かずに始める",
+    )
+}
+
+/// 「この曲は次から聞かずに始める」の行の説明
+pub fn dont_ask_desc() -> &'static str {
+    t(
+        "When ON, this song starts right away with these settings from next time. Other songs still ask until you choose for them. To choose again, hit HH twice on the loading screen (Tab on the keyboard).",
+        "ON にすると、次からこの曲は聞かずにこの設定ですぐ始めます。ほかの曲は、決めるまでこれまでどおり聞きます。選び直すときは、読み込みの画面で HH を 2 回叩きます（キーボードは Tab）。",
     )
 }
 

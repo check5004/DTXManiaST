@@ -553,6 +553,10 @@ struct App {
     song_kinds: Vec<sound_kinds::KindCount>,
     /// 選んでいる曲の特殊な音の扱いが、全部の曲の設定と違えば（この曲だけの扱いか、譜面の追加レーン）その扱い
     song_places: Option<sound_kinds::KindPlaces>,
+    /// 選んでいる曲に自分の扱いが無いときの扱い（全部の曲の設定と譜面の追加レーン）
+    song_base: Option<sound_kinds::KindPlaces>,
+    /// 簡易設定を開いたとき選んでいた譜面が決めている追加レーン（`#EXLANE1`・`#EXLANE2`）
+    song_lanes: Option<dtx::ExtraLanes>,
     /// 前のフレームで、拾ったチョークを確かめる画面を開いていた（閉じずに画面が変わったら試聴の音を止める）
     reviewing_chokes: bool,
     /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている
@@ -900,6 +904,8 @@ impl App {
             last_hh_us: None,
             song_kinds: Vec::new(),
             song_places: None,
+            song_base: None,
+            song_lanes: None,
             reviewing_chokes: false,
             song_quiet: false,
             song_mixed: false,
@@ -3291,6 +3297,7 @@ impl App {
         info.song = self.songs.selected_chart().is_some();
         info.song_kinds = &self.song_kinds;
         info.song_places = self.song_places;
+        info.song_base = self.song_base;
         info.song_quiet = self.song_quiet;
         info.song_mixed = self.song_mixed;
         info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -3394,6 +3401,40 @@ impl App {
         }
     }
 
+    /// 選んでいる曲の特殊な音の扱い（簡易設定の行とページに出す）を、記録と設定から出し直す
+    fn refresh_song_places(&mut self) {
+        let chart = self.songs.selected_chart();
+        let v = &self.config.settings;
+        self.song_base = chart.as_ref().map(|_| {
+            sound_kinds::song_places(
+                v.kind_places(),
+                &[],
+                self.song_lanes,
+                v.flag(settings::CHART_EXTRA_LANES),
+            )
+        });
+        self.song_places = chart.as_deref().and_then(|p| {
+            let places = self.song_kind_places(p, self.song_lanes);
+            (places != self.config.settings.kind_places()).then_some(places)
+        });
+    }
+
+    /// 簡易設定の「この曲の特殊な音」で選んだ扱いを、この曲（難易度すべて）に覚える。
+    /// 設定のままの扱いにしたら記録から外す（あとで設定を変えたらこの曲にも効くように。板と同じ）
+    fn set_song_kind(&mut self, kind: dtx::SoundKind, place: sound_kinds::KindPlace) {
+        let (Some(path), Some(base)) = (self.songs.selected_chart(), self.song_base) else {
+            return;
+        };
+        for chart in &self.songs.song_charts(&path) {
+            let old = self.history.song_sound_kinds(chart);
+            let kinds = sound_kinds::song_places_to_keep(&old, &[(kind, place)], base);
+            if kinds != old {
+                self.history.set_song_sound_kinds(chart, &kinds);
+            }
+        }
+        self.refresh_song_places();
+    }
+
     /// 選曲の簡易設定（パッドは RD、キーボードは F2）を開く
     fn open_quick(&mut self) {
         if self.quick.is_some() || self.menu.is_some() {
@@ -3412,10 +3453,8 @@ impl App {
             })
             .unwrap_or_default();
         self.song_kinds = counts;
-        self.song_places = chart.as_deref().and_then(|p| {
-            let places = self.song_kind_places(p, lanes);
-            (places != self.config.settings.kind_places()).then_some(places)
-        });
+        self.song_lanes = lanes;
+        self.refresh_song_places();
         self.song_quiet = chart
             .as_deref()
             .is_some_and(|p| self.history.song_sound_kinds_quiet(p));
@@ -3713,6 +3752,16 @@ impl App {
                 self.set_song_offset((v as f64).clamp(-r, r));
             }
             ItemId::SongKit => self.set_song_kit(v),
+            ItemId::SongKind(kind) => {
+                self.set_song_kind(kind, sound_kinds::KindPlace::from_index(v.max(0) as usize));
+            }
+            ItemId::SongQuiet => {
+                if let Some(path) = self.songs.selected_chart() {
+                    let charts = self.songs.song_charts(&path);
+                    self.history.set_song_sound_kinds_quiet(&charts, v != 0);
+                    self.song_quiet = v != 0;
+                }
+            }
             ItemId::Table(key) => {
                 self.config.settings.set_raw(key, v);
                 if settings::VOLUMES.contains(&key)
@@ -5883,6 +5932,7 @@ impl App {
                     info.song = self.songs.selected_chart().is_some();
                     info.song_kinds = &self.song_kinds;
                     info.song_places = self.song_places;
+                    info.song_base = self.song_base;
                     info.song_quiet = self.song_quiet;
                     info.song_mixed = self.song_mixed;
                     info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -6056,6 +6106,7 @@ fn config_info<'a>(
         check: None,
         song_kinds: &[],
         song_places: None,
+        song_base: None,
         song_quiet: false,
         song_mixed: false,
     }

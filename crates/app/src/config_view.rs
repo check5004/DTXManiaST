@@ -318,6 +318,10 @@ pub enum ItemId {
     SongRecords,
     /// 簡易設定から、選んでいる曲の特殊な音の扱いへ
     SongSounds,
+    /// 選んでいる曲（難易度すべて）の、特殊な音の種類ごとの扱い（全部の曲の設定は変えない）
+    SongKind(SoundKind),
+    /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にする
+    SongQuiet,
     /// 簡易設定から、設定の画面へ
     AllSettings,
     /// 一時停止をやめて演奏に戻る
@@ -1150,6 +1154,8 @@ pub struct ConfigInfo<'a> {
     pub song_kinds: &'a [KindCount],
     /// 選んでいる曲の特殊な音の扱いが全部の曲の設定と違えば、その扱い（この曲だけの扱いか、譜面の追加レーン）
     pub song_places: Option<crate::sound_kinds::KindPlaces>,
+    /// 選んでいる曲に自分の扱いが無いときの扱い（全部の曲の設定と譜面の追加レーン）
+    pub song_base: Option<crate::sound_kinds::KindPlaces>,
     /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている（読み込みの画面の板で決めたもの）
     pub song_quiet: bool,
     /// 選んでいる曲のドラムの音のバランスを、この曲だけ変えている
@@ -1765,8 +1771,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                             &info.song_places.unwrap_or_else(|| c.settings.kind_places()),
                         ),
                         t(
-                            "Choose whether to play splash, china and similar sounds in their lane or in an extra lane, or let sounds like clap play automatically.\nYou can also choose whether to ask before such songs start, here and in Settings > Auto & Grouping > Special Sounds.",
-                            "スプラッシュ・チャイナなどを元のレーンか追加レーンで叩くか、クラップなどを自動で鳴らすかを選びます。\n曲を始める前に聞くかどうかも、ここと 設定 ＞ 自動・叩き分け ＞ 特殊な音 で変えられます。",
+                            "Choose whether to play this song's splash, china and similar sounds in their lane or in an extra lane, or let sounds like clap play automatically.\nIt's kept for this song (every difficulty). For other songs, see Settings > Auto & Grouping > Special Sounds.",
+                            "この曲のスプラッシュ・チャイナなどを元のレーンか追加レーンで叩くか、クラップなどを自動で鳴らすかを選びます。\nこの曲（どの難易度も）に覚えます。ほかの曲は 設定 ＞ 自動・叩き分け ＞ 特殊な音 で。",
                         )
                         .to_owned(),
                     ));
@@ -1970,38 +1976,37 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
         }
         Page::Mixer => s.at("").extend(volume_rows(c)),
         Page::SongSounds => {
+            // この曲（難易度すべて）の扱いだけを変える。全部の曲の扱いと「曲を始める前に聞く」は設定の画面で
             let r = s.at("");
+            let global = c.settings.kind_places();
+            let places = info.song_places.unwrap_or(global);
+            let base = info.song_base.unwrap_or(global);
+            let labels = [0, 1, 2, 3].map(|i| sound_kinds::KindPlace::from_index(i).label());
             // 説明は板の下の 2 行に収まるよう、設定の画面より短く（この曲のどこにいくつあるかも）
             for k in info.song_kinds {
-                let mut row =
-                    table_row(settings::def(settings::sound_kind_key(k.kind)), &c.settings);
                 let at = sound_kinds::where_text(k);
-                row.desc = tf!(
-                    "{at}. Play: hit them in their lane. Extra 1 or 2: they get their own lane on the edge. Auto: they play by themselves and don't count.",
-                    "{at}。叩く: 元のレーンで叩きます。追加レーン 1・2: 端の追加レーンに出します。自動: 音だけ鳴らし、判定に入れません。"
-                );
-                if let Some(p) = info.song_places {
-                    let now = p.get(k.kind).label();
-                    row.desc += &tf!(
-                        "\nThis song uses its own setting ({now}). Change it on the loading screen (HH twice).",
-                        "\nこの曲は曲ごとの扱い（{now}）を使います。読み込みの画面で HH 2 回で変えられます。"
-                    );
-                }
-                r.push(row);
+                r.push(choice(
+                    ItemId::SongKind(k.kind),
+                    sound_kinds::label(k.kind),
+                    &labels,
+                    places.get(k.kind).index(),
+                    Some(base.get(k.kind).index()),
+                    &tf!(
+                        "{at}. Play: hit them in their lane. Extra 1 or 2: they get their own lane on the edge. Auto: they play by themselves and don't count.",
+                        "{at}。叩く: 元のレーンで叩きます。追加レーン 1・2: 端の追加レーンに出します。自動: 音だけ鳴らし、判定に入れません。"
+                    ),
+                ));
             }
-            let mut ask = table_row(settings::def(settings::ASK_SOUND_KINDS), &c.settings);
-            ask.desc = t(
-                "Choose how to handle special sounds before such a song starts. Songs set to Don't Ask Again skip it. Hit HH twice on the loading screen to choose anyway.",
-                "特殊な音がある曲を始める前に、扱いを選ぶ板を出します。「次から聞かずに始める」にした曲には出しません。どちらでも、読み込みの画面で HH を 2 回叩くと選べます。",
-            )
-            .to_owned();
-            if info.song_quiet && c.settings.flag(settings::ASK_SOUND_KINDS) {
-                ask.desc += t(
-                    "\nThis song is set to start without asking.",
-                    "\nこの曲は聞かずに始めます。",
-                );
+            // 聞かない設定なら、この曲だけ聞かない行は意味が無いので出さない
+            if c.settings.flag(settings::ASK_SOUND_KINDS) {
+                r.push(toggle(
+                    ItemId::SongQuiet,
+                    crate::kind_board::dont_ask_name(),
+                    info.song_quiet,
+                    false,
+                    crate::kind_board::dont_ask_desc(),
+                ));
             }
-            r.push(ask);
         }
         Page::Cat(Cat::Input) => {
             let assigned = PADS.iter().filter(|l| info.lanes.contains_key(l)).count();
@@ -5289,6 +5294,7 @@ mod tests {
             config,
             song_kinds: &[],
             song_places: None,
+            song_base: None,
             song_quiet: false,
             song_mixed: false,
             kinds: BTreeMap::new(),
@@ -5910,7 +5916,7 @@ mod tests {
         assert_eq!(list[i - 1].id, Some(ItemId::SongRecords));
         assert_eq!(list[i].name, "この曲の特殊な音");
         assert_eq!(list[i].value, "チャイナ 叩く・クラップ 自動");
-        // 開くと、この曲にある種類と「曲を始める前に聞く」
+        // 開くと、この曲にある種類と「この曲は次から聞かずに始める」（どれもこの曲の行。全部の曲の設定の行は無い）
         let mut v = ConfigView::panel(Page::Quick);
         *v.cursor_mut() = i;
         v.input(ConfigInput::Decide, &list);
@@ -5919,9 +5925,9 @@ mod tests {
         assert_eq!(
             ids(&page),
             [
-                ItemId::Table("sound_china"),
-                ItemId::Table("sound_clap"),
-                ItemId::Table(settings::ASK_SOUND_KINDS),
+                ItemId::SongKind(SoundKind::China),
+                ItemId::SongKind(SoundKind::Clap),
+                ItemId::SongQuiet,
             ]
         );
         assert!(
@@ -5930,32 +5936,41 @@ mod tests {
                 .starts_with("CY・LC に 48 個。叩く: 元のレーン")
         );
         assert_eq!(page[1].value, "自動");
-        // この曲だけの扱いを使う曲は、行の説明でそう知らせる（行は全部の曲の設定のまま）
+        // この曲だけの扱いを使う曲は、行の値がその扱い。既定は設定と譜面のままの扱い
         let mut own = c.settings.kind_places();
         own.set(SoundKind::China, crate::sound_kinds::KindPlace::Lane(0));
         let with_own = ConfigInfo {
             song: true,
             song_kinds: &kinds,
             song_places: Some(own),
+            song_base: Some(c.settings.kind_places()),
             ..info(&c)
         };
         let list = rows(Page::Quick, &with_own);
         let i = find(&list, ItemId::SongSounds);
         assert_eq!(list[i].value, "チャイナ 追加レーン 1・クラップ 自動");
         let page = rows(Page::SongSounds, &with_own);
-        assert!(page[0].desc.contains("曲ごとの扱い（追加レーン 1）"));
-        // 「次から聞かずに始める」にした曲は、聞く行の説明でそう知らせる
-        let ask_desc = |quiet: bool| {
+        assert_eq!(page[0].value, "追加レーン 1");
+        assert_eq!(page[0].default_label().as_deref(), Some("叩く"));
+        // 「次から聞かずに始める」は、この曲の値。全部の曲で聞かない設定なら行を出さない
+        let quiet = |quiet: bool, ask: bool| {
+            let mut c = c.clone();
+            c.settings
+                .set_raw(settings::ASK_SOUND_KINDS, i64::from(ask));
             let i = ConfigInfo {
                 song: true,
                 song_kinds: &kinds,
                 song_quiet: quiet,
                 ..info(&c)
             };
-            rows(Page::SongSounds, &i).last().unwrap().desc.clone()
+            rows(Page::SongSounds, &i)
+                .iter()
+                .find(|r| r.id == Some(ItemId::SongQuiet))
+                .map(|r| r.value.clone())
         };
-        assert!(ask_desc(true).ends_with("この曲は聞かずに始めます。"));
-        assert!(!ask_desc(false).contains("この曲は聞かずに"));
+        assert_eq!(quiet(true, true).as_deref(), Some("ON"));
+        assert_eq!(quiet(false, true).as_deref(), Some("OFF"));
+        assert_eq!(quiet(true, false), None);
         assert_eq!(
             page_title(Page::SongSounds, &with_kinds),
             "この曲の特殊な音"
