@@ -149,6 +149,8 @@ impl RecordedRules {
         // 追加レーンは遊んだときの並び（譜面の追加レーンも、遊んだときに使っていればここに入っている）
         rules.extra_lanes = self.extra_lanes;
         rules.chart_extra_lanes = false;
+        // 遊んだときの追加レーンのまま（今の設定で使っていなくても出す）
+        rules.extra_lane_count = dtx::EXTRA_LANES;
         rules.retake = self.retake;
         rules.metronome = false;
     }

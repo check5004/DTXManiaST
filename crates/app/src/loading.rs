@@ -65,6 +65,8 @@ pub struct KindAsk {
     pub use_chart: bool,
     /// 特殊な音の音符の見た目（選ぶ欄に音符の絵を出す）
     pub look: KindLook,
+    /// 使う追加レーンの数（設定の「追加レーン」）
+    pub lanes: usize,
 }
 
 /// 読み込みの画面
@@ -178,9 +180,10 @@ impl Loading {
             }
         };
         if let Some(k) = &self.ask {
-            self.places = sound_kinds::song_places(k.global, &k.song, chart, k.use_chart);
-            self.base = sound_kinds::song_places(k.global, &[], chart, k.use_chart);
-            self.chart_lanes = k.use_chart && chart.is_some_and(|c| !c.is_empty());
+            self.places = sound_kinds::song_places(k.global, &k.song, chart, k.use_chart, k.lanes);
+            self.base = sound_kinds::song_places(k.global, &[], chart, k.use_chart, k.lanes);
+            // 追加レーンを使わなければ、譜面の追加レーンも使わない
+            self.chart_lanes = k.use_chart && k.lanes > 0 && chart.is_some_and(|c| !c.is_empty());
         }
         self.kinds = if ask && !counts.is_empty() {
             Kinds::Asking(KindBoard::new(counts, self.board_start(), self.look))
@@ -195,6 +198,7 @@ impl Loading {
             places: self.places,
             chart_lanes: self.chart_lanes,
             dont_ask: self.dont_ask,
+            lanes: self.ask.as_ref().map_or(0, |k| k.lanes),
         }
     }
 
@@ -614,6 +618,7 @@ mod tests {
                 song: Vec::new(),
                 use_chart: true,
                 look: KindLook::Both,
+                lanes: 2,
             };
             let mut l = Loading::new(&path, "", Duration::ZERO, job, Some(kinds));
             counted(&mut l);
@@ -690,6 +695,7 @@ mod tests {
             song: Vec::new(),
             use_chart: true,
             look: KindLook::Both,
+            lanes: 2,
         };
         let mut l = Loading::new(&path, "", Duration::ZERO, job, Some(kinds));
         counted(&mut l);

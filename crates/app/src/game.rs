@@ -161,6 +161,9 @@ pub struct Rules {
     pub extra_lanes: ExtraLanes,
     /// 譜面が追加レーンを決めていれば（`#EXLANE1`・`#EXLANE2`）、`extra_lanes` の代わりにそれを使う
     pub chart_extra_lanes: bool,
+    /// 使う追加レーンの数（設定の「追加レーン」。0 なら使わない）。譜面が決めた追加レーンも、これより後のものは
+    /// 元のレーンに出す
+    pub extra_lane_count: usize,
     /// 判定の幅（ペダル以外）
     pub windows: HitWindows,
     /// バスドラム・左ペダル・左バスドラムの判定の幅
@@ -467,15 +470,21 @@ pub struct BlindView {
 }
 
 /// この曲で特殊な音の追加レーンに出す種類。譜面が決めた追加レーン `chart` があればそれ、無ければ `base`。
-/// 自動で鳴らす種類 `auto` は出さない
+/// 自動で鳴らす種類 `auto` は出さない。使う追加レーンは `lanes` 本まで（それより後は元のレーン）
 pub fn song_extra_lanes(
     base: ExtraLanes,
     chart: Option<ExtraLanes>,
     auto: &[SoundKind],
+    lanes: usize,
 ) -> ExtraLanes {
     let mut out = chart.unwrap_or(base);
     for &k in auto {
         out.set(k, None);
+    }
+    for (i, set) in out.0.iter_mut().enumerate() {
+        if i >= lanes {
+            *set = KindSet::EMPTY;
+        }
     }
     out
 }
@@ -896,6 +905,7 @@ impl Play {
                 rules.extra_lanes,
                 chart_extra_lanes.filter(|_| rules.chart_extra_lanes),
                 &rules.auto_kinds,
+                rules.extra_lane_count,
             )
         };
         // 普通の演奏は、曲を始める前に特殊な音の扱いを選び直せるよう、分ける前の音符を取っておく
@@ -2610,7 +2620,7 @@ impl Play {
     /// 追加レーンに出す。鳴らし始める前（[`Self::begin`] の前）に呼ぶ
     pub fn set_kind_places(&mut self, auto: &[SoundKind], extra: ExtraLanes) {
         self.set_auto_kinds(auto);
-        self.extra_lanes = song_extra_lanes(extra, None, auto);
+        self.extra_lanes = song_extra_lanes(extra, None, auto, dtx::EXTRA_LANES);
     }
 
     /// 特殊な音のうち `wanted` の種類を自動で鳴らし、ほかは叩くようにし直す（読み込みの画面で選んだとき）。
@@ -3783,6 +3793,7 @@ mod tests {
             auto_kinds: vec![Clap],
             extra_lanes: base,
             chart_extra_lanes: true,
+            extra_lane_count: 2,
             ..Rules::default()
         };
         let mut p = Play::load(&path, 0.0, false, &rules).unwrap();
@@ -3796,7 +3807,33 @@ mod tests {
             },
         )
         .unwrap();
+        // 追加レーンを 1 本だけ使うなら、譜面が 2 本目に出す音は元のレーン。使わないなら譜面の追加レーンも使わない
+        let one = Play::load(
+            &path,
+            0.0,
+            false,
+            &Rules {
+                extra_lane_count: 1,
+                ..rules.clone()
+            },
+        )
+        .unwrap();
+        let off = Play::load(
+            &path,
+            0.0,
+            false,
+            &Rules {
+                extra_lane_count: 0,
+                ..rules.clone()
+            },
+        )
+        .unwrap();
         std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            [Splash, Cowbell].map(|k| one.extra_lanes.lane_of(k)),
+            [Some(0), None]
+        );
+        assert!(off.extra_lanes.is_empty());
         // 譜面の追加レーンを使う（自動にしたクラップは追加レーンに出さない）
         assert_eq!(p.chart_extra_lanes.map(|c| c.lane_of(Clap)), Some(Some(0)));
         assert_eq!(

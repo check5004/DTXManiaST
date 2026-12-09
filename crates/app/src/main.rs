@@ -1836,6 +1836,7 @@ impl App {
                 look: kind_look::KindLook::from_choice(
                     self.config.settings.choice(settings::SPECIAL_NOTES),
                 ),
+                lanes: self.config.settings.extra_lane_count(),
             }
         });
         let label = self.songs.chart_label(&path);
@@ -1892,8 +1893,9 @@ impl App {
             drum_mix::with_song(&rules.auto_mix.faders, &self.history.song_mix(path));
         let song = self.history.song_sound_kinds(path);
         if !song.is_empty() {
+            let v = &self.config.settings;
             let places =
-                sound_kinds::song_places(self.config.settings.kind_places(), &song, None, false);
+                sound_kinds::song_places(v.kind_places(), &song, None, false, v.extra_lane_count());
             rules.auto_kinds = places.auto_kinds();
             rules.extra_lanes = places.extra_lanes();
             rules.chart_extra_lanes = false;
@@ -1913,6 +1915,7 @@ impl App {
             &self.history.song_sound_kinds(path),
             chart,
             v.flag(settings::CHART_EXTRA_LANES),
+            v.extra_lane_count(),
         )
     }
 
@@ -1929,6 +1932,7 @@ impl App {
             auto_kinds: v.auto_kinds(),
             extra_lanes: v.kind_places().extra_lanes(),
             chart_extra_lanes: v.flag(settings::CHART_EXTRA_LANES),
+            extra_lane_count: v.extra_lane_count(),
             windows: v.hit_windows(false),
             pedal_windows: v.hit_windows(true),
             tight: v.flag(settings::TIGHT),
@@ -2137,7 +2141,8 @@ impl App {
             let chosen = l.chosen.take();
             let places = match chosen {
                 Some(c) => {
-                    sound_kinds::song_places(self.config.settings.kind_places(), &c, None, false)
+                    let v = &self.config.settings;
+                    sound_kinds::song_places(v.kind_places(), &c, None, false, v.extra_lane_count())
                 }
                 None => self.song_kind_places(&p.path, p.chart_extra_lanes),
             };
@@ -3722,7 +3727,14 @@ impl App {
             }
             ItemId::SongKit => self.set_song_kit(v),
             ItemId::Table(key) => {
-                self.config.settings.set_raw(key, v);
+                // 特殊な音の扱いの選択肢は、使う追加レーンだけ（[`config_view`] の kind_row）
+                match settings::SOUND_KIND_KEYS.iter().position(|&k| k == key) {
+                    Some(i) => self
+                        .config
+                        .settings
+                        .set_kind_choice(dtx::SoundKind::ALL[i], v.max(0) as usize),
+                    None => self.config.settings.set_raw(key, v),
+                }
                 if settings::VOLUMES.contains(&key)
                     || [settings::HIT_DYNAMICS, settings::CHART_DYNAMICS].contains(&key)
                 {
