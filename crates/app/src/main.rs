@@ -553,8 +553,6 @@ struct App {
     song_kinds: Vec<sound_kinds::KindCount>,
     /// 選んでいる曲の特殊な音の扱いが、全部の曲の設定と違えば（この曲だけの扱いか、譜面の追加レーン）その扱い
     song_places: Option<sound_kinds::KindPlaces>,
-    /// 簡易設定を開いたとき選んでいた譜面に、シンバルのチョークがある
-    song_chokes: bool,
     /// 前のフレームで、拾ったチョークを確かめる画面を開いていた（閉じずに画面が変わったら試聴の音を止める）
     reviewing_chokes: bool,
     /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている
@@ -902,7 +900,6 @@ impl App {
             last_hh_us: None,
             song_kinds: Vec::new(),
             song_places: None,
-            song_chokes: false,
             reviewing_chokes: false,
             song_quiet: false,
             song_mixed: false,
@@ -3294,7 +3291,6 @@ impl App {
         info.song = self.songs.selected_chart().is_some();
         info.song_kinds = &self.song_kinds;
         info.song_places = self.song_places;
-        info.song_chokes = self.song_chokes;
         info.song_quiet = self.song_quiet;
         info.song_mixed = self.song_mixed;
         info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -3420,10 +3416,6 @@ impl App {
             let places = self.song_kind_places(p, lanes);
             (places != self.config.settings.kind_places()).then_some(places)
         });
-        self.song_chokes = chart
-            .as_deref()
-            .and_then(|p| std::fs::read(p).ok())
-            .is_some_and(|b| dtx::load(&b).has_chokes());
         self.song_quiet = chart
             .as_deref()
             .is_some_and(|p| self.history.song_sound_kinds_quiet(p));
@@ -3990,16 +3982,37 @@ impl App {
                 );
             }
             ItemId::ApplyAdvice => {
-                if let Some(a) = self.timing.as_ref().map(|t| t.advice)
-                    && a.changes()
+                // 設定の画面はどの曲のことか出ないので、入力の補正（全体）だけ変える（行もそう出している）
+                let settings_screen = matches!(self.screen, Screen::Config(..));
+                if let Some(a) = self.timing.as_ref().map(|t| {
+                    if settings_screen {
+                        config_view::global_only(&t.advice)
+                    } else {
+                        t.advice
+                    }
+                }) && a.changes()
                 {
-                    self.apply_advice(&a);
-                    self.config_toast(tf!(
-                        "Applied the suggested offset (global {:+} ms, this song {:+} ms)",
-                        "おすすめの補正にしました（全体 {:+} ms、この曲 {:+} ms）",
-                        a.global_ms,
-                        a.song_ms
-                    ));
+                    if a.song_ms == a.song_now {
+                        // この曲の補正は丸めずにそのまま
+                        let song = self.timing.as_ref().map_or(0.0, |t| t.offset_ms);
+                        self.set_offsets(a.global_ms as f64, song);
+                    } else {
+                        self.apply_advice(&a);
+                    }
+                    self.config_toast(if a.song_ms == a.song_now {
+                        tf!(
+                            "Set the global input offset to the suggested {:+} ms",
+                            "入力の補正（全体）をおすすめの {:+} ms にしました",
+                            a.global_ms
+                        )
+                    } else {
+                        tf!(
+                            "Applied the suggested offset (global {:+} ms, this song {:+} ms)",
+                            "おすすめの補正にしました（全体 {:+} ms、この曲 {:+} ms）",
+                            a.global_ms,
+                            a.song_ms
+                        )
+                    });
                 }
             }
             ItemId::ImportSource(i) => {
@@ -4350,9 +4363,10 @@ impl App {
                 play.input_offset_ms += d;
                 self.config.input_offset_ms = play.input_offset_ms;
                 self.config.save();
+                // 全部の曲の補正（設定の「入力の補正（全体）」）。この曲の補正とは別
                 tf!(
-                    "Input offset {:+.0} ms",
-                    "入力の補正 {:+.0}ms",
+                    "Input offset (global) {:+.0} ms",
+                    "入力の補正（全体） {:+.0} ms",
                     play.input_offset_ms
                 )
             }
@@ -5876,7 +5890,6 @@ impl App {
                     info.song = self.songs.selected_chart().is_some();
                     info.song_kinds = &self.song_kinds;
                     info.song_places = self.song_places;
-                    info.song_chokes = self.song_chokes;
                     info.song_quiet = self.song_quiet;
                     info.song_mixed = self.song_mixed;
                     info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -6050,7 +6063,6 @@ fn config_info<'a>(
         check: None,
         song_kinds: &[],
         song_places: None,
-        song_chokes: false,
         song_quiet: false,
         song_mixed: false,
     }

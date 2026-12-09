@@ -131,8 +131,8 @@ impl Cat {
     pub fn desc(self) -> &'static str {
         match self {
             Cat::Fav => t(
-                "The settings you change most. Same list as the Quick Settings you open by hitting RD on song select.",
-                "よく変える項目です。選曲で RD を叩いて開く簡易設定と同じ並びです。",
+                "The settings you change most. Same list as All Songs in the Quick Settings you open by hitting RD on song select.",
+                "よく変える項目です。選曲で RD を叩いて開く簡易設定の「全部の曲」と同じ並びです。",
             ),
             Cat::Display => t(
                 "Display mode, performance, and background video.",
@@ -1150,8 +1150,6 @@ pub struct ConfigInfo<'a> {
     pub song_kinds: &'a [KindCount],
     /// 選んでいる曲の特殊な音の扱いが全部の曲の設定と違えば、その扱い（この曲だけの扱いか、譜面の追加レーン）
     pub song_places: Option<crate::sound_kinds::KindPlaces>,
-    /// 選んでいる譜面にシンバルのチョークがある（簡易設定だけ）
-    pub song_chokes: bool,
     /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている（読み込みの画面の板で決めたもの）
     pub song_quiet: bool,
     /// 選んでいる曲のドラムの音のバランスを、この曲だけ変えている
@@ -1245,15 +1243,43 @@ pub struct TimingInfo {
     pub advice: engine::lag::Advice,
 }
 
-/// 入力の補正（全体）の行のうしろに、この曲の補正とおすすめの行を足し、全体のおすすめを説明に書く
-fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
+/// 簡易設定の、この曲の項目の見出し
+fn this_song_heading() -> &'static str {
+    t("This Song", "この曲")
+}
+
+/// 簡易設定の、全部の曲の項目（よく使う設定）の見出し
+fn all_songs_heading() -> &'static str {
+    t("All Songs", "全部の曲")
+}
+
+/// おすすめのうち、入力の補正（全体）だけ（この曲の補正は今のまま）。
+/// 設定の画面はどの曲のことか出ないので、この曲の補正は変えない
+pub fn global_only(a: &engine::lag::Advice) -> engine::lag::Advice {
+    engine::lag::Advice {
+        song_ms: a.song_now,
+        ..*a
+    }
+}
+
+/// 入力の補正（全体）の行の説明に全体のおすすめを書き、この曲の補正とおすすめの行を足す。
+/// 簡易設定では、この曲の補正はこの曲の組の終わりに置き、おすすめは全体も変えるなら入力の補正（全体）の
+/// うしろ、この曲だけならこの曲の補正のうしろに置く（この曲の見出しの下で全部の曲が変わらないように）。
+/// 一時停止では入力の補正（全体）のうしろに続けて置く。設定の画面（`Page::Cat`）は全部の曲の設定だけなので、
+/// この曲の補正は出さず、おすすめも全体だけにする
+fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64, page: Page) {
     let Some(i) = rows
         .iter()
         .position(|r| r.id == Some(ItemId::Value(Setting::InputAdjust)))
     else {
         return;
     };
-    let a = &t.advice;
+    let settings_screen = matches!(page, Page::Cat(_));
+    let a = &if settings_screen {
+        global_only(&t.advice)
+    } else {
+        t.advice
+    };
     if let Some((_, n)) = a.global {
         let songs = count(n, "song", "songs", "曲");
         rows[i].desc.push_str(&if a.global_ms != a.global_now {
@@ -1269,8 +1295,7 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
             )
         });
     }
-    let mut add = Vec::new();
-    if let Some(at) = t.song_ms {
+    let song_row = t.song_ms.filter(|_| !settings_screen).map(|at| {
         let r = OFFSET_RANGE as i64;
         let mut desc = tf!(
             "Offset for this song only (shared by all difficulties). It's added to the global offset and only shifts judgment. Now {global_ms:+} + {at:+} = {:+} ms.",
@@ -1291,7 +1316,7 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
             )),
             _ => {}
         }
-        add.push(number(
+        number(
             ItemId::SongOffset,
             i18n::t("Song Offset", "この曲の補正"),
             at,
@@ -1299,22 +1324,55 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
             Some(0),
             Fmt::Ms,
             desc,
-        ));
-    }
-    if let Some(text) = crate::lag_view::advice_text(a) {
-        add.push(Row {
+        )
+    });
+    let global_changes = a.global_ms != a.global_now;
+    let advice_row = crate::lag_view::advice_text(a).map(|text| {
+        let desc = match (global_changes, a.song_ms != a.song_now) {
+            (true, false) => i18n::t(
+                "Sets the global input offset to the median timing of your recent songs.",
+                "入力の補正（全体）を、最近の曲のずれの真ん中の値にします。",
+            ),
+            (false, _) => i18n::t(
+                "Sets this song's offset to the gap between this song's timing and the global offset.",
+                "この曲の補正を、この曲のずれと全体の補正との差にします。",
+            ),
+            (true, true) => i18n::t(
+                "Sets the offsets suggested by your recorded timing. Global uses the median of your recent songs; this song uses the gap between this song's timing and the global value.",
+                "記録したずれから出した値にします。全体は最近の曲のずれの中央値、この曲はこの曲のずれと全体との差です。",
+            ),
+        };
+        Row {
             tone: Tone::Strong,
             ..action(
                 ItemId::ApplyAdvice,
                 i18n::t("Apply Suggestion", "おすすめにする"),
                 text,
-                i18n::t("Sets the offsets suggested by your recorded timing. Global uses the median of your recent songs; this song uses the gap between this song's timing and the global value.", "記録したずれから出した値にします。全体は最近の曲のずれの中央値、この曲はこの曲のずれと全体との差です。")
-                    .to_owned(),
+                desc.to_owned(),
                 None,
             )
-        });
+        }
+    });
+    // 簡易設定でこの曲を選んでいれば、この曲の補正はこの曲の組の終わり（全部の曲の見出しの前）に
+    let song_end = rows
+        .iter()
+        .position(|r| matches!(r.ctl, Ctl::Heading) && r.name == all_songs_heading())
+        .filter(|&end| page == Page::Quick && end < i);
+    match (song_end, song_row) {
+        (Some(end), Some(song_row)) => {
+            // うしろから入れる（前に入れると i がずれる）
+            let mut song = vec![song_row];
+            match advice_row {
+                Some(r) if global_changes => rows.insert(i + 1, r),
+                Some(r) => song.push(r),
+                None => {}
+            }
+            rows.splice(end..end, song);
+        }
+        (_, song_row) => {
+            rows.splice(i + 1..i + 1, song_row.into_iter().chain(advice_row));
+        }
     }
-    rows.splice(i + 1..i + 1, add);
 }
 
 /// この曲の音源のキットの行（項目名と説明はつないでいる機種の名前）。選んでいるあいだは音源もそのキットにする
@@ -1668,9 +1726,11 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
     match page {
         Page::Cat(Cat::Fav) => s.at("").extend(favorites(c)),
         Page::Quick => {
-            let r = s.at("");
+            // この曲の項目と全部の曲の項目は見出しで分ける（曲の画面で全部の曲が変わると気づけないので）。
+            // 曲を選んでいなければ全部の曲の項目だけなので見出しは出さない
             // 区間練習は一番上（ドラムなら RD で開いて CY で決めるだけ）
             if info.song {
+                let r = s.at(this_song_heading());
                 let mut practice = action(
                     ItemId::PracticeSong,
                     t("Practice This Song", "この曲を区間練習"),
@@ -1711,10 +1771,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                         .to_owned(),
                     ));
                 }
-                // チョークを書いてある譜面なら、握るか自動で止めるかをここでも変えられる
-                if info.song_chokes {
-                    r.push(table_row(settings::def(settings::CHOKE), v));
-                }
+                // シンバルのチョークは全部の曲の設定なので、ここには置かない（設定 ＞ パッド ＞ シンバル）
                 if let Some(k) = &info.kit {
                     r.push(kit_row(k));
                 }
@@ -1734,11 +1791,11 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     .to_owned(),
                     None,
                 ));
-                r.push(heading(" "));
+                // この曲の補正とおすすめは、このあと add_timing_rows がこの組の終わりに足す
             }
-            r.extend(favorites(c));
-            r.push(heading(" "));
-            r.push(action(
+            s.at(if info.song { all_songs_heading() } else { "" })
+                .extend(favorites(c));
+            s.at(" ").push(action(
                 ItemId::AllSettings,
                 t("All Settings", "すべての設定へ"),
                 String::new(),
@@ -2411,7 +2468,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             Page::Quick | Page::Pause | Page::Cat(Cat::Fav) | Page::Cat(Cat::Timing)
         )
     {
-        add_timing_rows(&mut out, t, get(Setting::InputAdjust, c));
+        add_timing_rows(&mut out, t, get(Setting::InputAdjust, c), page);
     }
     out
 }
@@ -5232,7 +5289,6 @@ mod tests {
             config,
             song_kinds: &[],
             song_places: None,
-            song_chokes: false,
             song_quiet: false,
             song_mixed: false,
             kinds: BTreeMap::new(),
@@ -5581,17 +5637,58 @@ mod tests {
                 song_now: 0,
             },
         });
-        for page in [Page::Quick, Page::Pause, Page::Cat(Cat::Timing)] {
-            let rows = rows(page, &i);
-            let at = rows
-                .iter()
-                .position(|r| r.id == Some(ItemId::Value(Setting::InputAdjust)))
-                .unwrap();
-            assert_eq!(rows[at + 1].id, Some(ItemId::SongOffset), "{page:?}");
-            assert!(rows[at + 1].desc.contains("+3 + +0 = +3 ms"));
-            assert_eq!(rows[at + 2].id, Some(ItemId::ApplyAdvice));
-            assert_eq!(rows[at + 2].value, "この曲の補正 +0 → +10 ms");
-            assert!(rows[at].desc.contains("今のままでよさそうです"));
+        let pos = |rows: &[Row], id: ItemId| rows.iter().position(|r| r.id == Some(id));
+        // 一時停止: 入力の補正（全体）のうしろに続けて
+        let pause = rows(Page::Pause, &i);
+        let at = pos(&pause, ItemId::Value(Setting::InputAdjust)).unwrap();
+        assert_eq!(pause[at + 1].id, Some(ItemId::SongOffset));
+        assert!(pause[at + 1].desc.contains("+3 + +0 = +3 ms"));
+        assert_eq!(pause[at + 2].id, Some(ItemId::ApplyAdvice));
+        assert_eq!(pause[at + 2].value, "この曲の補正 +0 → +10 ms");
+        assert!(pause[at].desc.contains("今のままでよさそうです"));
+        // 簡易設定: この曲の補正と、この曲だけを変えるおすすめは「この曲」の組の終わり（「全部の曲」の見出しの前）
+        i.song = true;
+        let quick = rows(Page::Quick, &i);
+        assert_eq!(quick[0].name, "この曲");
+        let all = quick.iter().position(|r| r.name == "全部の曲").unwrap();
+        assert_eq!(quick[all - 2].id, Some(ItemId::SongOffset));
+        assert_eq!(quick[all - 1].id, Some(ItemId::ApplyAdvice));
+        let at = pos(&quick, ItemId::Value(Setting::InputAdjust)).unwrap();
+        assert!(at > all);
+        assert_ne!(quick[at + 1].id, Some(ItemId::SongOffset));
+        // 設定の画面は全部の曲の設定だけ（どの曲のことか出ないので、この曲の補正もこの曲だけのおすすめも無い）
+        for page in [Page::Cat(Cat::Fav), Page::Cat(Cat::Timing)] {
+            let list = rows(page, &i);
+            assert!(
+                !list
+                    .iter()
+                    .any(|r| matches!(r.id, Some(ItemId::SongOffset | ItemId::ApplyAdvice))),
+                "{page:?}"
+            );
+        }
+        // 全体も変えるおすすめは、簡易設定では入力の補正（全体）のうしろ。設定の画面では全体の分だけ
+        i.timing = Some(TimingInfo {
+            song_ms: Some(0),
+            advice: engine::lag::Advice {
+                global: Some((12.0, 6)),
+                song: None,
+                global_ms: 12,
+                song_ms: -4,
+                global_now: 3,
+                song_now: 0,
+            },
+        });
+        let quick = rows(Page::Quick, &i);
+        let at = pos(&quick, ItemId::Value(Setting::InputAdjust)).unwrap();
+        assert_eq!(quick[at + 1].id, Some(ItemId::ApplyAdvice));
+        assert_eq!(quick[at + 1].value, "全体 +3 → +12、この曲 +0 → -4 ms");
+        let all = quick.iter().position(|r| r.name == "全部の曲").unwrap();
+        assert_eq!(quick[all - 1].id, Some(ItemId::SongOffset));
+        for page in [Page::Cat(Cat::Fav), Page::Cat(Cat::Timing)] {
+            let list = rows(page, &i);
+            assert!(pos(&list, ItemId::SongOffset).is_none(), "{page:?}");
+            let at = pos(&list, ItemId::ApplyAdvice).unwrap();
+            assert_eq!(list[at].value, "入力の補正（全体 +3 → +12 ms）");
         }
         // 曲を選んでいなければ全体だけ。すすめるものが無ければ行も無い
         i.timing = Some(TimingInfo {
@@ -5805,7 +5902,6 @@ mod tests {
             song: true,
             song_kinds: &kinds,
             song_places: None,
-            song_chokes: false,
             ..info(&c)
         };
         let list = rows(Page::Quick, &with_kinds);
@@ -5841,7 +5937,6 @@ mod tests {
             song: true,
             song_kinds: &kinds,
             song_places: Some(own),
-            song_chokes: false,
             ..info(&c)
         };
         let list = rows(Page::Quick, &with_own);
