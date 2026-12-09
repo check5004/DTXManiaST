@@ -1885,7 +1885,7 @@ impl App {
         }
     }
 
-    /// 譜面 `path` を遊ぶときの判定の決まり。読み込みの画面で「この曲だけ」にした特殊な音の扱いがあればそれにする
+    /// 譜面 `path` を遊ぶときの判定の決まり。読み込みの画面でこの曲に覚えた特殊な音の扱いがあればそれにする
     /// （そのときは譜面が決めた追加レーンより強い）
     fn song_rules(&self, path: &std::path::Path) -> Rules {
         let mut rules = self.rules();
@@ -4811,7 +4811,8 @@ impl App {
         }
     }
 
-    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いを、この曲（難易度すべて）か全部の曲の設定に残す
+    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いをこの曲（難易度すべて）に覚える。
+    /// 全部の曲の扱いは設定の画面で変える
     fn board_input(&mut self, input: BoardInput) {
         let Screen::Loading(l) = &mut self.screen else {
             return;
@@ -4822,23 +4823,15 @@ impl App {
             Some(BoardResult::Start(choice)) => {
                 self.sfx.play(Se::Decide);
                 let path = l.path().to_owned();
+                let base = l.base_places();
                 let charts = self.songs.song_charts(&path);
-                // 「この曲だけ」なら曲の記録に（ほかの難易度で選んだ種類は残す）、そうでなければ
-                // 全部の曲の設定に残す（曲だけの扱いは消す）
+                // 設定のままの種類は覚えない（あとで設定を変えたらこの曲にも効く）。ほかの難易度で選んだ種類は残す
                 for chart in &charts {
-                    let kinds = if choice.this_song {
-                        let old = self.history.song_sound_kinds(chart);
-                        sound_kinds::merge_song_places(&old, &choice.kinds)
-                    } else {
-                        Vec::new()
-                    };
-                    self.history.set_song_sound_kinds(chart, &kinds);
-                }
-                if !choice.this_song {
-                    for &(kind, place) in &choice.kinds {
-                        self.config.settings.set_kind_place(kind, place);
+                    let old = self.history.song_sound_kinds(chart);
+                    let kinds = sound_kinds::song_places_to_keep(&old, &choice.kinds, base);
+                    if kinds != old {
+                        self.history.set_song_sound_kinds(chart, &kinds);
                     }
-                    self.config.save();
                 }
                 // 「この曲は次から聞かずに」はこの曲だけ（決めていない曲は今までどおり聞く）
                 if let Some(quiet) = choice.dont_ask {

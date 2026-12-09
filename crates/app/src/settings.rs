@@ -2231,7 +2231,7 @@ impl Values {
         KindPlace::from_index(self.choice(sound_kind_key(kind)))
     }
 
-    /// 特殊な音の種類 `kind` の扱いを決める
+    /// 特殊な音の種類 `kind` の扱いを決める（画面からは設定の表の行で変える。[`Values::set_kind_choice`]）
     pub fn set_kind_place(&mut self, kind: SoundKind, place: KindPlace) {
         self.set_raw(sound_kind_key(kind), place.index() as i64);
     }

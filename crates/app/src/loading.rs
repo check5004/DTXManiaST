@@ -92,8 +92,8 @@ pub struct Loading {
     ask: Option<KindAsk>,
     /// この曲で使う特殊な音の扱い（1 行に出す。板で選んだら変わる）
     places: KindPlaces,
-    /// 板の「この曲だけ」（板で選んだら変わる）
-    this_song: bool,
+    /// この曲の記録が無いときの扱い（全部の曲の設定と譜面の追加レーン）。板で選んだ扱いのうち、これと違うものだけを曲に覚える
+    base: KindPlaces,
     /// 板の「この曲は次から聞かずに」（板で選んだら変わる。全体の設定で聞かないなら None）
     dont_ask: Option<bool>,
     /// 譜面が追加レーンを決めている
@@ -144,7 +144,7 @@ impl Loading {
             kinds: state,
             ask: kinds,
             places,
-            this_song: false,
+            base: places,
             dont_ask,
             chart_lanes: false,
             chosen: None,
@@ -155,6 +155,11 @@ impl Loading {
     /// 譜面
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// この曲の記録が無いときの扱い（全部の曲の設定と譜面の追加レーン）
+    pub fn base_places(&self) -> KindPlaces {
+        self.base
     }
 
     /// 特殊な音を数え終えていれば、この曲の扱いを決めて、板か 1 行にする
@@ -176,10 +181,9 @@ impl Loading {
         };
         if let Some(k) = &self.ask {
             self.places = sound_kinds::song_places(k.global, &k.song, chart, k.use_chart, k.lanes);
+            self.base = sound_kinds::song_places(k.global, &[], chart, k.use_chart, k.lanes);
             // 追加レーンを使わなければ、譜面の追加レーンも使わない
             self.chart_lanes = k.use_chart && k.lanes > 0 && chart.is_some_and(|c| !c.is_empty());
-            // この曲だけの扱いがあるか、譜面が追加レーンを決めていれば「この曲だけ」で始める
-            self.this_song = !k.song.is_empty() || self.chart_lanes;
         }
         self.kinds = if ask && !counts.is_empty() {
             Kinds::Asking(KindBoard::new(counts, self.board_start(), self.look))
@@ -192,7 +196,6 @@ impl Loading {
     fn board_start(&self) -> BoardStart {
         BoardStart {
             places: self.places,
-            this_song: self.this_song,
             chart_lanes: self.chart_lanes,
             dont_ask: self.dont_ask,
             lanes: self.ask.as_ref().map_or(0, |k| k.lanes),
@@ -214,7 +217,6 @@ impl Loading {
             for &(k, p) in &choice.kinds {
                 self.places.set(k, p);
             }
-            self.this_song = choice.this_song;
             self.dont_ask = choice.dont_ask;
             self.chosen = Some(choice.kinds.clone());
             let counts = board.counts().to_vec();
@@ -640,7 +642,6 @@ mod tests {
                     (SoundKind::China, KindPlace::Play),
                     (SoundKind::Clap, KindPlace::Auto)
                 ],
-                this_song: false,
                 dont_ask: Some(false),
             }))
         );

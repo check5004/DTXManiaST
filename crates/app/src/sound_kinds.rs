@@ -136,18 +136,21 @@ pub fn song_places(
     out.within(lanes)
 }
 
-/// 曲の記録に残っている扱い `old` に、選んだ扱い `chosen` を重ねる（同じ種類は `chosen`、ほかは `old` のまま）。
-/// 難易度ごとに種類が違っても、ほかの難易度で選んだ扱いを消さないように
-pub fn merge_song_places(
+/// 曲の記録に残す扱い。読み込みの画面で選んだ扱い `chosen` のうち、曲の記録が無いときの扱い `base`
+/// （全部の曲の設定と譜面の追加レーン）と違う種類だけを、記録に残っている扱い `old` に重ねる。
+/// 同じにした種類は記録から外す（あとで設定を変えたら、その曲にも効くように）。`chosen` に無い種類は
+/// `old` のまま（難易度ごとに種類が違っても、ほかの難易度で選んだ扱いを消さないように）
+pub fn song_places_to_keep(
     old: &[(SoundKind, KindPlace)],
     chosen: &[(SoundKind, KindPlace)],
+    base: KindPlaces,
 ) -> Vec<(SoundKind, KindPlace)> {
     let mut out: Vec<_> = old
         .iter()
         .copied()
         .filter(|(k, _)| !chosen.iter().any(|(c, _)| c == k))
         .collect();
-    out.extend_from_slice(chosen);
+    out.extend(chosen.iter().copied().filter(|&(k, p)| base.get(k) != p));
     out.sort_by_key(|&(k, _)| kind_index(k));
     out
 }
@@ -474,11 +477,29 @@ mod tests {
         // MASTER にだけチャイナがあり、BASIC でスプラッシュを選び直した
         let old = vec![(Splash, KindPlace::Lane(0)), (China, KindPlace::Lane(1))];
         let chosen = vec![(Splash, KindPlace::Auto)];
+        let base = KindPlaces::default();
         assert_eq!(
-            merge_song_places(&old, &chosen),
+            song_places_to_keep(&old, &chosen, base),
             vec![(Splash, KindPlace::Auto), (China, KindPlace::Lane(1))]
         );
-        assert_eq!(merge_song_places(&[], &chosen), chosen);
+        assert_eq!(song_places_to_keep(&[], &chosen, base), chosen);
+    }
+
+    #[test]
+    fn only_choices_that_differ_from_the_settings_are_kept() {
+        use SoundKind::*;
+        let mut base = KindPlaces::default();
+        base.set(Clap, KindPlace::Auto);
+        // 設定のままにした種類は覚えない（前に覚えていた扱いも外す）
+        let old = vec![(China, KindPlace::Lane(0)), (Clap, KindPlace::Play)];
+        let chosen = vec![(China, KindPlace::Play), (Clap, KindPlace::Auto)];
+        assert_eq!(song_places_to_keep(&old, &chosen, base), vec![]);
+        // 違うものだけ覚える
+        let chosen = vec![(China, KindPlace::Lane(1)), (Clap, KindPlace::Auto)];
+        assert_eq!(
+            song_places_to_keep(&[], &chosen, base),
+            vec![(China, KindPlace::Lane(1))]
+        );
     }
 
     #[test]
