@@ -363,7 +363,7 @@ pub struct NoteMapping {
     /// 追加のパッド 1 枚に、スプラッシュもカウベルもまとめて割り当てられる
     pub kinds: KindSet,
     /// 特殊な音の追加レーン（0 が 1 本目）のパッドとして割り当てた（[`Target::Extra`]）。
-    /// 叩くと、その曲でそのレーンに出している種類の音符を取る
+    /// 叩くと、その曲でそのレーンに出している種類の音符を取る。`kinds` と一緒に持てる（どちらの音符も取る）
     pub extra: Option<u8>,
 }
 
@@ -578,39 +578,39 @@ impl MidiProfile {
     }
 
     /// ノートを、ドラムのレーンに無い音の種類のパッドにする（スプラッシュに使う追加のシンバルなど）。
-    /// 前の割り当て（レーンもほかの種類も）は消す。叩くと、`kinds` の種類の音符だけをどのレーンでも取る。
-    /// `kinds` が空なら割り当てを外す
+    /// レーンの割り当てとほかの種類は消す。追加レーンの割り当て（[`MidiProfile::apply_extra`]）は残す。
+    /// 叩くと、`kinds` の種類の音符だけをどのレーンでも取る。`kinds` が空なら種類の割り当てを外す
     pub fn apply_kinds(&mut self, note: u8, kinds: KindSet) {
-        if kinds.is_empty() {
+        let extra = self.notes.get(&note).and_then(|m| m.extra);
+        if kinds.is_empty() && extra.is_none() {
             self.unassign([note]);
             return;
         }
-        self.notes.insert(
-            note,
-            NoteMapping {
-                pad: Pad::Aux,
-                articulation: Articulation::Head,
-                hh_open: false,
-                hh_half: false,
-                kinds,
-                extra: None,
-            },
-        );
+        self.notes.insert(note, Self::special(kinds, extra));
     }
 
-    /// ノートを、特殊な音の追加レーン `lane`（0 が 1 本目）のパッドにする。前の割り当ては消す
+    /// ノートを、特殊な音の追加レーン `lane`（0 が 1 本目）のパッドにする。レーンの割り当ては消す。
+    /// 特殊な音の種類の割り当て（[`MidiProfile::apply_kinds`]）は残す（1 枚のパッドで、種類も追加レーンも取る）
     pub fn apply_extra(&mut self, note: u8, lane: u8) {
-        self.notes.insert(
-            note,
-            NoteMapping {
-                pad: Pad::Aux,
-                articulation: Articulation::Head,
-                hh_open: false,
-                hh_half: false,
-                kinds: KindSet::EMPTY,
-                extra: Some(lane),
-            },
-        );
+        let kinds = self.note_kinds(note);
+        self.notes.insert(note, Self::special(kinds, Some(lane)));
+    }
+
+    /// 特殊な音（種類・追加レーン）のパッドの割り当て
+    fn special(kinds: KindSet, extra: Option<u8>) -> NoteMapping {
+        NoteMapping {
+            pad: Pad::Aux,
+            articulation: Articulation::Head,
+            hh_open: false,
+            hh_half: false,
+            kinds,
+            extra,
+        }
+    }
+
+    /// ノートを割り当てた追加レーン（0 が 1 本目。追加レーンのパッドでなければ `None`）
+    pub fn note_extra(&self, note: u8) -> Option<u8> {
+        self.notes.get(&note).and_then(|m| m.extra)
     }
 
     /// 追加レーン `lane` のパッドにしたノート番号（設定の画面に出す）
@@ -640,7 +640,8 @@ impl MidiProfile {
         }
     }
 
-    /// ノートの割り当て先（レーンか、スプラッシュなどの特殊な音）。割り当てが無ければ `None`
+    /// ノートの割り当て先（レーンか、スプラッシュなどの特殊な音）。割り当てが無ければ `None`。
+    /// 特殊な音の種類と追加レーンの両方を割り当てたノートは種類（追加レーンは [`MidiProfile::note_extra`]）
     pub fn note_target(&self, note: u8) -> Option<Target> {
         let kinds = self.note_kinds(note);
         if !kinds.is_empty() {
@@ -1441,6 +1442,45 @@ mod tests {
         assert_eq!(p.note_kinds(55), KindSet::one(China));
         p.apply_kinds(55, KindSet::EMPTY);
         assert_eq!(p.note_target(55), None);
+    }
+
+    #[test]
+    fn one_pad_can_take_kinds_and_an_extra_lane() {
+        // 特殊な音と追加レーンは排他でない（1 枚の追加シンバルで両方）
+        use SoundKind::*;
+        let both: KindSet = [Splash, China].into_iter().collect();
+        let mut p = MidiProfile::general_midi();
+        p.apply_overrides(&[
+            (55, Target::from_name("splash+china")),
+            (55, Target::from_name("extra1")),
+        ]);
+        assert_eq!(p.note_kinds(55), both);
+        assert_eq!(p.note_extra(55), Some(0));
+        assert_eq!(p.extra_notes(0), vec![55]);
+        assert_eq!(p.note_lane(55), None);
+        // 逆の順でも同じ
+        let mut q = MidiProfile::general_midi();
+        q.apply_overrides(&[
+            (55, Target::from_name("extra1")),
+            (55, Target::from_name("splash+china")),
+        ]);
+        assert_eq!((q.note_kinds(55), q.note_extra(55)), (both, Some(0)));
+        // 叩くと種類と追加レーンの両方が届く
+        let Some(InputEvent::Hit {
+            lane, kinds, extra, ..
+        }) = Normalizer::new(p.clone()).feed(on(55, 100), 0)
+        else {
+            panic!()
+        };
+        assert_eq!((lane, kinds, extra), (None, both, Some(0)));
+        // 種類だけ外しても追加レーンは残る
+        p.apply_kinds(55, KindSet::EMPTY);
+        assert_eq!(p.note_target(55), Some(Target::Extra(0)));
+        // レーンに割り当てると両方外れる
+        p.apply_kinds(55, both);
+        p.apply_overrides(&[(55, Some(Target::Lane(DrumLane::CY)))]);
+        assert_eq!(p.note_lane(55), Some(DrumLane::CY));
+        assert_eq!((p.note_kinds(55), p.note_extra(55)), (KindSet::EMPTY, None));
     }
 
     #[test]
