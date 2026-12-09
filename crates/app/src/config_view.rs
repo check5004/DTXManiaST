@@ -1771,8 +1771,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                             &info.song_places.unwrap_or_else(|| c.settings.kind_places()),
                         ),
                         t(
-                            "Choose whether to play this song's splash, china and similar sounds in their lane or in an extra lane, or let sounds like clap play automatically.\nIt's kept for this song (every difficulty). For other songs, see Settings > Auto & Grouping > Special Sounds.",
-                            "この曲のスプラッシュ・チャイナなどを元のレーンか追加レーンで叩くか、クラップなどを自動で鳴らすかを選びます。\nこの曲（どの難易度も）に覚えます。ほかの曲は 設定 ＞ 自動・叩き分け ＞ 特殊な音 で。",
+                            "How this song (every difficulty) handles splash, china, clap and similar sounds. For other songs, use Settings > Auto & Grouping > Special Sounds.",
+                            "この曲（どの難易度も）のスプラッシュ・チャイナ・クラップなどの扱いです。ほかの曲は 設定 ＞ 自動・叩き分け ＞ 特殊な音 で変えます。",
                         )
                         .to_owned(),
                     ));

@@ -454,7 +454,13 @@ impl MixerView {
         let (x, y, w) = (PANEL_X + 24.0, 486.0, PANEL_W - 48.0);
         let head = plain(14.0, DIM);
         let Some(demo) = &self.demo else {
-            let msg = if self.failed {
+            let msg = if self.failed && self.scope == Scope::All {
+                // 設定の画面から開いた全曲の画面は、選曲で選んでいる曲を流す
+                t(
+                    "Can't play the song picked in song select here.",
+                    "選曲で選んでいる曲の音は流せません。",
+                )
+            } else if self.failed {
                 t(
                     "Can't play this song's sounds here.",
                     "この曲の音は流せません。",
@@ -590,7 +596,7 @@ impl MixerView {
             .to_owned(),
             (Scope::All, Part::Bgm) => t(
                 "How loud the BGM and sound effects play in every song. Songs you changed on their own keep their difference on top.",
-                "全部の曲の BGM と効果音の大きさです。この曲だけ変えた曲は、その差を上に乗せます。",
+                "全部の曲の BGM と効果音の大きさです。曲ごとに変えた曲は、その差をこの上に乗せます。",
             )
             .to_owned(),
             (Scope::Song, _) => tf!(
@@ -600,7 +606,7 @@ impl MixerView {
             ),
             (Scope::All, _) => tf!(
                 "How loud the {} plays in every song. Songs you changed on their own keep their difference on top. 100% is the evened-out balance.",
-                "全部の曲で鳴らす{}の大きさです。この曲だけ変えた曲は、その差を上に乗せます。100 % はパートの大きさをそろえた釣り合いです。",
+                "全部の曲で鳴らす{}の大きさです。曲ごとに変えた曲は、その差をこの上に乗せます。100 % はパートの大きさをそろえた釣り合いです。",
                 part_name(part)
             ),
         };
