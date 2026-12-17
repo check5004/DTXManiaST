@@ -5,8 +5,8 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// エディタの公開先（GitHub Pages）
-pub const URL: &str = "https://check5004.github.io/dtx-mania-web-editor/";
+/// エディタの公開先（GitHub Pages の独自ドメイン。古い check5004.github.io/dtx-mania-web-editor/ はここへ転送される）
+pub const URL: &str = "https://dtxeditor.tates.app/";
 
 /// 続けて開かない間（パッドの 2 度打ちや、1 回の打撃でノートが 2 つ届く機器でタブが 2 つ開かないように）
 const AGAIN_AFTER: Duration = Duration::from_secs(3);

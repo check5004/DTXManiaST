@@ -210,9 +210,9 @@ USB-MIDI でつなげば、すぐに叩けます。
 
 ## 譜面を作る
 
-<p align="center"><a href="https://check5004.github.io/dtx-mania-web-editor/"><img src="docs/readme/shots/editor.ja.png" width="800" alt="DTX Web Editor の画面。真ん中に 10 レーンの譜面、その右に原曲の打点とスペクトル、下に楽器ごとのトラック"></a><br><sub>DTX Web Editor で、デモ曲「Neon Skyline」のサビをループしているところ。</sub></p>
+<p align="center"><a href="https://dtxeditor.tates.app/"><img src="docs/readme/shots/editor.ja.png" width="800" alt="DTX Web Editor の画面。真ん中に 10 レーンの譜面、その右に原曲の打点とスペクトル、下に楽器ごとのトラック"></a><br><sub>DTX Web Editor で、デモ曲「Neon Skyline」のサビをループしているところ。</sub></p>
 
-[**DTX Web Editor**](https://check5004.github.io/dtx-mania-web-editor/) は、同じ作者が作っている無料のドラム譜面エディタです。ブラウザで動くのでインストールは要らず、PC・iPad・iPhone で使えます。保存した曲フォルダは、DTXManiaST でも DTXMania でもそのまま遊べます。
+[**DTX Web Editor**](https://dtxeditor.tates.app/) は、同じ作者が作っている無料のドラム譜面エディタです。ブラウザで動くのでインストールは要らず、PC・iPad・iPhone で使えます。保存した曲フォルダは、DTXManiaST でも DTXMania でもそのまま遊べます。
 
 - **耳コピを助ける**　ループ・スロー再生・低音／中音／高音だけを聴く、ができます。ブラウザの中で動く採譜 AI が、原曲のドラムの打点を譜面の横に並べます。
 - **先回りして書く**　TAB補完が、書いた小節から続きを予想します。
@@ -314,7 +314,7 @@ Windows では `%APPDATA%\DTXManiaST` に保存されます（設定の `config.
 <details>
 <summary><b>自分で譜面を作りたいときは？</b></summary>
 
-ブラウザで使える無料の譜面エディタ [DTX Web Editor](https://check5004.github.io/dtx-mania-web-editor/) で作れます。詳しくは[譜面を作る](#譜面を作る)をご覧ください。
+ブラウザで使える無料の譜面エディタ [DTX Web Editor](https://dtxeditor.tates.app/) で作れます。詳しくは[譜面を作る](#譜面を作る)をご覧ください。
 </details>
 
 <details>
