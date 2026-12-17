@@ -209,9 +209,9 @@ Every note you play is recorded, so the game knows where you slip. Press <kbd>P<
 
 ## Make your own charts
 
-<p align="center"><a href="https://check5004.github.io/dtx-mania-web-editor/"><img src="docs/readme/shots/editor.png" width="800" alt="DTX Web Editor: a 10-lane chart in the middle, the drum hits and spectrum of the original song beside it, and a track for each instrument below."></a><br><sub>DTX Web Editor, looping the chorus of the demo song “Neon Skyline”.</sub></p>
+<p align="center"><a href="https://dtxeditor.tates.app/"><img src="docs/readme/shots/editor.png" width="800" alt="DTX Web Editor: a 10-lane chart in the middle, the drum hits and spectrum of the original song beside it, and a track for each instrument below."></a><br><sub>DTX Web Editor, looping the chorus of the demo song “Neon Skyline”.</sub></p>
 
-[**DTX Web Editor**](https://check5004.github.io/dtx-mania-web-editor/) is a free drum chart editor by the same author. It runs in your browser with nothing to install, on a PC, iPad or iPhone, and saves song folders you can play in DTXManiaST and DTXMania.
+[**DTX Web Editor**](https://dtxeditor.tates.app/) is a free drum chart editor by the same author. It runs in your browser with nothing to install, on a PC, iPad or iPhone, and saves song folders you can play in DTXManiaST and DTXMania.
 
 - **Transcribe by ear.** Loop and slow down the song, listen to just the low, mid or high band, and see the drum hits a transcription AI finds in the original lined up beside the chart. It all runs in your browser.
 - **Write faster.** Tab completion suggests the next bars from what you've already written.
@@ -313,7 +313,7 @@ In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlit
 <details>
 <summary><b>How do I make my own charts?</b></summary>
 
-With [DTX Web Editor](https://check5004.github.io/dtx-mania-web-editor/), a free chart editor in your browser. See [Make your own charts](#make-your-own-charts).
+With [DTX Web Editor](https://dtxeditor.tates.app/), a free chart editor in your browser. See [Make your own charts](#make-your-own-charts).
 </details>
 
 <details>
