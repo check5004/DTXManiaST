@@ -600,6 +600,16 @@ struct App {
     monitor: MidiMonitor,
     /// MIDI の機器がつながったか外れたかを最後に調べた時刻
     ports_checked: Instant,
+    /// MIDI の機器がつながったか外れたかを調べる係
+    port_watch: midi::PortWatch,
+    /// 起動してから叩いたことのある機器の名前
+    played_ports: HashSet<String>,
+    /// 演奏中に外れた、叩いていた機器の名前（つなぎ直すのを待っている）
+    lost_ports: Vec<String>,
+    /// つなぎ直した機器を開けなかったので、もう一度開いてみる残りの回数
+    reopen_tries: u32,
+    /// 演奏中に外れた音源をつなぎ直したら、パッドの音を消す用意をやり直す
+    pads_again: bool,
     /// 選曲の画面で最後に HH を叩いた時刻（2 回で難易度を変える）
     last_hh_us: Option<i64>,
     /// 選曲で HT・LT を速く叩き続けているか
@@ -790,6 +800,9 @@ const ADD_TOAST_FOR: Duration = Duration::from_secs(5);
 /// 譜面の音を切っているときに、演奏の始めに知らせを出しておく時間
 const HIT_SOUND_NOTICE_FOR: Duration = Duration::from_secs(4);
 
+/// 曲の音が見つからないときに、演奏の始めに知らせを出しておく時間
+const LOST_BGM_NOTICE_FOR: Duration = Duration::from_secs(6);
+
 /// 遊んでいるあいだ、マウスをこれだけ（秒）動かさなければ矢印を隠す
 const POINTER_HIDE_S: f32 = 2.0;
 
@@ -913,8 +926,19 @@ fn open_midi(config: &Config) -> Option<MidiIn> {
 /// 「再起動して入れ替える」を選んでから閉じるまで、「更新しています」を出しておく時間
 const APPLY_SHOW: Duration = Duration::from_millis(1500);
 
-/// MIDI の機器がつながったか外れたかを調べる間
+/// MIDI の機器がつながったか外れたかを調べる間（と、演奏しているとき。外れたら早く止める）
 const PORT_CHECK_EVERY: Duration = Duration::from_secs(2);
+const PLAY_PORT_CHECK_EVERY: Duration = Duration::from_secs(1);
+/// つなぎ直した機器を開けなかったときに、もう一度開いてみる回数
+const REOPEN_TRIES: u32 = 5;
+/// 機器がつながったと知らせる時間
+const PORT_TOAST_FOR: Duration = Duration::from_secs(3);
+
+/// 知らせに出す機器の名前（「V51」「V51、FGDP-30」）
+fn port_names(ports: &[String]) -> Option<String> {
+    let names: Vec<&str> = ports.iter().map(|p| midi::base_name(p)).collect();
+    (!names.is_empty()).then(|| names.join(t(", ", "、")))
+}
 /// 初めての案内を終えたとき・戻ったときの知らせを出しておく時間（シャッターが開くまでを含む）
 const GUIDE_TOAST_FOR: Duration = Duration::from_secs(6);
 /// 前回のエラーの板に答えたあとの知らせを出しておく時間
@@ -1050,6 +1074,11 @@ impl App {
             rollback: rollback::Rollback::new(),
             monitor: MidiMonitor::default(),
             ports_checked: Instant::now(),
+            port_watch: midi::PortWatch::start(),
+            played_ports: HashSet::new(),
+            lost_ports: Vec::new(),
+            reopen_tries: 0,
+            pads_again: false,
             last_hh_us: None,
             fast_hits: select::FastHits::default(),
             song_kinds: Vec::new(),
@@ -2372,6 +2401,7 @@ impl App {
         // 先に閉じてから開き直す（同じポートを二重に開かない）
         self.midi = None;
         self.midi = open_midi(&self.config);
+        self.port_watch.reopened();
         self.monitor.reset();
         self.refresh_pads();
         // 機器の番号が変わるので、確かめていたものは捨てる
@@ -2387,31 +2417,110 @@ impl App {
         }
     }
 
-    /// 曲を遊んでいないときに、MIDI の機器がつながったか外れたかを時々調べ、変わっていれば開き直す。
+    /// MIDI の機器がつながったか外れたかを時々調べ、変わっていれば開き直す。演奏中は、叩いていた機器が外れたら
+    /// 一時停止し、つなぎ直したら続けられるようにする。
     /// MIDI そのものが使えないとき（OS の MIDI を開けなかった）は調べない。設定の「Rescan Devices」で開き直せる
     fn check_ports(&mut self) {
-        if self.midi.is_none()
-            || self.ports_checked.elapsed() < PORT_CHECK_EVERY
-            || !matches!(
-                self.screen,
-                Screen::Title
-                    | Screen::Config(..)
-                    | Screen::Select
-                    | Screen::Result(..)
-                    | Screen::Drills(_)
-                    | Screen::Welcome(..)
-            )
-        {
-            return;
+        let playing = matches!(&self.screen, Screen::Play(p, _) if p.replay().is_none());
+        if !playing {
+            self.lost_ports.clear();
         }
-        self.ports_checked = Instant::now();
-        let now = midi::list_ports();
-        if self.midi.as_ref().is_some_and(|m| m.changed(&now)) {
+        let every = if playing {
+            PLAY_PORT_CHECK_EVERY
+        } else {
+            PORT_CHECK_EVERY
+        };
+        if self.midi.is_some()
+            && self.ports_checked.elapsed() >= every
+            && (playing
+                || matches!(
+                    self.screen,
+                    Screen::Title
+                        | Screen::Config(..)
+                        | Screen::Select
+                        | Screen::Failed(_)
+                        | Screen::Result(..)
+                        | Screen::Records(_)
+                        | Screen::Drills(_)
+                        | Screen::Welcome(..)
+                ))
+        {
+            self.ports_checked = Instant::now();
+            self.port_watch.ask();
+        }
+        let Some(now) = self.port_watch.poll() else {
+            return;
+        };
+        let Some(midi) = &self.midi else { return };
+        if playing {
+            // 叩いていない機器が外れただけなら、止めずに続ける
+            let mut gone = midi.gone(&now);
+            gone.retain(|n| self.played_ports.contains(n));
+            let back = self
+                .lost_ports
+                .iter()
+                .any(|l| !midi.is_open(l) && now.iter().any(|(n, _)| n == l));
+            self.play_ports_changed(gone, back, midi.changed(&now));
+        } else if midi.changed(&now) {
             log::info!("MIDI devices changed");
             self.reopen_midi();
             // 音源をつないだ・外した・ほかの機種にした
             self.kits.check();
         }
+    }
+
+    /// 演奏中に調べた MIDI の機器のようす。`gone` は外れた、叩いていた機器、`back` は外れていた機器がまた見える、
+    /// `changed` はそのほかも含めて並びが変わった
+    fn play_ports_changed(&mut self, gone: Vec<String>, back: bool, changed: bool) {
+        let paused = matches!(&self.screen, Screen::Play(p, _) if p.paused());
+        let reopen = if changed {
+            // 使っていない機器をつないだだけなら、開き直すあいだの打撃を落とさないよう、止めたときまで待つ
+            self.reopen_tries = REOPEN_TRIES;
+            paused || back || !gone.is_empty()
+        } else {
+            // つなぎ直した機器を開けなかった（OS の用意がまだなど）なら、何度か開いてみる
+            back && self.reopen_tries > 0
+        };
+        if !reopen {
+            return;
+        }
+        self.reopen_tries = self.reopen_tries.saturating_sub(1);
+        log::info!("MIDI devices changed during play");
+        self.pads_again |= self.pads_live || self.pad_wait.is_some();
+        self.reopen_midi();
+        self.kits.check();
+        let inputs = self.play_inputs();
+        if let Screen::Play(play, _) = &mut self.screen {
+            play.set_inputs(inputs);
+        }
+        if !gone.is_empty() {
+            log::info!("lost {gone:?} during play");
+            self.lost_ports.extend(gone);
+            if self.can_auto_pause() {
+                self.open_pause();
+            }
+        }
+        // つなぎ直して開けたもの
+        let midi = &self.midi;
+        let (again, lost) = std::mem::take(&mut self.lost_ports)
+            .into_iter()
+            .partition(|l| midi.as_ref().is_some_and(|m| m.is_open(l)));
+        self.lost_ports = lost;
+        if let Some(names) = port_names(&again) {
+            self.toast_for(
+                tf!("{names} connected", "{names} がつながりました"),
+                PORT_TOAST_FOR,
+            );
+        }
+    }
+
+    /// MIDI のポートごとの名前と割り当て（演奏に渡す）
+    fn play_inputs(&self) -> Vec<(String, MidiProfile)> {
+        self.ports()
+            .iter()
+            .map(|p| p.name.clone())
+            .zip(inputs::profiles(&self.config, self.ports()))
+            .collect()
     }
 
     /// レーンを叩くキー
@@ -2495,12 +2604,7 @@ impl App {
             song_offset_ms: self.history.song_offset(path),
             drum_sounds: self.config.drum_sounds,
             rules: self.song_rules(path),
-            inputs: self
-                .ports()
-                .iter()
-                .map(|p| p.name.clone())
-                .zip(inputs::profiles(&self.config, self.ports()))
-                .collect(),
+            inputs: self.play_inputs(),
         }
     }
 
@@ -2609,6 +2713,8 @@ impl App {
 
     /// 読み込んだ曲を鳴らし始め、演奏の画面にする
     fn enter_play(&mut self, mut play: Play) {
+        // 読んでいるあいだに機器をつないだか外したかもしれない
+        play.set_inputs(self.play_inputs());
         let difficulty = self.songs.difficulty_row(&play.path);
         play.set_chart_kinds(self.config.settings.chart_sound_kinds());
         self.prepare_pads(&play);
@@ -2627,6 +2733,10 @@ impl App {
                 ),
                 HIT_SOUND_NOTICE_FOR,
             );
+        }
+        // 曲が鳴らないほうが困るので、上の知らせより先に
+        if let Some(lost) = &play.lost_bgm {
+            self.toast_for(lost_bgm_text(lost), LOST_BGM_NOTICE_FOR);
         }
         self.screen = Screen::Play(Box::new(play), Box::new(view));
     }
@@ -2684,6 +2794,15 @@ impl App {
     /// 演奏しているあいだ、譜面の音で鳴らす音符の前後で音源のパッドの音を消す・戻す（画面のフレームごと）。
     /// 演奏の画面でなくなったら全部戻す
     fn pump_pad_mute(&mut self) {
+        // 演奏中に外れた音源をつなぎ直した
+        if self.pads_again && self.kits.model().is_some() {
+            self.pads_again = false;
+            let screen = std::mem::replace(&mut self.screen, Screen::Select);
+            if let Screen::Play(play, _) = &screen {
+                self.prepare_pads(play);
+            }
+            self.screen = screen;
+        }
         // 音源から届いた答え（前の曲に頼んだものは使わない）
         for (ticket, units) in self.kits.ready_pads() {
             match &mut self.pad_wait {
@@ -3447,6 +3566,11 @@ impl App {
                 .map(|raw| {
                     let msgs = MidiMessage::parse_all(&raw.bytes);
                     for m in &msgs {
+                        if matches!(m, MidiMessage::NoteOn { velocity: 1.., .. })
+                            && !self.played_ports.contains(midi.name(raw.port))
+                        {
+                            self.played_ports.insert(midi.name(raw.port).to_owned());
+                        }
                         self.monitor.observe(
                             raw.port,
                             midi.name(raw.port),
@@ -7103,6 +7227,14 @@ impl App {
         let scanning = self.songs.scanning().is_some();
         self.feed_perf();
         let paused_panel = self.quick.is_some() && matches!(self.screen, Screen::Play(..));
+        // 叩いていた機器が外れて止めているあいだは、つなぎ直すまで出しておく
+        let toast = toast.or_else(|| {
+            let names = port_names(&self.lost_ports).filter(|_| paused_panel)?;
+            Some(tf!(
+                "{names} was disconnected\nPlug it back in to keep playing",
+                "{names} の接続が切れました\nつなぎ直すと、続きから演奏できます"
+            ))
+        });
         let lanes_shown = matches!(
             self.screen,
             Screen::Play(..) | Screen::Loading(_) | Screen::Replay(_)
@@ -7628,6 +7760,22 @@ impl App {
                 view.draw_fade(&Canvas::overlay(&top, ctx.content_rect()));
             }
         }
+    }
+}
+
+/// 曲の音が鳴らないわけ
+fn lost_bgm_text(lost: &game::LostSound) -> String {
+    let file = &lost.file;
+    if lost.missing {
+        tf!(
+            "Song audio not found: {file}\nCheck that it's in the same folder as the chart",
+            "曲の音が見つかりません（{file}）\n譜面と同じフォルダにあるか確かめてください"
+        )
+    } else {
+        tf!(
+            "Can't play the song audio: {file}\nThe file is damaged or its format isn't supported",
+            "曲の音を再生できません（{file}）\nファイルが壊れているか、対応していない形式です"
+        )
     }
 }
 

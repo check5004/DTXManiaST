@@ -626,6 +626,8 @@ pub struct Play {
     pub tempo_guide: TempoGuide,
     /// 譜面の最後のチップの時刻（進み具合のバーに使う）
     pub last_chip_ms: f64,
+    /// 曲の音（BGM）のファイルが無いか読めなくて、曲が鳴らない
+    pub lost_bgm: Option<LostSound>,
     /// ジャケットの画像（`#PREIMAGE`。無ければ None）
     pub preimage: Option<PathBuf>,
     /// 譜面の動画（`#AVI`）を流し始める曲の時刻とファイル（時刻の順。ファイルが無いものは入れない）
@@ -724,6 +726,8 @@ impl Play {
     /// 譜面を読んで始める。`input_offset_ms` と `drum_sounds` は設定から
     /// MIDI のポートごとの割り当て（ポートの名前と割り当て。[`crate::midi::MidiIn::ports`] と同じ並び）
     pub fn set_inputs(&mut self, inputs: Vec<(String, MidiProfile)>) {
+        // ポートの番号が変わるので、機器の時刻の合わせ方は覚え直す
+        self.mappers.clear();
         self.grips = inputs.iter().any(|(_, p)| p.choke_by_aftertouch);
         self.inputs = inputs
             .into_iter()
@@ -1065,6 +1069,12 @@ impl Play {
             }
             None => HashMap::new(),
         };
+        // 音そのものが出ないときや、曲の音を鳴らさない設定なら、知らせない
+        let lost_bgm = if audio.is_some() && rules.auto_mix.bgm {
+            lost_bgm(&chart, &sounds, path.parent().unwrap_or(Path::new(".")))
+        } else {
+            None
+        };
         // パートの大きさをそろえる（基礎練習の音は作った音なのでそろえない）
         let part_gains = match &audio {
             Some(a) if rules.auto_mix.even_parts && drill.is_none() => {
@@ -1176,6 +1186,7 @@ impl Play {
             bpm: 60_000.0 / (tempo.beat_to_ms(1.0) - tempo.beat_to_ms(0.0)).max(1.0),
             tempo_guide,
             last_chip_ms,
+            lost_bgm,
             preimage: preimage_path(&chart, path),
             movies: movie_cues(&chart, &tempo, path),
             last_input: None,
@@ -3580,8 +3591,7 @@ fn rim_strokes(
 /// `#WAVzz` の音の胴鳴りの目安（[`engine::stroke::snare_body_db`]）
 fn rim_body_db(chart: &Chart, wav: u16, dir: &Path) -> Option<f32> {
     const RATE: u32 = 44_100;
-    let path = dir.join(chart.wav(wav)?.replace('\\', "/"));
-    let sound = load_sound(&path, RATE).ok()?;
+    let sound = load_sound(&sound_path(dir, chart.wav(wav)?), RATE).ok()?;
     let mono: Vec<f32> = sound
         .samples()
         .as_chunks::<2>()
@@ -3614,7 +3624,7 @@ pub(crate) fn load_sounds(
     let mut out = HashMap::new();
     for id in used {
         let Some(name) = chart.wav(id) else { continue };
-        let path = dir.join(name.replace('\\', "/"));
+        let path = sound_path(dir, name);
         match load_sound(&path, rate) {
             Ok(s) => {
                 out.insert(id, s);
@@ -3623,6 +3633,34 @@ pub(crate) fn load_sounds(
         }
     }
     out
+}
+
+/// 譜面に書いてある音のファイルの場所（大文字・小文字の違いは見ない。無ければ書いてあるとおりの場所）
+fn sound_path(dir: &Path, name: &str) -> PathBuf {
+    nx::find_file(dir, name).unwrap_or_else(|| dir.join(name.replace('\\', "/")))
+}
+
+/// 鳴らせなかった音のファイル
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostSound {
+    /// 譜面に書いてある名前
+    pub file: String,
+    /// ファイルが無い（false なら、あるけれど読めない）
+    pub missing: bool,
+}
+
+/// 曲の音（BGM）のうち、読めなかった最初のもの。`loaded` は読めた音
+fn lost_bgm(chart: &Chart, loaded: &HashMap<u16, Sound>, dir: &Path) -> Option<LostSound> {
+    const BGM: u8 = 0x01;
+    let file = chart
+        .chips
+        .iter()
+        .filter(|c| c.channel == BGM && !loaded.contains_key(&c.value))
+        .find_map(|c| chart.wav(c.value))?;
+    Some(LostSound {
+        missing: !sound_path(dir, file).is_file(),
+        file: file.to_owned(),
+    })
 }
 
 /// 叩いたパッドの割り当て先（音源の音を消しているパッドかどうかを見分ける。[`MidiProfile::note_target`] と同じ）。
@@ -3699,6 +3737,41 @@ mod tests {
     /// 待ちモードで待っている音符のレーン
     fn waiting_lanes(play: &Play) -> Vec<DrumLane> {
         play.waiting_places().into_iter().map(|(l, _)| l).collect()
+    }
+
+    #[test]
+    fn a_lost_song_sound_is_reported_by_name() {
+        let dir = std::env::temp_dir().join(format!("nxt-lost-bgm-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Sound")).unwrap();
+        let chart = |bgm: &str| {
+            dtx::load(
+                format!("#BPM 120\n#WAV01: {bgm}\n#WAV02: hh.ogg\n#00001: 01\n#00011: 02\n")
+                    .as_bytes(),
+            )
+        };
+        let missing = lost_bgm(&chart("song.ogg"), &HashMap::new(), &dir);
+        // あるけれど読めなかった（綴りの大文字・小文字と区切りは違ってもよい）
+        std::fs::write(dir.join("Sound/Song.OGG"), b"not a sound").unwrap();
+        let broken = lost_bgm(&chart("sound\\song.ogg"), &HashMap::new(), &dir);
+        let loaded = HashMap::from([(1, Sound::from_samples(vec![0.0; 4]))]);
+        let fine = lost_bgm(&chart("song.ogg"), &loaded, &dir);
+        // 叩く音だけが無い、曲の音の無い譜面では何も言わない
+        let no_bgm = lost_bgm(
+            &dtx::load(b"#BPM 120\n#WAV02: hh.ogg\n#00011: 02\n"),
+            &HashMap::new(),
+            &dir,
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        let lost = |file: &str, missing| {
+            Some(LostSound {
+                file: file.to_owned(),
+                missing,
+            })
+        };
+        assert_eq!(missing, lost("song.ogg", true));
+        assert_eq!(broken, lost("sound\\song.ogg", false));
+        assert_eq!(fine, None);
+        assert_eq!(no_bgm, None);
     }
 
     #[test]
