@@ -4,6 +4,8 @@
 //! - Windows（WinMM）: デバイスのパス。USB の VID・PID と、機器のシリアル番号（無ければ挿した USB の口）を含む
 //! - macOS（CoreMIDI）: CoreMIDI がポートに付ける一意の番号。挿し直しても多くは同じ
 //! - Linux（ALSA）: `client:port` の番号。挿した順で決まるので、挿し直すと変わることがある
+//!
+//! ゲームパッド（[`crate::gamepad`]）も、MIDI のポートのあとに 1 つずつポートとして並べる（ID は `gamepad:`）。
 
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -66,6 +68,11 @@ impl MidiIn {
             .iter()
             .map(|(_, n, id)| (n.as_str(), id.as_str()))
             .collect();
+        let pads = crate::gamepad::connected();
+        let keys: Vec<(&str, &str)> = keys
+            .into_iter()
+            .chain(pads.iter().map(|(n, id)| (n.as_str(), id.as_str())))
+            .collect();
         let use_port = decide(&keys);
         let mut connections = Vec::new();
         let mut ports = Vec::new();
@@ -92,6 +99,26 @@ impl MidiIn {
             }
             ports.push(info);
         }
+        // ゲームパッドは、使う設定なら押したボタンをこのポートの番号で送ってもらう
+        let mut routes = Vec::new();
+        for (name, id) in pads {
+            let index = ports.len();
+            let open = use_port.get(index).copied().unwrap_or(true);
+            if open {
+                routes.push((id.clone(), index));
+            }
+            log::info!(
+                "gamepad in {name} [{id}]{}",
+                if open { "" } else { ": not used" }
+            );
+            ports.push(PortInfo {
+                name,
+                id,
+                open,
+                error: None,
+            });
+        }
+        crate::gamepad::route(tx.clone(), routes);
         if ports.is_empty() {
             log::info!("no MIDI input ports");
         }
@@ -193,6 +220,7 @@ pub fn list_ports() -> Vec<(String, String)> {
             let name = probe.port_name(p).unwrap_or_else(|_| "MIDI".into());
             (display_name(&name), p.id())
         })
+        .chain(crate::gamepad::connected())
         .collect()
 }
 
@@ -244,6 +272,11 @@ pub fn set_waker(waker: impl Fn() + Send + 'static) {
     if let Ok(mut w) = WAKER.lock() {
         *w = Some(Box::new(waker));
     }
+}
+
+/// 主のループを起こす（ゲームパッドのボタンも MIDI と同じく、すぐ処理させる）
+pub fn wake_main() {
+    wake();
 }
 
 fn wake() {

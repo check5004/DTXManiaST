@@ -37,14 +37,25 @@ const IDENTITY_WAIT: Duration = Duration::from_millis(500);
 /// 書き戻すときの DT1 の間（大きいデータを分けて送るときの決まりに合わせる）
 const RESTORE_GAP: Duration = Duration::from_millis(20);
 
+/// 書き戻しの記録のファイルの名前
+const JOURNAL_FILE: &str = "module_restore.toml";
+/// V51 だけに対応していたころの書き戻しの記録のファイルの名前
+const LEGACY_JOURNAL_FILE: &str = "v51_restore.toml";
+
 /// 書き戻しの記録のファイル
 pub fn journal_path() -> Option<PathBuf> {
-    Some(Config::dir()?.join("module_restore.toml"))
+    Some(Config::dir()?.join(JOURNAL_FILE))
 }
 
 /// V51 だけに対応していたころの書き戻しの記録のファイル（あれば読み、次に書くときに移す）
 fn legacy_journal_path() -> Option<PathBuf> {
-    Some(Config::dir()?.join("v51_restore.toml"))
+    Some(Config::dir()?.join(LEGACY_JOURNAL_FILE))
+}
+
+/// 設定のフォルダのこの名前のファイルが、書き戻しの記録か。記録は今つないでいる音源の本当の値なので、
+/// バックアップから戻したり、ほかの PC から読み込んだりしない（古い値を音源に書き戻してしまうため）
+pub fn is_journal_file(name: &str) -> bool {
+    name == JOURNAL_FILE || name == LEGACY_JOURNAL_FILE
 }
 
 /// 名前から、対応している音源のポートらしいか（その機種）

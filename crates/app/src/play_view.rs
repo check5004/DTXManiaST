@@ -837,6 +837,8 @@ pub struct Looks {
     pub stroke_tags: bool,
     /// 特殊な音（スプラッシュ・チャイナ・叩くクラップなど）の音符の出し方
     pub kinds: KindLook,
+    /// 音符の色
+    pub palette: crate::note_colors::NotePalette,
     /// 自動で鳴らす特殊な音（クラップなど）の音符を薄く流す
     pub auto_sound_notes: bool,
     /// シンバルのチョークの印の出し方
@@ -909,6 +911,7 @@ impl Looks {
             rim: RimLook::from_choice(v.choice(s::RIM_GRAPHICS)),
             stroke_tags: v.flag(s::STROKE_TAGS),
             kinds: KindLook::from_choice(v.choice(s::SPECIAL_NOTES)),
+            palette: crate::note_colors::NotePalette::from_choice(v.choice(s::NOTE_COLORS)),
             auto_sound_notes: v.choice(s::AUTO_SOUND_NOTES) == 1,
             choke: ChokeLook::from_choice(v.choice(s::CHOKE_GRAPHICS)),
             bell: BellLook::from_choice(v.choice(s::RIDE_BELL)),
@@ -1819,10 +1822,10 @@ impl PlayView {
         px_per_ms: f32,
         now: Instant,
     ) {
-        let Some(t) = g.skin.tex("Graphics/7_chips_drums.png") else {
+        let looks = self.looks;
+        let Some(t) = crate::note_colors::chips(g, looks.palette) else {
             return;
         };
-        let looks = self.looks;
         let left_bass = matches!(looks.lbd, LbdLook::BdLane | LbdLook::OwnLane)
             .then(|| left_bass_tex(g))
             .flatten();
@@ -2759,7 +2762,7 @@ impl PlayView {
             true
         });
         // 飛び散るチップ：10 ミリ秒ごとに 44 コマ、半透明（120/255）
-        let chips = g.skin.tex("Graphics/7_chips_drums.png");
+        let chips = crate::note_colors::chips(g, self.looks.palette);
         let left_bass = self
             .pieces
             .iter()
@@ -2895,7 +2898,7 @@ pub fn draw_mini_lanes(
             c.part(&tex, layout.panel[l.i()], 0.0, src(sx, 0.0, pw, 720.0));
         }
     }
-    let Some(chips) = g.skin.tex("Graphics/7_chips_drums.png") else {
+    let Some(chips) = crate::note_colors::chips(g, looks.palette) else {
         return;
     };
     let y_of = |ms: f64| looks.ahead_y(((ms - now_ms) as f32) * px_per_ms);

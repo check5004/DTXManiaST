@@ -90,10 +90,16 @@ pub fn applying(c: &Canvas, g: &mut Gfx, from: &str, to: &str, since: Instant) {
     let (x, y, w, h) = (360.0, 275.0, 560.0, 170.0);
     ui::pick_panel(c, x, y, w, h);
     let (tx, tw) = (x + 32.0, w - 64.0);
+    // 前のバージョンに戻すとき（設定の「前のバージョンに戻す」）
+    let back = crate::update::numbers(to) < crate::update::numbers(from);
     ui::text(
         c,
         g,
-        t("Updating", "アップデート中"),
+        if back {
+            t("Rolling Back", "前のバージョンに戻しています")
+        } else {
+            t("Updating", "アップデート中")
+        },
         tx,
         y + 24.0,
         &ui::bold(30.0, Color32::WHITE),
@@ -108,13 +114,22 @@ pub fn applying(c: &Canvas, g: &mut Gfx, from: &str, to: &str, since: Instant) {
         &ui::bold(22.0, ACCENT),
         tw,
     );
-    ui::paragraph(
-        c,
-        g,
+    let note = if back {
+        tf!(
+            "The game will close, then start {to} in a few seconds.",
+            "いったん終了します。数秒後に {to} が自動で起動します。"
+        )
+    } else {
         t(
             "The game will close to install the update, then start the new version in a few seconds.",
             "アップデートのためにいったん終了します。数秒後に新しいバージョンが自動で起動します。",
-        ),
+        )
+        .to_owned()
+    };
+    ui::paragraph(
+        c,
+        g,
+        &note,
         tx,
         y + 106.0,
         tw,

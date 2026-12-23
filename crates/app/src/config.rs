@@ -20,6 +20,8 @@ use crate::window_mode::{MonitorPick, Placement};
 /// 設定の画面で全体の音量を 1 回で変える幅（%）
 pub const MASTER_VOLUME_STEP: u8 = 5;
 
+/// config.toml。画面の設定はなるべく `settings`（`[settings]` の表）に足す。ここにじかに項目を足したら、
+/// [`crate::rollback::LATER_SETTINGS`] にも足す（前のバージョンに戻して設定を保存すると、知らない項目は消えるため）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
