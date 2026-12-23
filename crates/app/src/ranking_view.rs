@@ -378,8 +378,8 @@ impl Ranking {
                 c,
                 g,
                 t(
-                    "No scores yet. Play this chart and your best runs show up here.",
-                    "まだ記録がありません。この譜面を遊ぶと、ここにスコアの高い順に並びます。",
+                    "No scores yet. Finish this chart and your best runs show up here.",
+                    "まだ記録がありません。この譜面を最後まで遊ぶと、ここにスコアの高い順に並びます。",
                 ),
                 X + 16.0,
                 ROW_Y - 2.0,
@@ -542,18 +542,13 @@ impl Ranking {
         }
     }
 
-    /// 行 `i` の札（引き継いだ記録、譜面を書き換える前、途中でやめた）
+    /// 行 `i` の札（引き継いだ記録、譜面を書き換える前）
     fn tag(&self, i: usize) -> Option<(&'static str, Color32)> {
         let e = &self.entries[i];
         if !e.replay {
             Some((t("Imported", "引き継ぎ"), Color32::from_rgb(170, 170, 190)))
         } else if self.changed[i] {
             Some((t("Edited", "譜面変更"), Color32::from_rgb(255, 154, 31)))
-        } else if !e.entry.completed {
-            Some((
-                t("Unfinished", "途中まで"),
-                Color32::from_rgb(150, 143, 172),
-            ))
         } else {
             None
         }

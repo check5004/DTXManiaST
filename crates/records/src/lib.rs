@@ -528,7 +528,7 @@ impl Records {
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
-        let score = rows.iter().map(|p| p.score).max();
+        let score = rows.iter().filter(|p| p.cleared).map(|p| p.score).max();
         // 同じ達成率なら先に出したもの
         let mut best: Option<&PlayScore> = None;
         for p in rows.iter().filter(|p| p.cleared) {
@@ -1076,9 +1076,10 @@ impl Records {
             .collect())
     }
 
-    /// 譜面のスコアの順位（選曲のランキング）。スコアの残っている普通のプレイと、ほかの DTXMania から
+    /// 譜面のスコアの順位（選曲のランキング）。最後まで遊んだ普通のプレイと、ほかの DTXMania から
     /// 引き継いだ記録を、スコアの高い順に `limit` 件まで（同じなら達成率の高い順、そのあと先に出した順）。
-    /// 練習・基礎練習と、自動で叩くレーンがあったプレイ（スコアが無い）は入れない
+    /// 途中で終わったプレイ（STAGE FAILED と、前のバージョンが残した途中でやめたプレイ）、練習・基礎練習、
+    /// 自動で叩くレーンがあったプレイ（スコアが無い）は入れない
     pub fn ranking(&self, chart_path: &str, limit: usize) -> Result<Vec<RankEntry>> {
         let mut q = self.conn.prepare(
             "SELECT s.id, s.started_at, s.chart_hash,
@@ -1089,7 +1090,7 @@ impl Records {
              JOIN charts c ON c.id = s.chart_id
              JOIN laps l ON l.session_id = s.id AND l.lap = 0
              JOIN play_scores p ON p.session_id = s.id
-             WHERE c.path = ?1 AND s.kind IN ('play', 'imported')
+             WHERE c.path = ?1 AND s.kind IN ('play', 'imported') AND p.cleared
              ORDER BY p.score DESC, p.rate DESC, s.started_at, s.id
              LIMIT ?2",
         )?;
@@ -1131,7 +1132,7 @@ impl Records {
     }
 
     /// セッション `session_id` が譜面のランキング（[`Records::ranking`] と同じ並び）の何位か（1 から）。
-    /// ランキングに入らないプレイ（練習・基礎練習・スコアの無いプレイ・ほかの譜面）は None
+    /// ランキングに入らないプレイ（途中で終わったプレイ・練習・基礎練習・スコアの無いプレイ・ほかの譜面）は None
     pub fn ranking_place(&self, chart_path: &str, session_id: i64) -> Result<Option<usize>> {
         self.conn
             .query_row(
@@ -1144,7 +1145,7 @@ impl Records {
                      JOIN charts c ON c.id = s.chart_id
                      JOIN laps l ON l.session_id = s.id AND l.lap = 0
                      JOIN play_scores p ON p.session_id = s.id
-                     WHERE c.path = ?1 AND s.kind IN ('play', 'imported')
+                     WHERE c.path = ?1 AND s.kind IN ('play', 'imported') AND p.cleared
                  )
                  WHERE id = ?2",
                 params![chart_path, session_id],
@@ -1738,6 +1739,11 @@ mod tests {
         let mut practice = scored(400, 2000, 20.0, vec![hit(5, Judgement::Perfect)]);
         practice.kind = SessionKind::Practice;
         let practice = r.save(&chart(7), &practice).unwrap();
+        // 途中で終わったプレイは、スコアが高くても入れない
+        let mut stopped = scored(500, 3000, 30.0, vec![hit(6, Judgement::Perfect)]);
+        stopped.laps[0].completed = false;
+        stopped.score.as_mut().unwrap().cleared = false;
+        let stopped = r.save(&chart(7), &stopped).unwrap();
 
         let list = r.ranking("songs/a/master.dtx", 10).unwrap();
         assert_eq!(
@@ -1758,7 +1764,7 @@ mod tests {
             [Some(1), Some(2), Some(3), Some(4)]
         );
         // ランキングに入らないプレイとほかの譜面は None
-        assert_eq!([auto, practice].map(place), [None, None]);
+        assert_eq!([auto, practice, stopped].map(place), [None; 3]);
         assert_eq!(r.ranking_place("songs/b/master.dtx", new).unwrap(), None);
 
         let takes = r.play_takes(new).unwrap().unwrap();
@@ -1995,14 +2001,13 @@ mod tests {
         let most = format!("{}{}", "2".repeat(40), "0".repeat(24));
         let all1 = "1".repeat(64);
         let all2 = "2".repeat(64);
-        // 途中で落ちたプレイだけなら、一番先までたどり着いたもの
+        // 途中で終わったプレイだけなら、進み具合のバーだけ（一番先までたどり着いたもの）
         r.save(&chart(1), &scored(100, 10_000, 30.0, &half, false))
             .unwrap();
         r.save(&chart(1), &scored(200, 20_000, 40.0, &most, false))
             .unwrap();
         let b = r.best_score(path, None).unwrap();
-        assert_eq!(b.rate, None);
-        assert_eq!(b.score, Some(20_000));
+        assert_eq!((b.rate, b.score), (None, None));
         assert_eq!(b.progress.as_deref(), Some(most.as_str()));
         // 最後まで遊んだプレイがあれば、達成率が一番高いもの（同じなら先のもの）
         let s3 = r

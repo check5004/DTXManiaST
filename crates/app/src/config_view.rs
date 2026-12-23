@@ -3167,8 +3167,8 @@ fn quit_row(practice: bool, through: bool) -> Row {
             )
         } else {
             t(
-                "Stop playing and go back to song select. Your play so far is still saved to your records (Esc on the keyboard).",
-                "演奏をやめて選曲に戻ります。ここまでの演奏は記録に残ります（キーボードなら Esc）。",
+                "Stop playing and go back to song select. An unfinished play isn't saved (Esc on the keyboard).",
+                "演奏をやめて選曲に戻ります。途中までの演奏は記録に残しません（キーボードなら Esc）。",
             )
         }
         .to_owned(),

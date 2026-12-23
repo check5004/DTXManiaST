@@ -130,31 +130,41 @@ impl History {
     /// `end_ms` はやめた曲の時刻。返すのはセッションの番号（残せなかったら None）。
     /// 早送りしたプレイはセッションを残さないが、叩いていれば時間は残す
     pub fn save(&mut self, play: &Play, score: Option<PlayScore>, end_ms: f64) -> Option<i64> {
+        let id = self.save_session(play, score);
+        self.save_time(play, end_ms, id);
+        id
+    }
+
+    fn save_session(&mut self, play: &Play, score: Option<PlayScore>) -> Option<i64> {
         let records = self.records.as_mut()?;
-        let id = play.session().and_then(|mut session| {
-            // 自動で叩くレーンがあるプレイは、ベストの記録（スコア）に入れない。練習（「曲を通して」も）と
-            // 基礎練習はスコアを付けない
-            if play.plain() && !play.has_auto() {
-                session.score = score;
-            }
-            let path = play.path.to_string_lossy();
-            let chart = ChartKey {
-                path: &path,
-                title: &play.title,
-                artist: &play.artist,
-                hash: play.chart_hash,
-            };
-            records
-                .save(&chart, &session)
-                .map_err(|e| log::warn!("cannot save the record: {e}"))
-                .ok()
-        });
-        if let Some(ms) = play.played_ms(end_ms)
-            && let Err(e) = records.add_play_time(play.time_kind, play.started_at, ms, id)
+        let mut session = play.session()?;
+        // 自動で叩くレーンがあるプレイは、ベストの記録（スコア）に入れない。練習（「曲を通して」も）と
+        // 基礎練習はスコアを付けない
+        if play.plain() && !play.has_auto() {
+            session.score = score;
+        }
+        let path = play.path.to_string_lossy();
+        let chart = ChartKey {
+            path: &path,
+            title: &play.title,
+            artist: &play.artist,
+            hash: play.chart_hash,
+        };
+        records
+            .save(&chart, &session)
+            .map_err(|e| log::warn!("cannot save the record: {e}"))
+            .ok()
+    }
+
+    /// 遊んだ時間だけを残す（途中でやめたプレイも、その日に叩いた時間には数える）。
+    /// `session` は、そのプレイの記録を残したならその番号
+    pub fn save_time(&mut self, play: &Play, end_ms: f64, session: Option<i64>) {
+        if let Some(records) = self.records.as_mut()
+            && let Some(ms) = play.played_ms(end_ms)
+            && let Err(e) = records.add_play_time(play.time_kind, play.started_at, ms, session)
         {
             log::warn!("cannot save the play time: {e}");
         }
-        id
     }
 
     /// 曲の一覧の譜面の隣にある NX の score.ini を、まだなら記録に引き継ぐ。引き継いだ譜面の数を返す

@@ -1649,7 +1649,6 @@ impl App {
     fn closed(&mut self, next: AfterClose) {
         match next {
             AfterClose::Select => {
-                // 演奏の途中から戻るときは、そこまでの記録を残す
                 self.save_unfinished();
                 self.close_menu();
                 self.go_to_select();
@@ -2539,7 +2538,6 @@ impl App {
     /// 扱いを選ぶ板を出す（もう一度では聞かない）
     fn open_loading(&mut self, path: PathBuf, practice: Option<PracticeOptions>, ask_kinds: bool) {
         self.remember_place();
-        // やり直しなどで途中の曲を捨てるときも、そこまでの記録は残す
         self.save_unfinished();
         // 選曲で HH を叩いていた続きで、特殊な音の板を開き直さないように
         self.last_hh_us = None;
@@ -3402,15 +3400,24 @@ impl App {
         self.songs.set_stats(stats);
     }
 
-    /// 遊んでいる途中の曲があれば、そこまでの記録を残す（STAGE FAILED や、途中でやめたとき）
+    /// 遊んでいる途中の曲があれば、最後まで行かずに終える。普通のプレイを途中でやめたら、記録には残さない
+    /// （残すのは遊んだ時間だけ。スコアは最後まで遊んだときに出るもの）。STAGE FAILED で中断したプレイは、
+    /// 苦手な所を出すのに使うので残す（ランキングには出さない）。区間練習と基礎練習は、叩き終えた分を残す
     fn save_unfinished(&mut self) {
-        if let Screen::Play(p, view) = &self.screen {
-            let now = view.frozen_ms().unwrap_or_else(|| p.now_ms());
+        let Screen::Play(p, view) = &self.screen else {
+            return;
+        };
+        let failed_ms = view.frozen_ms();
+        let now = failed_ms.unwrap_or_else(|| p.now_ms());
+        let session = if p.plain() && failed_ms.is_none() {
+            self.history.save_time(p, now, None);
+            None
+        } else {
             let finish = view.finish(p, now);
-            let session = self.history.save(p, Some(play_score(&finish, false)), now);
-            self.ranking.set_latest(session);
-            self.songs.set_stats(self.history.chart_stats());
-        }
+            self.history.save(p, Some(play_score(&finish, false)), now)
+        };
+        self.ranking.set_latest(session);
+        self.songs.set_stats(self.history.chart_stats());
     }
 
     fn add_song_dir(&mut self, dir: PathBuf) {
@@ -3764,7 +3771,7 @@ impl App {
                     && !play.skipped()
                     && view.gauge_empty()
                 {
-                    // 上流と同じく、音を止めて STAGE FAILED を出し、選曲に戻る（記録は残す）
+                    // 上流と同じく、音を止めて STAGE FAILED を出し、選曲に戻る
                     view.start_failure(play.view_ms(self.config.visual_offset_ms));
                     play.silence();
                     self.sfx.play(Se::StageFailed);
