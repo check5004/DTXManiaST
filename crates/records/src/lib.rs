@@ -1047,6 +1047,33 @@ impl Records {
         .collect()
     }
 
+    /// 普通のプレイ（引き継いだ記録も）1 回を消す。音符ごとの結果も消えるので、リプレイも見られなくなる。
+    /// 消したら true（練習や、もう無い番号なら何もしない）。
+    /// 遊んだ時間は、その日に練習した時間として残す
+    pub fn delete_play(&mut self, session_id: i64) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let found = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND kind IN ('play', 'imported'))",
+            params![session_id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !found {
+            return Ok(false);
+        }
+        for sql in [
+            "DELETE FROM hits WHERE lap_id IN (SELECT id FROM laps WHERE session_id = ?1)",
+            "DELETE FROM strays WHERE lap_id IN (SELECT id FROM laps WHERE session_id = ?1)",
+            "DELETE FROM laps WHERE session_id = ?1",
+            "DELETE FROM play_scores WHERE session_id = ?1",
+            "UPDATE play_time SET session_id = NULL WHERE session_id = ?1",
+            "DELETE FROM sessions WHERE id = ?1",
+        ] {
+            tx.execute(sql, params![session_id])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// セッション `session_id` が譜面のランキング（[`Records::ranking`] と同じ並び）の何位か（1 から）。
     /// ランキングに入らないプレイ（練習・基礎練習・スコアの無いプレイ・ほかの譜面）は None
     pub fn ranking_place(&self, chart_path: &str, session_id: i64) -> Result<Option<usize>> {
@@ -2111,6 +2138,43 @@ mod tests {
         assert_eq!(lags[1].settings, "{\"input_offset_ms\":3}");
         assert_eq!(lags[1].chart_path, "songs/a/master.dtx");
         assert_eq!(r.recent_lags(1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deleting_a_play_removes_its_notes_but_not_the_time() {
+        let mut r = Records::open_in_memory().unwrap();
+        let all = "2".repeat(64);
+        let best = r
+            .save(&chart(1), &scored(100, 900_000, 95.5, &all, true))
+            .unwrap();
+        let other = r
+            .save(&chart(1), &scored(200, 500_000, 60.0, &all, true))
+            .unwrap();
+        r.add_play_time(time_kind::PLAY, 100, 90_000, Some(best))
+            .unwrap();
+        let mut practice = play(300, 1.0, vec![]);
+        practice.kind = SessionKind::Practice;
+        let practice = r.save(&chart(1), &practice).unwrap();
+        let rows = |r: &Records, table: &str| -> i64 {
+            let sql = format!("SELECT COUNT(*) FROM {table}");
+            r.conn.query_row(&sql, [], |row| row.get(0)).unwrap()
+        };
+        let laps = rows(&r, "laps");
+        assert!(r.delete_play(best).unwrap());
+        let left: Vec<i64> = r
+            .ranking("songs/a/master.dtx", 10)
+            .unwrap()
+            .iter()
+            .map(|e| e.entry.session_id)
+            .collect();
+        assert_eq!(left, [other]);
+        assert_eq!(rows(&r, "laps"), laps - 1);
+        assert_eq!(rows(&r, "play_scores"), 1);
+        assert_eq!(r.play_times(None).unwrap().len(), 1);
+        // もう無い記録と、練習の記録は消さない
+        assert!(!r.delete_play(best).unwrap());
+        assert!(!r.delete_play(practice).unwrap());
+        assert_eq!(rows(&r, "sessions"), 2);
     }
 
     #[test]

@@ -520,6 +520,8 @@ enum Guarded {
     DrillLead,
     /// リプレイで見ている所を区間練習（RD。キーボードは P）
     ReplayPractice,
+    /// 選曲のランキングの記録（セッションの番号）を消す（キーボードとマウスだけ）
+    DeletePlay(i64),
 }
 
 impl Guarded {
@@ -534,6 +536,7 @@ impl Guarded {
             Guarded::WriteChokes => t("Write to Chart", "譜面に書く"),
             Guarded::DrillWay => t("Mode", "やり方"),
             Guarded::DrillLead => t("Lead Hand", "手順"),
+            Guarded::DeletePlay(_) => t("Delete Record", "記録を消す"),
         }
     }
 }
@@ -543,6 +546,8 @@ struct Confirm {
     action: Guarded,
     screen: std::mem::Discriminant<Screen>,
     question: String,
+    /// 問いの下に小さく出す説明（無ければ空）
+    note: String,
 }
 
 struct App {
@@ -2988,6 +2993,21 @@ impl App {
                 .to_owned(),
                 Duration::from_secs(3),
             ),
+            Some(Picked::Delete(session)) => {
+                let Some(what) = self.ranking.describe(session) else {
+                    return;
+                };
+                self.sfx.play(Se::Change);
+                self.confirm = Some(Confirm {
+                    action: Guarded::DeletePlay(session),
+                    screen: std::mem::discriminant(&self.screen),
+                    question: t("Delete this record?", "この記録を消しますか？").to_owned(),
+                    note: tf!(
+                        "{what}. Its replay goes too, and this can't be undone.",
+                        "{what}。リプレイも消え、元には戻せません。"
+                    ),
+                });
+            }
             None => {}
         }
     }
@@ -4551,6 +4571,18 @@ impl App {
                 let chart = self.songs.selected_chart();
                 self.close_then(AfterClose::Records(chart), Duration::ZERO);
             }
+            ConfigAction::Run(ItemId::OpenSongFolder) => {
+                if let Some(chart) = self.songs.selected_chart()
+                    && let Err(e) = dev_report::reveal(&chart)
+                {
+                    log::warn!("cannot open the folder of {}: {e}", chart.display());
+                    self.toast(tf!(
+                        "Couldn't open {}",
+                        "{} を開けませんでした",
+                        chart.parent().unwrap_or(&chart).display()
+                    ));
+                }
+            }
             ConfigAction::Run(ItemId::AllSettings) => {
                 self.quick = None;
                 self.sfx.preview(None);
@@ -5502,6 +5534,7 @@ impl App {
         if !matches!(self.screen, Screen::Select)
             || self.after_close.is_some()
             || self.quick.is_some()
+            || self.confirm.is_some()
         {
             self.wheel = 0.0;
             return;
@@ -5570,6 +5603,7 @@ impl App {
                 KeyCode::ArrowUp => RankInput::Up,
                 KeyCode::ArrowDown => RankInput::Down,
                 KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => RankInput::Decide,
+                KeyCode::Delete => RankInput::Delete,
                 KeyCode::Escape | KeyCode::Backspace | KeyCode::KeyV => RankInput::Cancel,
                 _ => return,
             };
@@ -5939,6 +5973,7 @@ impl App {
             action,
             screen: std::mem::discriminant(&self.screen),
             question,
+            note: String::new(),
         });
     }
 
@@ -5962,7 +5997,22 @@ impl App {
             Guarded::DrillWay => self.drills_input(drill_menu::Input::Way),
             Guarded::DrillLead => self.drills_input(drill_menu::Input::Lead),
             Guarded::ReplayPractice => self.replay_input(DrumLane::RD),
+            Guarded::DeletePlay(session) => self.delete_play(session),
         }
+    }
+
+    /// ランキングの記録を消す（確かめたあと）
+    fn delete_play(&mut self, session: i64) {
+        if !self.history.delete_play(session) {
+            self.sfx.play(Se::Cancel);
+            self.toast(t("Couldn't delete the record", "記録を消せませんでした").to_owned());
+            return;
+        }
+        self.sfx.play(Se::Change);
+        // ベストの達成率やランクも、残った記録で出し直す
+        self.songs.set_stats(self.history.chart_stats());
+        self.ranking.invalidate();
+        self.toast(t("Record deleted", "記録を消しました").to_owned());
     }
 
     /// 間違えて始めた曲から戻る（読み込み中と、最初の叩く音符の少し前まで、LC を続けて 2 回）。
@@ -6965,14 +7015,6 @@ impl App {
         let output = egui_ctx.run_ui(input, |ui| {
             self.draw_screen(ui, &ports, scanning, &mut mouse, &mut result_actions);
             let ctx = ui.ctx().clone();
-            // 下の操作の説明は、マウスでも押せる
-            let clicked = ctx.input(|i| {
-                let clicked = i.pointer.primary_clicked();
-                clicked.then(|| i.pointer.interact_pos()).flatten()
-            });
-            let area = ctx.content_rect();
-            let c = Canvas::overlay(&ctx.layer_painter(egui::LayerId::background()), area);
-            self.pressed = clicked.and_then(|p| self.gfx.press_at(c.to_nx(p)));
             // 遊んでいるあいだは、しばらく動かしていないマウスの矢印を隠す（動かすか一時停止すると出る）
             if hide_pointer && ctx.input(|i| i.pointer.time_since_last_movement()) > POINTER_HIDE_S
             {
@@ -7034,7 +7076,14 @@ impl App {
             ));
             self.shutter
                 .draw(&Canvas::overlay(&top, ctx.content_rect()), &mut self.gfx);
-            self.perf.draw(&Canvas::overlay(&top, ctx.content_rect()));
+            let c = Canvas::overlay(&top, ctx.content_rect());
+            self.perf.draw(&c);
+            // 下の操作の説明と、確かめの「はい・いいえ」は、マウスでも押せる
+            let clicked = ctx.input(|i| {
+                let clicked = i.pointer.primary_clicked();
+                clicked.then(|| i.pointer.interact_pos()).flatten()
+            });
+            self.pressed = clicked.and_then(|p| self.gfx.press_at(c.to_nx(p)));
         });
         self.perf.frames.built();
         if let Some(state) = &mut self.egui_state {
@@ -7074,12 +7123,12 @@ impl App {
         }
     }
 
-    /// 下の操作の説明を押した。そのパッドを叩くかキーを押すのと同じ（確かめを開いているあいだは効かない）
+    /// 下の操作の説明を押した。そのパッドを叩くかキーを押すのと同じ。
+    /// 確かめを開いているあいだは、その「はい・いいえ」だけ
     fn press(&mut self, press: Press) {
-        if self.confirm.is_some() {
-            return;
-        }
         match press {
+            Press::Answer(yes) => self.answer_confirm(yes),
+            _ if self.confirm.is_some() => {}
             Press::Pad(pad) => self.on_menu_pad(pad.lane(), host_us()),
             Press::Key(code) => self.on_key(code),
         }
@@ -7088,8 +7137,7 @@ impl App {
     /// 2 回叩いて確かめる操作の、1 回目のあとの「続けて叩くと」と、開いている確かめ
     fn draw_guard(&mut self, c: &Canvas) {
         if let Some(confirm) = &self.confirm {
-            let question = confirm.question.clone();
-            pad_guard::draw_confirm(c, &mut self.gfx, &question);
+            pad_guard::draw_confirm(c, &mut self.gfx, &confirm.question, &confirm.note);
         } else if let Some((lane, action)) = self.guard.armed(Instant::now()) {
             pad_guard::draw_armed(c, &mut self.gfx, lane, action.label());
         }

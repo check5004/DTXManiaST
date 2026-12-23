@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use chrono::TimeZone;
-use egui::{Color32, Pos2};
-use i18n::t;
+use egui::{Color32, Pos2, Stroke};
+use i18n::{t, tf};
 use records::RankEntry;
 
 use crate::gfx::{Canvas, Gfx};
@@ -26,6 +26,8 @@ const EMPTY_H: f32 = 112.0;
 const ROW_Y: f32 = Y + 40.0;
 const ROW_H: f32 = 47.0;
 const ROWS: usize = 5;
+/// 行の右上の、消す「×」の大きさ
+const DELETE: f32 = 20.0;
 
 const ORANGE: Color32 = Color32::from_rgb(0xFF, 0xB8, 0x40);
 const GOLD: Color32 = Color32::from_rgb(255, 210, 58);
@@ -42,6 +44,8 @@ pub enum RankInput {
     Up,
     Down,
     Decide,
+    /// 選んでいる記録を消す
+    Delete,
     Cancel,
 }
 
@@ -52,6 +56,8 @@ pub enum Picked {
     Replay(i64),
     /// ほかの DTXMania から引き継いだ記録。スコアだけで、リプレイは無い
     ScoreOnly,
+    /// この記録を消したい（消すかどうかは、このあと確かめる）
+    Delete(i64),
 }
 
 /// 選曲の左上のランキング
@@ -71,8 +77,9 @@ pub struct Ranking {
     cursor: usize,
     /// 一番上に見せている行
     top: usize,
-    /// マウスが乗っている行
+    /// マウスが乗っている行と、その行の消す「×」の上か
     hover: Option<usize>,
+    hover_delete: bool,
     /// 最後に遊んだプレイ（セッションの番号）。この譜面のランキングに入っていれば、その行を光らせる
     latest: Option<i64>,
     /// `latest` が変わってから、まだランキングを読んでいない（読んだら選ぶ行をその行にする）
@@ -184,6 +191,7 @@ impl Ranking {
             }
             RankInput::Up | RankInput::Down => (None, None),
             RankInput::Decide => self.pick(self.cursor),
+            RankInput::Delete => (None, self.delete(self.cursor)),
             RankInput::Cancel => {
                 self.focus = false;
                 (Some(Se::Cancel), None)
@@ -198,6 +206,28 @@ impl Ranking {
             Some(_) => (Some(Se::Cancel), Some(Picked::ScoreOnly)),
             None => (None, None),
         }
+    }
+
+    /// 行 `i` の記録を消したい
+    fn delete(&self, i: usize) -> Option<Picked> {
+        let e = self.entries.get(i)?;
+        Some(Picked::Delete(e.entry.session_id))
+    }
+
+    /// 番号 `session` の記録の、順位とスコアと遊んだ日（消す前の確かめに出す）
+    pub fn describe(&self, session: i64) -> Option<String> {
+        let i = self
+            .entries
+            .iter()
+            .position(|e| e.entry.session_id == session)?;
+        let e = &self.entries[i].entry;
+        let score = grouped(e.score.as_ref()?.score);
+        let day = day_label(e.started_at);
+        Some(tf!(
+            "#{}  {score}  ({day})",
+            "{} 位  {score}（{day}）",
+            i + 1
+        ))
     }
 
     /// 選んでいる行が見えるように送る
@@ -275,11 +305,20 @@ impl Ranking {
         clicked: Option<Pos2>,
     ) -> (Option<Se>, Option<Picked>) {
         self.hover = hover.and_then(|p| self.row_at(p));
-        let Some(i) = clicked.and_then(|p| self.row_at(p)) else {
+        self.hover_delete = hover.is_some_and(|p| self.on_delete(p));
+        let Some((p, i)) = clicked.and_then(|p| Some((p, self.row_at(p)?))) else {
             return (None, None);
         };
         self.cursor = i;
+        if self.on_delete(p) {
+            return (None, self.delete(i));
+        }
         self.pick(i)
+    }
+
+    /// 点 `p` が、その行の消す「×」の上か（右上の角）
+    fn on_delete(&self, p: Pos2) -> bool {
+        self.row_at(p).is_some() && p.x >= X + W - 8.0 - DELETE && (p.y - ROW_Y) % ROW_H < DELETE
     }
 
     /// ホイールで `lines` 行送る（上へ回すと正で、上の順位へ）
@@ -387,8 +426,8 @@ impl Ranking {
         }
         let help = if self.focus {
             t(
-                "↑↓ Select · Enter Play · Esc Back",
-                "↑↓ 選ぶ・Enter 再生・Esc 戻る",
+                "↑↓ Select · Enter Play · Del Delete · Esc Back",
+                "↑↓ 選ぶ・Enter 再生・Delete 消す・Esc 戻る",
             )
         } else {
             t(
@@ -485,7 +524,22 @@ impl Ranking {
             ui::text_center(c, g, tag, X + 182.0 + tw / 2.0, ty + 1.0, &style, tw);
         }
         let play = if e.replay { PLAYABLE } else { NO_REPLAY };
-        ui::triangle(c, X + W - 30.0, mid, 13.0, 1, play);
+        ui::triangle(c, X + W - 38.0, mid, 13.0, 1, play);
+        // マウスを乗せた行に、消す「×」
+        if hovered {
+            let (cx, cy) = (x0 + w - DELETE / 2.0, y + DELETE / 2.0);
+            let color = if self.hover_delete {
+                ui::dot(c, cx, cy, 8.5, Color32::from_rgb(190, 46, 58));
+                Color32::WHITE
+            } else {
+                ui::MUTED
+            };
+            let line = Stroke::new(1.8 * c.scale(), color);
+            for (dx, dy) in [(3.6, 3.6), (3.6, -3.6)] {
+                c.painter()
+                    .line_segment([c.pos(cx - dx, cy - dy), c.pos(cx + dx, cy + dy)], line);
+            }
+        }
     }
 
     /// 行 `i` の札（引き継いだ記録、譜面を書き換える前、途中でやめた）
@@ -580,6 +634,26 @@ mod tests {
         let mut r = loaded(vec![entry(9, false, None)]);
         r.toggle_focus();
         assert_eq!(r.cursor, 0);
+    }
+
+    #[test]
+    fn a_record_is_picked_for_deletion_by_key_or_the_corner_of_its_row() {
+        let mut r = loaded(vec![entry(7, true, Some(1)), entry(3, false, None)]);
+        r.toggle_focus();
+        r.input(RankInput::Down);
+        assert_eq!(r.input(RankInput::Delete), (None, Some(Picked::Delete(3))));
+        // 2 行目の右上の角。同じ行のほかの所は、いつもどおり
+        let corner = pos2(X + W - 14.0, ROW_Y + ROW_H + 8.0);
+        assert_eq!(
+            r.mouse(Some(corner), Some(corner)),
+            (None, Some(Picked::Delete(3)))
+        );
+        assert!(r.hover_delete);
+        let below = pos2(X + W - 14.0, ROW_Y + ROW_H + 30.0);
+        assert_eq!(r.mouse(Some(below), Some(below)).1, Some(Picked::ScoreOnly));
+        assert!(!r.hover_delete);
+        assert!(r.describe(3).unwrap().contains("100"));
+        assert_eq!(r.describe(99), None);
     }
 
     #[test]

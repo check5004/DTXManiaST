@@ -383,6 +383,23 @@ impl History {
             .map(|()| now)
     }
 
+    /// ランキングの記録（セッションの番号）を 1 つ消す。消せたら true
+    pub fn delete_play(&mut self, session_id: i64) -> bool {
+        let Some(records) = self.records.as_mut() else {
+            return false;
+        };
+        match records.delete_play(session_id) {
+            Ok(done) => {
+                log::info!("deleted the record {session_id}: {done}");
+                done
+            }
+            Err(e) => {
+                log::warn!("cannot delete the record {session_id}: {e}");
+                false
+            }
+        }
+    }
+
     /// 補正のおすすめ。`charts` はこの曲の譜面（難易度すべて）、`global_now` と `song_now` は今の補正。
     /// `since`（UNIX 秒。遅れを合わせた時刻）があれば、それより後に始めたプレイだけから出す。
     /// 記録が読めなければ、記録の無いときと同じ（何もすすめない）

@@ -326,6 +326,8 @@ pub enum ItemId {
     SongRecords,
     /// 選んでいる曲（難易度すべて）をお気に入りにする
     SongFavorite,
+    /// 選んでいる曲のフォルダを開く
+    OpenSongFolder,
     /// 簡易設定から、選んでいる曲の特殊な音の扱いへ
     SongSounds,
     /// 選んでいる曲（難易度すべて）の、特殊な音の種類ごとの扱い（全部の曲の設定は変えない）
@@ -1519,10 +1521,7 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64, page: Pa
         }
     });
     // 簡易設定でこの曲を選んでいれば、この曲の補正はこの曲の組の終わり（全部の曲の見出しの前）に
-    let song_end = rows
-        .iter()
-        .position(|r| matches!(r.ctl, Ctl::Heading) && r.name == all_songs_heading())
-        .filter(|&end| page == Page::Quick && end < i);
+    let song_end = song_rows_end(rows).filter(|&end| page == Page::Quick && end < i);
     match (song_end, song_row) {
         (Some(end), Some(song_row)) => {
             // うしろから入れる（前に入れると i がずれる）
@@ -2777,7 +2776,35 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
     {
         add_timing_rows(&mut out, t, get(Setting::InputAdjust, c), page);
     }
+    // この曲の組の一番下（補正の行の下）
+    if page == Page::Quick
+        && info.song
+        && let Some(end) = song_rows_end(&out)
+    {
+        out.insert(end, song_folder_row());
+    }
     out
+}
+
+/// 選んでいる曲のフォルダを開く行
+fn song_folder_row() -> Row {
+    action(
+        ItemId::OpenSongFolder,
+        t("Open Song Folder", "曲のフォルダを開く"),
+        String::new(),
+        t(
+            "Shows this song's files in a file window, for when you want to check, move or delete them.",
+            "この曲のファイルの入ったフォルダを開きます。中身を確かめたり、移したり消したりしたいときに使います。",
+        )
+        .to_owned(),
+        None,
+    )
+}
+
+/// 簡易設定の、この曲の組の終わり（全部の曲の見出しの前）
+fn song_rows_end(rows: &[Row]) -> Option<usize> {
+    rows.iter()
+        .position(|r| matches!(r.ctl, Ctl::Heading) && r.name == all_songs_heading())
 }
 
 /// 基礎練習の一時停止の板。続ける・やり直す・基礎練習の画面へ・やめて結果へと、演奏中に変えられる設定。
@@ -6599,8 +6626,10 @@ mod tests {
         let quick = rows(Page::Quick, &i);
         assert_eq!(quick[0].name, "この曲");
         let all = quick.iter().position(|r| r.name == "全部の曲").unwrap();
-        assert_eq!(quick[all - 2].id, Some(ItemId::SongOffset));
-        assert_eq!(quick[all - 1].id, Some(ItemId::ApplyAdvice));
+        assert_eq!(quick[all - 3].id, Some(ItemId::SongOffset));
+        assert_eq!(quick[all - 2].id, Some(ItemId::ApplyAdvice));
+        // 曲のフォルダを開く行は、組の一番下
+        assert_eq!(quick[all - 1].id, Some(ItemId::OpenSongFolder));
         let at = pos(&quick, ItemId::Value(Setting::InputAdjust)).unwrap();
         assert!(at > all);
         assert_ne!(quick[at + 1].id, Some(ItemId::SongOffset));
@@ -6631,7 +6660,7 @@ mod tests {
         assert_eq!(quick[at + 1].id, Some(ItemId::ApplyAdvice));
         assert_eq!(quick[at + 1].value, "全体 +3 → +12、この曲 +0 → -4 ms");
         let all = quick.iter().position(|r| r.name == "全部の曲").unwrap();
-        assert_eq!(quick[all - 1].id, Some(ItemId::SongOffset));
+        assert_eq!(quick[all - 2].id, Some(ItemId::SongOffset));
         for page in [Page::Cat(Cat::Fav), Page::Cat(Cat::Timing)] {
             let list = rows(page, &i);
             assert!(pos(&list, ItemId::SongOffset).is_none(), "{page:?}");
@@ -7773,16 +7802,17 @@ mod tests {
         let quick = ids(&rows(Page::Quick, &info));
         // 区間練習が一番上（開いたときに選んでいる）、その下に記録・お気に入り・この曲の音のバランス
         assert_eq!(
-            quick[..4],
+            quick[..5],
             [
                 ItemId::PracticeSong,
                 ItemId::SongRecords,
                 ItemId::SongFavorite,
-                ItemId::DrumMix
+                ItemId::DrumMix,
+                ItemId::OpenSongFolder
             ]
         );
-        assert_eq!(quick[4..fav.len() + 4], fav[..]);
-        assert_eq!(quick[fav.len() + 4..], [ItemId::AllSettings]);
+        assert_eq!(quick[5..fav.len() + 5], fav[..]);
+        assert_eq!(quick[fav.len() + 5..], [ItemId::AllSettings]);
         let list = rows(Page::Quick, &info);
         let mut v = ConfigView::panel(Page::Quick);
         assert_eq!(

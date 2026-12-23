@@ -573,6 +573,8 @@ pub struct Gfx {
 pub enum Press {
     Pad(crate::settings_ui::Pad),
     Key(winit::keyboard::KeyCode),
+    /// 開いている確かめの「はい」（true）と「いいえ」
+    Answer(bool),
 }
 
 impl Gfx {
