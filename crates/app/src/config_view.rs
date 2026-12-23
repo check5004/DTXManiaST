@@ -2026,10 +2026,18 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     t("Resume", "演奏に戻る")
                 },
                 String::new(),
-                t(
-                    "Unpause and continue from where you stopped (Space works too).",
-                    "一時停止をやめて、止めたところから続けます（Space でも戻ります）。",
-                )
+                if practice {
+                    t(
+                        "Unpause and continue from where you stopped (Space works too).",
+                        "一時停止をやめて、止めたところから続けます（Space でも戻ります）。",
+                    )
+                } else {
+                    t(
+                        "Counts 4-3-2-1 from a little before where you stopped, then continues \
+                         (Space works too).",
+                        "止めた所の少し前から流して、4・3・2・1 と数えてから続けます（Space でも戻ります）。",
+                    )
+                }
                 .to_owned(),
                 None,
             );

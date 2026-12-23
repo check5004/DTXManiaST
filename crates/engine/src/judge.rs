@@ -428,6 +428,11 @@ impl Judge {
         self.tally.combo = 0;
     }
 
+    /// 今の打撃を空打ちに数えなかったことにする（一時停止から続けて、止めた所まで数えているあいだに叩いた）
+    pub fn forget_stray(&mut self) {
+        self.tally.stray = self.tally.stray.saturating_sub(1);
+    }
+
     /// レーン `lane` の音符を自動で叩くか
     pub fn is_auto(&self, lane: DrumLane) -> bool {
         self.auto[lane as usize]

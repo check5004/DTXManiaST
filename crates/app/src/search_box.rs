@@ -146,7 +146,7 @@ impl SearchBox {
             }
         }
         let cursor = (x + 3.0, Y + 10.0, 2.0, 26.0);
-        if (self.typed.elapsed().as_secs_f32() / BLINK_S) as u32 % 2 == 0 {
+        if ((self.typed.elapsed().as_secs_f32() / BLINK_S) as u32).is_multiple_of(2) {
             c.fill(cursor.0, cursor.1, cursor.2, cursor.3, ui::YELLOW);
         }
         if let Some(n) = hits {

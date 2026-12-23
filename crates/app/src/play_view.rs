@@ -29,6 +29,7 @@ use crate::lane_layout::{
     Layout,
 };
 use crate::movie::Movies;
+use crate::pause_care::GaugeLeft;
 use crate::rim_look::{CHIP_H, CHIP_W, PAD_SIZE, RimLook, rim_chips, rim_ring};
 use crate::text::Style;
 
@@ -1093,6 +1094,11 @@ impl PlayView {
         self.gauge.empty()
     }
 
+    /// あと `misses` 個 MISS を出したときの、ゲージの残り
+    pub fn gauge_left(&self, misses: usize) -> GaugeLeft {
+        self.gauge.left_after(misses)
+    }
+
     /// STAGE FAILED を始める。`now_ms` は今の曲の時刻（譜面をそこで止める）
     pub fn start_failure(&mut self, now_ms: f64) {
         self.failed.get_or_insert((Instant::now(), now_ms));
@@ -1402,6 +1408,7 @@ impl PlayView {
         self.draw_chokes(c, g, play, now_ms, px_per_ms);
         self.draw_chips(c, g, play, now_ms, px_per_ms, now);
         self.draw_hands(c, g, play, now_ms, px_per_ms);
+        self.draw_lead_in(c, play, now_ms, px_per_ms);
         self.draw_shutters(c, g);
         if self.looks.progress {
             self.draw_progress(outer, g, play, now_ms);
@@ -1440,7 +1447,10 @@ impl PlayView {
         let tempo = self
             .shows_tempo(play)
             .then(|| crate::tempo_hud::readout(play, now_ms));
-        if let Some(r) = &tempo
+        if let Some(l) = play.lead_in() {
+            // 数えているあいだは、BPM の場所に残りの数
+            crate::pause_care::draw_count(c, g, l, play.now_ms());
+        } else if let Some(r) = &tempo
             && play.practice.is_none()
         {
             crate::tempo_hud::draw_column(c, g, r);
@@ -1749,6 +1759,30 @@ impl PlayView {
         }
     }
 
+    /// 一時停止から続けて数えているあいだ、止めた所に線を引き、判定の済んだ所（線より手前）を暗くする
+    fn draw_lead_in(&self, c: &Canvas, play: &Play, now_ms: f64, px_per_ms: f32) {
+        let Some(l) = play.lead_in() else {
+            return;
+        };
+        let ahead = ((l.until_ms - now_ms) as f32 * px_per_ms).max(0.0);
+        let (judge, stop) = (self.looks.judge_y(), self.looks.ahead_y(ahead));
+        let width = self.looks.layout.width();
+        c.fill(
+            LANES_LEFT,
+            judge.min(stop),
+            width,
+            ahead,
+            Color32::from_black_alpha(168),
+        );
+        c.fill(
+            LANES_LEFT,
+            stop - 1.5,
+            width,
+            3.0,
+            crate::settings_ui::ORANGE,
+        );
+    }
+
     /// 練習で、前の段で同じ拍のミスが重なった拍を、今の段の周の譜面の下に赤い帯で光らせる
     /// （帯は拍の頭から次の拍まで。拍の名前「62-3」を判定の線の側の端に）
     fn draw_focus_beats(
@@ -1865,7 +1899,11 @@ impl PlayView {
             if looks.beyond_edge(y) {
                 break;
             }
-            if play.judge.is_done(i) || !visible(n.ms) {
+            // 一時停止から続けて数えているあいだは、止めた所までの判定の済んだ音符も流す（暗くする）
+            let again = play
+                .lead_in()
+                .is_some_and(|l| (now_ms..l.until_ms).contains(&n.ms));
+            if (play.judge.is_done(i) && !again) || !visible(n.ms) {
                 continue;
             }
             // 基礎練習の「見ないで」「聞いてまねる」と曲の練習の「音符を隠す」は、隠した小節の音符を描かない
@@ -2826,6 +2864,8 @@ impl PlayView {
 
 /// ゲージがここまで減ったら STAGE FAILED（上流 `GAUGE_MIN`。0 を少し下回るまでは耐える）
 const GAUGE_MIN: f64 = -0.1;
+/// 叩くのをやめたときに、早めに一時停止する残り（[`GaugeLeft::Low`]）
+const GAUGE_LOW: f64 = 0.25;
 /// STAGE FAILED の画像が閉じきるまで（上流は 2 ミリ秒 × 100）
 const FAIL_CLOSE: f64 = 200.0;
 /// STAGE FAILED を出しておく時間（上流は 2 ミリ秒 × 1000）
@@ -3229,6 +3269,20 @@ impl Gauge {
             self.risky_left == 0
         } else {
             self.value <= GAUGE_MIN
+        }
+    }
+
+    /// あと `misses` 個 MISS を出したときの残り
+    fn left_after(mut self, misses: usize) -> GaugeLeft {
+        for _ in 0..misses.min(200) {
+            self.apply(Judgement::Miss);
+        }
+        if self.empty() {
+            GaugeLeft::Last
+        } else if self.value <= GAUGE_LOW {
+            GaugeLeft::Low
+        } else {
+            GaugeLeft::Plenty
         }
     }
 
@@ -3703,6 +3757,12 @@ mod tests {
         // POOR には減り方をかけない
         small.apply(Judgement::Poor);
         assert!((small.value - (2.0 / 3.0 - 0.01025 - 0.017)).abs() < 1e-9);
+        // 始めの 2/3 から、続けて 38 回 MISS を出すと尽きる
+        let start = Gauge::new(GaugeRule::default());
+        let first = |left: GaugeLeft| (0..100).find(|&n| start.left_after(n) == left);
+        assert_eq!(first(GaugeLeft::Plenty), Some(0));
+        assert_eq!(first(GaugeLeft::Low), Some(21));
+        assert_eq!(first(GaugeLeft::Last), Some(38));
     }
 
     #[test]

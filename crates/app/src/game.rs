@@ -25,6 +25,7 @@ use crate::drill::{DrillOutcome, DrillPlay};
 use crate::history::OvercomeCheck;
 use crate::midi::RawMidi;
 use crate::pad_mute::{self, PadMute, SongNote};
+use crate::pause_care::{Away, GaugeLeft, LeadIn};
 use crate::practice::{
     CLEAR_HOLD_MS, LapSummary, Practice, PracticeOptions, StrayHint, TIME_UP_HOLD_MS,
     count_per_measure,
@@ -119,6 +120,11 @@ const LAY_MARGIN_MS: f64 = 500.0;
 
 /// 自動で鳴らす音（BGM・効果音など）を、今よりこれだけ先の分まで出力に渡しておく（ミリ秒）
 const AUTO_AHEAD_MS: f64 = 1500.0;
+
+/// 一時停止から続けるとき、まだ判定していなかった音符の、これだけ前までを「止めた所」とする（ミリ秒）
+const OPEN_NOTE_MS: f64 = 40.0;
+/// ゲージの残りを見るとき、判定の線に着くまでこれだけの音符も数える（ミリ秒）
+const DUE_MS: f64 = 50.0;
 
 /// 自動で叩いたときのレーンの光の強さ（ベロシティ）
 const AUTO_VELOCITY: u8 = 100;
@@ -706,6 +712,10 @@ pub struct Play {
     choke_next: usize,
     /// 自分で握ったチョークを拾う（普通の演奏で、拾う設定のときだけ）
     pick: Option<ChokePicker>,
+    /// 叩くのをやめたかの見張り（普通の演奏。やめたら一時停止する）
+    away: Away,
+    /// 一時停止から続けて、止めた所まで数えているところ（普通の演奏）
+    lead_in: Option<LeadIn>,
 }
 
 impl Play {
@@ -1215,6 +1225,8 @@ impl Play {
             grips: false,
             choke_next: 0,
             pick,
+            away: Away::default(),
+            lead_in: None,
         };
         play.refresh_chokes();
         play.lay_laps(start_ms);
@@ -1719,10 +1731,11 @@ impl Play {
     }
 
     /// 一時停止する・つづける（上流 Pause）。止めているあいだは音も曲の時刻も止まり、叩いても数えない。
-    /// 止めたら true
+    /// 普通の演奏は、止めた所の少し前から流して数える（[`LeadIn`]）。止めたら true
     pub fn toggle_pause(&mut self) -> bool {
         match self.paused_ms.take() {
             Some(ms) => {
+                let ms = self.count_in(ms);
                 if let Some(a) = &self.audio {
                     a.set_paused(false);
                 }
@@ -1754,6 +1767,79 @@ impl Play {
         self.paused_ms.is_some()
     }
 
+    /// 普通の演奏を、曲の時刻 `paused` で止めた所から続ける：少し前へ戻して、止めた所まで数え始める。
+    /// 流し始める曲の時刻を返す（数えないなら `paused` のまま）
+    fn count_in(&mut self, paused: f64) -> f64 {
+        // 数えている途中でまた止めたら、はじめに止めた所まで
+        let stopped = self
+            .lead_in
+            .take()
+            .map_or(paused, |l| l.until_ms.max(paused));
+        if self.practice.is_some() || self.drill.is_some() || self.replay.is_some() {
+            return paused;
+        }
+        // 止めるまでに見逃した分は忘れて、ここから見張り直す
+        self.away.jumped();
+        // 止めたときに判定がまだだった、すぐ前の音符からは叩ける
+        let open = (0..self.judge.notes().len())
+            .filter(|&i| !self.judge.is_done(i))
+            .map(|i| &self.judge.notes()[i])
+            .find(|n| !self.judge.is_auto(n.lane));
+        let until = open.map_or(stopped, |n| stopped.min(n.ms - OPEN_NOTE_MS));
+        let beats: Vec<f64> = self.lines.iter().map(|l| l.ms).collect();
+        let Some(l) = LeadIn::new(&beats, until, self.start_ms) else {
+            return paused;
+        };
+        let from = l.from_ms;
+        self.move_clock(paused, from);
+        // メトロノームが鳴っていれば、その音で数えられる
+        if !self.metronome
+            && let (Some(a), Some((accent, plain))) = (self.audio.as_mut(), &self.clicks)
+        {
+            for (i, &ms) in l.counts.iter().enumerate() {
+                let click = if i == 0 { accent } else { plain };
+                a.play_at_tagged(click, ms, click_gain(i == 0), METRONOME_TAG, Bus::Click);
+            }
+        }
+        self.lead_in = Some(l);
+        from
+    }
+
+    /// 一時停止から続けて、止めた所まで数えているところ
+    pub fn lead_in(&self) -> Option<&LeadIn> {
+        self.lead_in.as_ref()
+    }
+
+    /// 判定の時刻 `ms` は、止めた所まで数えているあいだか（音符の無い所を叩いても、空打ちに数えない）
+    fn counting_in(&self, ms: f64) -> bool {
+        self.lead_in
+            .as_ref()
+            .is_some_and(|l| ms < self.judge_ms(l.until_ms))
+    }
+
+    /// 叩くのをやめたので、一時停止したほうがよいか（普通の演奏）。`gauge` は今来ている音符を見逃したときの残り
+    pub fn stopped_hitting(&mut self, gauge: GaugeLeft) -> bool {
+        if self.practice.is_some() || self.drill.is_some() || self.replay.is_some() || self.paused()
+        {
+            return false;
+        }
+        let now = self.judge_ms(self.now_ms());
+        self.away.check(now, gauge)
+    }
+
+    /// 判定の線を過ぎたか、すぐに着く、まだ叩いていない音符の数（自動で叩く音符は数えない）。
+    /// 叩いていなければ、どれも MISS になる
+    pub fn due_notes(&self) -> usize {
+        let until = self.judge_ms(self.now_ms()) + DUE_MS;
+        let notes = self.judge.notes();
+        let end = notes.partition_point(|n| n.ms <= until);
+        // 判定の幅より前の音符は、もう判定してある
+        let from = notes.partition_point(|n| n.ms < until - DUE_MS - 1000.0);
+        (from..end)
+            .filter(|&i| !self.judge.is_done(i) && !self.judge.is_auto(notes[i].lane))
+            .count()
+    }
+
     /// 早送りか巻き戻しをした
     pub fn skipped(&self) -> bool {
         self.skipped
@@ -1765,7 +1851,9 @@ impl Play {
         if self.replay.is_some() || self.paused() {
             return false;
         }
-        let now = self.judge_ms(self.now_ms());
+        // 一時停止から続けて数えているあいだは、止めた所まで来ているものとする
+        let until = self.lead_in.as_ref().map_or(f64::MIN, |l| l.until_ms);
+        let now = self.judge_ms(self.now_ms().max(until));
         self.judge
             .notes()
             .iter()
@@ -1793,6 +1881,8 @@ impl Play {
         self.judge.jump_to(self.judge_ms(to));
         self.chokes.jump_to(self.judge_ms(to));
         self.held_takes.clear();
+        self.away.jumped();
+        self.lead_in = None;
         self.move_clock(now, to);
         Some(to)
     }
@@ -1877,6 +1967,9 @@ impl Play {
             self.practice_events.push(PracticeEvent::Rest);
         }
         let now = self.now_ms();
+        if self.lead_in.as_ref().is_some_and(|l| now >= l.until_ms) {
+            self.lead_in = None;
+        }
         self.lay_laps(now);
         self.flash_demo(now);
         self.note_practice(now);
@@ -1924,6 +2017,9 @@ impl Play {
         for e in &events {
             let note = &self.judge.notes()[e.note];
             let lane = note.lane;
+            if e.judgement == Judgement::Miss && !self.judge.is_auto(lane) {
+                self.away.on_miss(note.ms);
+            }
             if e.offset_ms.is_none() && self.judge.is_auto(lane) {
                 if let Some(d) = self.drill.as_mut() {
                     d.on_hit(note.ms);
@@ -2049,6 +2145,10 @@ impl Play {
                         hh_pedal,
                         half_open,
                     });
+                    // 割り当ての無いパッドでも、叩いていることに変わりはない
+                    if self.paused_ms.is_none() {
+                        self.away.on_hit();
+                    }
                     let target = pad_target(lane, kinds, extra);
                     let take = pad_kinds(&self.extra_lanes, kinds, extra);
                     if let Some(target) = target {
@@ -2125,8 +2225,9 @@ impl Play {
         {
             let ms = self.judge_ms(self.song_ms_at(at_us));
             let groups = self.judge.groups();
-            // 譜面のチョークに当たらなければ、拾うか見る
+            // 譜面のチョークに当たらなければ、拾うか見る（止めた所まで数えているあいだは、もう一度流れている所）
             if self.chokes.grip(ms, lane, &groups).is_none()
+                && !self.counting_in(ms)
                 && let Some(p) = self.pick.as_mut()
                 && p.grip(lane, ms, &groups)
             {
@@ -2251,6 +2352,7 @@ impl Play {
         if self.paused() || self.replay.is_some() {
             return;
         }
+        self.away.on_hit();
         let ms = self.judge_ms(self.song_ms_at(at_us));
         let kinds = match target {
             Target::Lane(_) => KindSet::EMPTY,
@@ -2262,7 +2364,8 @@ impl Play {
             Target::Lane(lane) => lane,
             _ => self.kind_lane(kinds),
         };
-        if let Some(p) = self.pick.as_mut() {
+        let counting_in = self.counting_in(ms);
+        if let Some(p) = self.pick.as_mut().filter(|_| !counting_in) {
             p.hit(lane, ms);
         }
         let timing = HitTiming {
@@ -2349,8 +2452,11 @@ impl Play {
         });
         self.note_held(&struck, articulation, hh_pedal);
         let events = struck.events.clone();
-        // 自動で叩くレーンを叩いても空打ちには数えない
-        if struck.is_stray() && wrong.is_none() && !self.judge.is_auto(lane) {
+        // 自動で叩くレーンを叩いても空打ちには数えない。一時停止から続けて、止めた所まで数えているあいだも
+        // （判定の済んだ音符がもう一度流れているので、一緒に叩いてよい）
+        if struck.is_stray() && self.counting_in(ms) {
+            self.judge.forget_stray();
+        } else if struck.is_stray() && wrong.is_none() && !self.judge.is_auto(lane) {
             self.add_stray(StrayHit {
                 at_ms: ms,
                 lane,
@@ -4495,6 +4601,107 @@ mod tests {
     /// 時計を曲の時刻 `ms` に合わせる（音が出ないときの時計）
     fn set_clock(play: &mut Play, ms: f64) {
         play.fallback_origin_us = host_us() - ((ms - play.start_ms) * 1000.0) as i64;
+    }
+
+    /// 時刻 `ms` に SD を叩く
+    fn hit_snare(play: &mut Play, ms: f64) {
+        set_clock(play, ms);
+        play.update();
+        play.on_key(DrumLane::SD, host_us());
+    }
+
+    /// 一時停止から続けると、止めた所の少し前から流して数える。もう一度流れる音符は判定が済んでいて、
+    /// 一緒に叩いても空打ちにならない
+    #[test]
+    fn resuming_counts_in_from_a_little_before_where_it_stopped() {
+        // BPM 120。小節 1〜3 に 4 分の SD（2000ms から 500ms ごと）
+        let text =
+            "#BPM 120\n#WAV01 sd.ogg\n#00112: 01010101\n#00212: 01010101\n#00312: 01010101\n";
+        let mut p = load_text("count-in", text, &Rules::default());
+        p.audio = None;
+        for ms in [2000.0, 2500.0, 3000.0] {
+            hit_snare(&mut p, ms);
+        }
+        // 3500 は見逃し、4000 は判定の幅の中（まだ叩ける）で止めた
+        set_clock(&mut p, 4100.0);
+        p.update();
+        assert!(p.toggle_pause());
+        assert_eq!(p.lead_in(), None);
+        assert!(!p.toggle_pause());
+        let l = p.lead_in().unwrap().clone();
+        assert_eq!(l.until_ms, 3960.0);
+        assert_eq!(l.counts, [2000.0, 2500.0, 3000.0, 3500.0]);
+        assert!(
+            (l.from_ms..l.from_ms + 200.0).contains(&p.now_ms()),
+            "{}",
+            p.now_ms()
+        );
+        let before = p.judge.tally().clone();
+        assert_eq!((before.perfect, before.miss), (3, 1));
+        for ms in [2000.0, 2600.0, 3500.0] {
+            hit_snare(&mut p, ms);
+        }
+        assert_eq!(p.judge.tally(), &before);
+        assert!(p.strays.is_empty());
+        assert!(!p.before_first_note());
+        // 数えている途中で止めても、はじめに止めた所まで数え直す
+        p.toggle_pause();
+        p.toggle_pause();
+        assert_eq!(p.lead_in(), Some(&l));
+        // 止めた所からは、いつもどおり判定する
+        hit_snare(&mut p, 4000.0);
+        assert_eq!(p.judge.tally().perfect, 4);
+        assert_eq!(p.lead_in(), None);
+        hit_snare(&mut p, 4250.0);
+        assert_eq!((p.judge.tally().stray, p.strays.len()), (1, 1));
+        // 飛んだら数えない
+        p.toggle_pause();
+        p.toggle_pause();
+        assert!(p.lead_in().is_some());
+        p.seek(5000.0);
+        assert_eq!(p.lead_in(), None);
+        // 曲が始まる前なら、そのまま続ける
+        let mut p = load_text("count-in-start", text, &Rules::default());
+        p.audio = None;
+        set_clock(&mut p, -500.0);
+        p.toggle_pause();
+        p.toggle_pause();
+        assert_eq!(p.lead_in(), None);
+    }
+
+    /// 叩くのをやめたら一時停止する。叩かずに続けたら、次に叩くまで止めない。自動で叩く曲では止めない
+    #[test]
+    fn a_play_pauses_itself_when_you_stop_hitting() {
+        let bars: String = (1..30).map(|m| format!("#{m:03}12: 01010101\n")).collect();
+        let text = format!("#BPM 120\n#WAV01 sd.ogg\n{bars}");
+        let mut p = load_text("away", &text, &Rules::default());
+        p.audio = None;
+        hit_snare(&mut p, 2000.0);
+        // 時刻 `from` から 0.1 秒ずつ進めて、止める時刻を探す
+        let stops = |p: &mut Play, from: f64, gauge: GaugeLeft| {
+            (0..200).map(|i| from + f64::from(i) * 100.0).find(|&ms| {
+                set_clock(p, ms);
+                p.update();
+                p.stopped_hitting(gauge)
+            })
+        };
+        // 2500 から見逃して 5 秒
+        assert_eq!(stops(&mut p, 2100.0, GaugeLeft::Plenty), Some(7500.0));
+        assert_eq!(p.due_notes(), 1);
+        p.toggle_pause();
+        p.toggle_pause();
+        assert_eq!(stops(&mut p, 7500.0, GaugeLeft::Plenty), None);
+        // また叩けば、見張り直す。ゲージが残り少なければ早めに
+        hit_snare(&mut p, 28_000.0);
+        assert_eq!(stops(&mut p, 28_100.0, GaugeLeft::Low), Some(31_000.0));
+        let auto = Rules {
+            auto: vec![DrumLane::SD],
+            ..Rules::default()
+        };
+        let mut p = load_text("away-auto", &text, &auto);
+        p.audio = None;
+        assert_eq!(stops(&mut p, 2100.0, GaugeLeft::Last), None);
+        assert_eq!(p.due_notes(), 0);
     }
 
     #[test]

@@ -73,6 +73,7 @@ mod nx_import;
 mod output;
 mod pad_guard;
 mod pad_mute;
+mod pause_care;
 mod perf;
 mod play_view;
 mod practice;
@@ -152,6 +153,7 @@ use crate::loading::{Job, Loading};
 use crate::midi::MidiIn;
 use crate::mixer_view::MixerInput;
 use crate::pad_guard::PadGuard;
+use crate::pause_care::GaugeLeft;
 use crate::play_view::PlayView;
 use crate::practice::{PracticeOptions, PracticeSetup};
 use crate::practice_menu::{Done, Finished, MenuInput, MenuMouse, PracticeMenu, Spot};
@@ -3573,7 +3575,7 @@ impl App {
         let mut finished = false;
         // セットの合間で「やめる」を選んだ（その時刻）
         let mut quit_at = None;
-        // 練習で 1 周叩かなかった（一時停止の板を出す）
+        // 叩くのをやめた。練習なら 1 周叩かなかった（一時停止の板を出す）
         let mut rested = false;
         let lp_held = self.lp_held();
         if let Screen::Play(play, view) = &mut self.screen
@@ -3609,6 +3611,13 @@ impl App {
                     self.sfx.play(Se::StageFailed);
                 } else {
                     finished = play.finished();
+                    // 普通の演奏で叩くのをやめた（ゲージが残り少なければ、無くなる前に早めに止める）
+                    let gauge = if stage_failed && !play.skipped() {
+                        view.gauge_left(play.due_notes())
+                    } else {
+                        GaugeLeft::Plenty
+                    };
+                    rested |= play.stopped_hitting(gauge);
                 }
             }
         }
@@ -3627,11 +3636,13 @@ impl App {
             self.close_then(AfterClose::Result { at_ms }, Duration::ZERO);
         } else if rested && self.quick.is_none() && self.after_close.is_none() {
             // ドラムだけで止められるように、叩くのをやめたら一時停止する（叩かなかった周は数えない）
-            // 基礎練習と待ちモードは周を捨てないので、「この周は数えません」は出さない
-            let drill =
-                matches!(&self.screen, Screen::Play(p, _) if p.drill.is_some() || p.waits());
+            // 普通の演奏には周が無く、基礎練習と待ちモードは周を捨てないので、「この周は数えません」は出さない
+            let no_loop = matches!(
+                &self.screen,
+                Screen::Play(p, _) if p.practice.is_none() || p.drill.is_some() || p.waits()
+            );
             self.open_pause();
-            let text = if drill {
+            let text = if no_loop {
                 t(
                     "Paused because you stopped playing",
                     "叩いていないので一時停止しました",
