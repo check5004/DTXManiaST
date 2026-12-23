@@ -1062,6 +1062,7 @@ dependencies = [
  "rust-embed",
  "rustfft",
  "serde",
+ "serde_json",
  "symphonia",
  "timestretch",
  "toml",

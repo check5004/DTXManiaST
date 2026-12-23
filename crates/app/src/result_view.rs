@@ -174,6 +174,12 @@ pub struct ResultView {
 }
 
 impl ResultView {
+    /// 曲名・難易度の名前の絵の段・レベル。基礎練習なら None
+    pub fn song(&self) -> Option<(&str, usize, Option<f64>)> {
+        let i = &self.info;
+        (!i.drill).then_some((i.title.as_str(), i.finish.difficulty, i.level))
+    }
+
     pub fn new(info: ResultInfo) -> Self {
         let rank = Rank::of(&info.tally);
         let clear = info.cleared.then(|| Clear::of(&info.tally, info.notes));

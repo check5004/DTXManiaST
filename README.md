@@ -235,6 +235,7 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
 - **Quick Settings** (<kbd>F2</kbd> or RD) has the settings you change most, the metronome, and **This Song's Records**: your practice time over the last four weeks and how far you've come on each song.
 - **Results** show your rank, judgements and timing, with a suggested offset. Page 2 shows your weak bars and phrases, one press away from practice.
 - **Replays.** The top-left of song select shows your five best scores for the chart, and plays marked ▶ can be watched again (click one, or press <kbd>V</kbd>). On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Pause a replay to see your timing on the notes and practice those bars from there.
+- **Discord.** Turn on Show Song on Discord (Config > General) and your Discord profile shows the song, difficulty and time left while you play. It's off by default, and scores are never shared.
 
 <table>
 <tr>

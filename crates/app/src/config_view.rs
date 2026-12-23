@@ -30,7 +30,7 @@ use library::Progress;
 use winit::keyboard::KeyCode;
 
 use crate::config::{Config, MASTER_VOLUME_STEP};
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Opt};
 use crate::inputs::{LaneSource, keyboard, lane_label, target_label};
 use crate::model_check::{self, Check, Outcome};
 use crate::settings::{self, Group, Kind};
@@ -4896,6 +4896,9 @@ fn draw_preview(
         Some(ItemId::AudioDevice) => {
             preview_output(c, g, crate::output::output_state(), (x, y, w, h));
         }
+        Some(ItemId::Table(settings::DISCORD)) => {
+            preview_discord(c, g, cfg.settings.flag(settings::DISCORD), (x, y, w, h));
+        }
         Some(
             ItemId::Device(i)
             | ItemId::DeviceState(i)
@@ -4953,6 +4956,96 @@ fn draw_preview(
             preview_auto(c, g, cfg, (x, y, w, h));
         }
         _ => ui::pad_roles(c, g, x, y, w, h),
+    }
+}
+
+/// Discord での見え方と、つながり具合
+fn preview_discord(c: &Canvas, g: &mut Gfx, on: bool, (x, y, w, h): (f32, f32, f32, f32)) {
+    use crate::discord::{Status, song_line, status};
+    let (left, inner) = (x + 14.0, w - 28.0);
+    ui::text(
+        c,
+        g,
+        t("How It Looks on Discord", "Discord での見え方"),
+        left,
+        y + 10.0,
+        &ui::plain(13.0, ui::MUTED),
+        inner,
+    );
+    let (cy, ch) = (y + 32.0, 84.0);
+    ui::round_fill(c, left, cy, inner, ch, 8.0, Color32::from_rgb(43, 45, 49));
+    const ICON: f32 = 64.0;
+    if let Some(icon) = g.skin.tex_built_in("app icon", crate::app_icon::PNG) {
+        let k = ICON / icon.w;
+        let o = Opt {
+            sx: k,
+            sy: k,
+            ..Opt::default()
+        };
+        c.draw_opt(&icon, left + 10.0, cy + 10.0, o);
+    }
+    let lx = left + ICON + 24.0;
+    let room = left + inner - lx - 10.0;
+    let white = ui::plain(15.0, Color32::from_rgb(219, 222, 225));
+    let lines = [
+        ("DTXManiaST".to_owned(), ui::bold(16.0, Color32::WHITE)),
+        (song_line("Neon Skyline", "MASTER", Some(7.45)), white),
+        (
+            t("Playing - 2:31 left", "演奏中・残り 2:31").to_owned(),
+            white,
+        ),
+    ];
+    for (i, (line, style)) in lines.iter().enumerate() {
+        let ly = cy + 9.0 + i as f32 * 22.0;
+        ui::text(c, g, line, lx, ly, style, room);
+    }
+    let (color, now) = match (on, status()) {
+        (false, _) => (
+            ui::MUTED,
+            t("OFF: nothing is shown", "OFF なので、何も出していません"),
+        ),
+        (true, Status::Connected) => (
+            ui::STRONG,
+            t("Connected to Discord", "Discord とつながっています"),
+        ),
+        (true, Status::Looking) => (
+            ui::YELLOW,
+            t(
+                "Discord isn't open on this PC",
+                "この PC で Discord のアプリが開いていません",
+            ),
+        ),
+        (true, Status::Refused) => (
+            ui::ORANGE,
+            t("Discord refused the connection", "Discord に断られました"),
+        ),
+    };
+    let sy = cy + ch + 12.0;
+    ui::round_fill(c, left + 2.0, sy + 6.0, 10.0, 10.0, 5.0, color);
+    ui::text(
+        c,
+        g,
+        now,
+        left + 20.0,
+        sy,
+        &ui::bold(15.0, Color32::WHITE),
+        inner - 20.0,
+    );
+    if on && status() == Status::Connected {
+        ui::paragraph(
+            c,
+            g,
+            t(
+                "Not showing? Make sure activity sharing is on in Discord's settings.",
+                "出ないときは、Discord の設定で、アクティビティの共有が ON か確かめてください。",
+            ),
+            left,
+            sy + 26.0,
+            inner,
+            20.0,
+            y + h - 6.0,
+            &ui::plain(13.0, ui::DIM),
+        );
     }
 }
 
