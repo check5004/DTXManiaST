@@ -97,6 +97,7 @@ mod sfx;
 mod shutter;
 mod skin;
 mod song_adder;
+mod song_level;
 mod songs;
 mod sound_kinds;
 mod stretch;
@@ -926,6 +927,7 @@ fn apply_volumes(config: &Config) {
         config.settings.hit_dynamics(),
         config.settings.dynamics_by_touch(),
     );
+    song_level::set_previews(config.settings.flag(settings::EVEN_SONGS));
 }
 
 /// 2 回叩きと見なす間（上流と同じ 0.5 秒）
@@ -2545,6 +2547,7 @@ impl App {
                 bgm: v.flag(settings::BGM_SOUND),
                 shift_ms: v.number(settings::BGM_ADJUST) as f64,
                 even_parts: v.flag(settings::EVEN_PARTS),
+                even_song: v.flag(settings::EVEN_SONGS),
                 faders: self.config.drum_faders(),
             },
             metronome: v.flag(settings::METRONOME),

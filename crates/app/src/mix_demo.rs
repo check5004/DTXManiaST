@@ -34,6 +34,8 @@ pub struct MixDemo {
     pub len_ms: f64,
     /// パートの大きさをそろえる倍率（そろえないなら全部 1）
     pub level: Gains,
+    /// 曲の音量をそろえる倍率（[`crate::song_level`]。パート全部に同じだけかける。そろえないなら 1）
+    pub song: f32,
     /// パートごとの、曲全体の音符の数（0 のパートはこの曲で使わない）
     pub notes: [usize; PARTS],
     /// つないだ区間（流す順。先頭が見せ場。くり返しの中の時刻つき）
@@ -76,6 +78,12 @@ pub fn prepare(path: &Path, preview: Option<&Path>, rate: u32, auto: AutoMix) ->
         path.parent().unwrap_or(Path::new(".")),
         rate,
     );
+    // 曲ごとの音量をそろえる上げ下げ（ドラムの音符も譜面の音で鳴らすので、上げるときはその山も見る）
+    let song_db = if auto.evens_song() {
+        crate::song_level::song_shift_db(path, &chart_sounds.auto, [], &sounds, rate)
+    } else {
+        0.0
+    };
     let (bgm_voices, drum_voices): (Vec<_>, Vec<_>) = chart_sounds
         .auto
         .iter()
@@ -83,7 +91,7 @@ pub fn prepare(path: &Path, preview: Option<&Path>, rate: u32, auto: AutoMix) ->
         .partition(|v| v.part == Part::Bgm);
     let level = if auto.even_parts {
         let volume = |w| chart_sounds.gain_pan(w).0;
-        drum_mix::even_out(&uses, &sounds, volume, rate).0
+        drum_mix::even_out(&uses, &sounds, volume, rate, song_db).0
     } else {
         drum_mix::FLAT
     };
@@ -108,6 +116,7 @@ pub fn prepare(path: &Path, preview: Option<&Path>, rate: u32, auto: AutoMix) ->
             },
         })
         .collect();
+    let song = drum_mix::gain(song_db);
     let bgm = Bgm {
         voices: &bgm_voices,
         sounds: &sounds,
@@ -134,6 +143,7 @@ pub fn prepare(path: &Path, preview: Option<&Path>, rate: u32, auto: AutoMix) ->
         drums: drums.into(),
         len_ms: medley.len_ms,
         level,
+        song,
         notes: counts,
         pieces: medley.parts.clone(),
         bgm_peaks,

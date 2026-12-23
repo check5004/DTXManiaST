@@ -93,6 +93,8 @@ pub struct MixerView {
     failed: bool,
     /// パートの大きさをそろえる倍率（試聴を用意するまでは 1）
     level: drum_mix::Gains,
+    /// 曲の音量をそろえる倍率（試聴を用意するまでは 1）
+    song_gain: f32,
     /// くり返しの回の頭（ホスト時刻、マイクロ秒）
     starts: VecDeque<i64>,
     /// パートごとの、くり返しの中で鳴る時刻と大きさ（光る印）
@@ -136,6 +138,7 @@ impl MixerView {
             demo: None,
             failed,
             level: drum_mix::FLAT,
+            song_gain: 1.0,
             starts: VecDeque::new(),
             beats: vec![Vec::new(); PARTS],
         }
@@ -146,9 +149,14 @@ impl MixerView {
         drum_mix::with_song(&self.all, &self.song)
     }
 
+    /// パートごとの音量（そろえた釣り合いとつまみに、曲の音量をそろえる倍率を掛けたもの）
+    fn gains(&self) -> drum_mix::Gains {
+        drum_mix::gains(&self.level, &self.faders()).map(|g| g * self.song_gain)
+    }
+
     /// 試聴にパートの音量をかける
     fn apply(&self) {
-        crate::audio::set_part_gains(&drum_mix::gains(&self.level, &self.faders()));
+        crate::audio::set_part_gains(&self.gains());
     }
 
     /// 毎フレーム呼ぶ。試聴を用意できたら流し始める
@@ -160,6 +168,7 @@ impl MixerView {
             match r {
                 Ok(demo) => {
                     self.level = demo.level;
+                    self.song_gain = demo.song;
                     self.beats = vec![Vec::new(); PARTS];
                     for h in demo.drums.iter() {
                         self.beats[h.part.index()].push((h.at_ms, h.gain));
@@ -271,7 +280,7 @@ impl MixerView {
 
     /// パート `p` の光る印の高さ（0〜1。dB で目盛る）
     fn meter(&self, p: usize, at: f64) -> f32 {
-        let gain = drum_mix::gains(&self.level, &self.faders())[p];
+        let gain = self.gains()[p];
         let amp = if p == Part::Bgm.index() {
             // BGM は流している音の大きさ（少しの間の山）
             let Some(demo) = &self.demo else { return 0.0 };
