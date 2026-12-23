@@ -287,6 +287,33 @@ pub fn dot(c: &Canvas, cx: f32, cy: f32, r: f32, color: Color32) {
         .circle_filled(c.pos(cx, cy), r * c.scale(), color);
 }
 
+/// お気に入りのハートの色
+pub const HEART: Color32 = Color32::from_rgb(255, 70, 120);
+
+/// ハート（(cx, cy) が真ん中、`r` が横の半分）。白く縁取る
+pub fn heart(c: &Canvas, cx: f32, cy: f32, r: f32, color: Color32) {
+    // 縁は、同じ形を少し大きく白で塗って下に敷く
+    let edge = 0.15 * r;
+    heart_shape(c, cx, cy + edge * 0.35, r + edge * 1.35, Color32::WHITE);
+    heart_shape(c, cx, cy, r, color);
+}
+
+fn heart_shape(c: &Canvas, cx: f32, cy: f32, r: f32, color: Color32) {
+    const N: u32 = 48;
+    let k = r / 16.0;
+    let mut mesh = Mesh::default();
+    // 上がへこんだ形なので、真ん中から扇の形に塗る
+    mesh.colored_vertex(c.pos(cx, cy), color);
+    for i in 0..N {
+        let t = std::f32::consts::TAU * i as f32 / N as f32;
+        let x = 16.0 * t.sin().powi(3);
+        let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+        mesh.colored_vertex(c.pos(cx + x * k, cy - y * k), color);
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % N);
+    }
+    c.painter().add(mesh);
+}
+
 /// 分類の絵
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {

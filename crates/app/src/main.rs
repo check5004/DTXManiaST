@@ -4671,6 +4671,11 @@ impl App {
                     self.song_quiet = v != 0;
                 }
             }
+            ItemId::SongFavorite => {
+                if (v != 0) != self.songs.is_favorite() {
+                    self.toggle_favorite();
+                }
+            }
             ItemId::Table(key) => {
                 // 特殊な音の扱いの選択肢は、使う追加レーンだけ（[`config_view`] の kind_row）
                 match settings::SOUND_KIND_KEYS.iter().position(|&k| k == key) {
@@ -5584,6 +5589,19 @@ impl App {
             KeyCode::ArrowLeft => self.change_sort(-1),
             KeyCode::ArrowRight => self.change_sort(1),
             KeyCode::KeyR => self.pick_random(),
+            KeyCode::KeyF => {
+                if let Some(on) = self.toggle_favorite() {
+                    self.sfx.play(if on { Se::Change } else { Se::Cancel });
+                    self.toast(
+                        if on {
+                            t("Added to Favorites", "お気に入りに追加しました")
+                        } else {
+                            t("Removed from Favorites", "お気に入りから外しました")
+                        }
+                        .to_owned(),
+                    );
+                }
+            }
             KeyCode::Tab => self.cycle_level(),
             KeyCode::F5 => self.select_action(ui::SelectAction::Rescan),
             KeyCode::KeyP => self.select_action(ui::SelectAction::Practice),
@@ -6475,6 +6493,16 @@ impl App {
         self.sfx.play(Se::Sort(kind));
     }
 
+    /// 選んでいる曲をお気に入りにするか、外す（難易度はまとめて）。変えたら、お気に入りにしたかを返す
+    fn toggle_favorite(&mut self) -> Option<bool> {
+        let chart = self.songs.selected_chart()?;
+        let charts = self.songs.song_charts(&chart);
+        let on = !self.songs.is_favorite();
+        let at = self.history.set_favorite(&charts, on)?;
+        self.songs.set_favorite(&charts, on.then_some(at));
+        Some(on)
+    }
+
     /// 今いる BOX の中から 1 つを選ぶ（v2 の R）
     fn pick_random(&mut self) {
         if self.songs.len() == 0 {
@@ -7335,6 +7363,7 @@ fn config_info<'a>(
         song_base: None,
         song_quiet: false,
         song_mixed: false,
+        song_favorite: songs.is_favorite(),
     }
 }
 

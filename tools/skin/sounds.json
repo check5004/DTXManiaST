@@ -84,9 +84,23 @@
         "inton": 1.05,
         "speed": 1.04
       },
-      "sort_recommended": {
-        "text": "おすすめ",
-        "kana": "オススメ'",
+      "sort_folder": {
+        "text": "フォルダ",
+        "kana": "フォ'ルダ",
+        "fx": "ui",
+        "inton": 1.05,
+        "speed": 1.04
+      },
+      "sort_box": {
+        "text": "ボックス",
+        "kana": "ボ'ッ_クス",
+        "fx": "ui",
+        "inton": 1.05,
+        "speed": 1.04
+      },
+      "sort_favorite": {
+        "text": "お気に入り",
+        "kana": "オキニイリ'",
         "fx": "ui",
         "inton": 1.05,
         "speed": 1.04
@@ -146,7 +160,9 @@
       "advanced": "Sounds/Advanced.ogg",
       "extreme": "Sounds/Extreme.ogg",
       "master": "Sounds/Master.ogg",
-      "sort_recommended": "Graphics/Sorting/recommended.wav",
+      "sort_folder": "Graphics/Sorting/folder.wav",
+      "sort_box": "Graphics/Sorting/box.wav",
+      "sort_favorite": "Graphics/Sorting/favorite.wav",
       "sort_title": "Graphics/Sorting/title.wav",
       "sort_artist": "Graphics/Sorting/artist.wav",
       "sort_difficulty": "Graphics/Sorting/difficulty.wav",

@@ -143,14 +143,6 @@ save(fl, '7_stage_failed.jpg')
 save(strip.resize((362, 134), Image.LANCZOS), 'SongSelect/back1.png')
 save(poster.resize((495, 529), Image.LANCZOS), 'SongSelect/back2.png')
 
-# 並べ替えのアイコン「おすすめ」（90×70。ほかの 9 個は第 3 段階）
-ic = Image.new('RGBA', (90, 70), (0, 0, 0, 0))
-bd = fit(badge, 50, 50)
-ic.alpha_composite(bd, (45 - bd.width // 2, 2))
-d = ImageDraw.Draw(ic)
-outlined(d, (45, 60), 'Recommended', en_font(12), (255, 226, 40), sw=2, anchor='mm')
-save(ic, 'Sorting/recommended.png')
-
 # ジャケットの代わり（400 角）
 def square(box, dark=0.75, blur=1.5):
     s = bg.crop(box).resize((400, 400), Image.LANCZOS).filter(ImageFilter.GaussianBlur(blur))

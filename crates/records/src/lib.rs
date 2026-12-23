@@ -207,6 +207,15 @@ const MIGRATIONS: &[&str] = &[
         updated_at INTEGER NOT NULL
     );
     ",
+    // 11: お気に入りの曲。同じ曲の譜面すべてに書く
+    "
+    CREATE TABLE favorites (
+        -- 譜面のパス
+        path TEXT PRIMARY KEY,
+        -- お気に入りにした時刻（UNIX 秒）
+        added_at INTEGER NOT NULL
+    );
+    ",
 ];
 
 /// 譜面 1 つの見分け方
@@ -848,6 +857,30 @@ impl Records {
                     "DELETE FROM song_sound_kinds_quiet WHERE path = ?1",
                     params![path],
                 )?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// お気に入りの譜面と、お気に入りにした時刻（UNIX 秒）
+    pub fn favorites(&self) -> Result<Vec<(String, i64)>> {
+        let mut q = self.conn.prepare("SELECT path, added_at FROM favorites")?;
+        q.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    /// 曲の譜面 `chart_paths` すべてをお気に入りにする（`on` が false なら外す）
+    pub fn set_favorite(&mut self, chart_paths: &[&str], on: bool, at: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for path in chart_paths {
+            if on {
+                tx.execute(
+                    "INSERT INTO favorites (path, added_at) VALUES (?1, ?2)
+                     ON CONFLICT(path) DO UPDATE SET added_at = excluded.added_at",
+                    params![path, at],
+                )?;
+            } else {
+                tx.execute("DELETE FROM favorites WHERE path = ?1", params![path])?;
             }
         }
         tx.commit()
@@ -1908,6 +1941,31 @@ mod tests {
         assert_eq!(b.rate, None);
         // スコアの無い練習やほかの譜面は数えない
         assert_eq!(r.best_score("other.dtx", None).unwrap().score, None);
+    }
+
+    #[test]
+    fn favorites_are_kept_per_chart() {
+        let mut r = Records::open_in_memory().unwrap();
+        assert!(r.favorites().unwrap().is_empty());
+        r.set_favorite(&["a/bas.dtx", "a/mas.dtx"], true, 100)
+            .unwrap();
+        r.set_favorite(&["b/mas.dtx"], true, 200).unwrap();
+        let mut all = r.favorites().unwrap();
+        all.sort();
+        assert_eq!(
+            all,
+            [
+                ("a/bas.dtx".to_owned(), 100),
+                ("a/mas.dtx".to_owned(), 100),
+                ("b/mas.dtx".to_owned(), 200)
+            ]
+        );
+        // 外して入れ直すと、入れた時刻も新しくなる
+        r.set_favorite(&["a/bas.dtx", "a/mas.dtx"], false, 300)
+            .unwrap();
+        assert_eq!(r.favorites().unwrap(), [("b/mas.dtx".to_owned(), 200)]);
+        r.set_favorite(&["b/mas.dtx"], true, 400).unwrap();
+        assert_eq!(r.favorites().unwrap(), [("b/mas.dtx".to_owned(), 400)]);
     }
 
     #[test]

@@ -364,6 +364,25 @@ impl History {
         }
     }
 
+    /// 曲の譜面 `charts`（難易度すべて）をお気に入りにする（`on` が false なら外す）。残せたら、その時刻（UNIX 秒）
+    pub fn set_favorite(&mut self, charts: &[PathBuf], on: bool) -> Option<i64> {
+        let Some(records) = self.records.as_mut() else {
+            log::warn!("records are off: the favorite is not kept");
+            return None;
+        };
+        let paths: Vec<String> = charts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let now = unix_now();
+        records
+            .set_favorite(&refs, on, now)
+            .map_err(|e| log::warn!("cannot save the favorite: {e}"))
+            .ok()
+            .map(|()| now)
+    }
+
     /// 補正のおすすめ。`charts` はこの曲の譜面（難易度すべて）、`global_now` と `song_now` は今の補正。
     /// `since`（UNIX 秒。遅れを合わせた時刻）があれば、それより後に始めたプレイだけから出す。
     /// 記録が読めなければ、記録の無いときと同じ（何もすすめない）
@@ -501,6 +520,14 @@ impl History {
                     s.best_rate = Some(s.best_rate.map_or(p.rate, |r| r.max(p.rate)));
                     let rank = Rank::of(&p.tally).number();
                     s.best_rank = Some(s.best_rank.map_or(rank, |r| r.min(rank)));
+                }
+            }
+            Err(e) => log::warn!("cannot read the records: {e}"),
+        }
+        match records.favorites() {
+            Ok(rows) => {
+                for (path, at) in rows {
+                    out.entry(PathBuf::from(path)).or_default().favorite = Some(at);
                 }
             }
             Err(e) => log::warn!("cannot read the records: {e}"),

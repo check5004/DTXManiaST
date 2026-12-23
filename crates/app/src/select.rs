@@ -128,6 +128,8 @@ struct Row {
     skill: Option<(f64, f64)>,
     /// ドロップして追加したばかりの曲（NEW の印を付ける）
     fresh: bool,
+    /// お気に入りの曲（ハートの印を付ける）
+    favorite: bool,
 }
 
 #[derive(Clone)]
@@ -420,6 +422,7 @@ impl SelectView {
                 lamp: None,
                 skill: None,
                 fresh: false,
+                favorite: false,
             },
             Entry::Random => Row {
                 title: t("< Random >", "< ランダムに選ぶ >").into(),
@@ -433,6 +436,7 @@ impl SelectView {
                 lamp: None,
                 skill: None,
                 fresh: false,
+                favorite: false,
             },
             Entry::Node(Node::Box(b)) => {
                 let name = b.preimage.trim();
@@ -454,6 +458,7 @@ impl SelectView {
                     lamp: None,
                     skill: None,
                     fresh: false,
+                    favorite: false,
                 }
             }
             Entry::Node(Node::Song(s)) => {
@@ -494,6 +499,7 @@ impl SelectView {
                     lamp: Some(lamp),
                     skill,
                     fresh: self.fresh.iter().any(|d| s.dir.starts_with(d)),
+                    favorite: library::sort::favorite(s, songs.all_stats()).is_some(),
                 }
             }
         }
@@ -653,6 +659,10 @@ impl SelectView {
             && let Some(t) = g.skin.tex(&format!("Graphics/Lamp/{lamp:02}.png"))
         {
             c.draw(&t, x - 40.0 - t.w / 2.0, y + 40.0 - t.h / 2.0);
+        }
+        if row.favorite {
+            // ジャケットの右上に重ねる
+            ui::heart(c, x + 66.0, y + 17.0, 10.5, ui::HEART);
         }
         if row.fresh {
             // ジャケットの左下に重ねる（帯の右の端は、選んでいない帯だと画面の外にかかる）

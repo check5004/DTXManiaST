@@ -7,7 +7,7 @@ DTXManiaST の画面の画像と効果音です。リリースのビルドでは
 | 段階 | 範囲 | 状態 |
 |---|---|---|
 | 1 | KONAMI の「GITADORA」の絵やロゴが入っていた画像（背景、タイトルのロゴ、シャッター、STAGE FAILED、ランクなど） | 自前の素材に置き換え済み（下の 23 ファイル）。使っていなかった 8 ファイルは消した |
-| 2 | 効果音と声（`Sounds/` と `Graphics/Sorting/*.wav`） | 全部を自前の音に置き換え済み（下の 25 ファイル）。使っていなかった 5 ファイルは消した |
+| 2 | 効果音と声（`Sounds/` と `Graphics/Sorting/*.wav`） | 全部を自前の音に置き換え済み（下の 27 ファイル）。使っていなかった 5 ファイルは消した |
 | 3 | そのほかの画像（レーン、チップ、パッド、判定の文字、数字、ゲージ、選曲の帯、並べ替えのアイコンなど） | 自前の素材に置き換え済み（下の 116 ファイル）。使っていなかった 164 ファイルは消した |
 
 置き換える前のファイルは、段階 1 の画像が 0.8.0 まで、音が 0.9.1 まで、そのほかの画像が 0.10.0 までのリリースに入っていました。これらのリリースは 2026 年 12 月に取り下げましたが、過去のコミットには残っています。
@@ -23,7 +23,7 @@ DTXManiaST の画面の画像と効果音です。リリースのビルドでは
 - ジャケットの代わり: `5_preimage default.png`、`5_preimage backbox.png`、`5_preimage random.png`
 - 演奏: `7_shutter.png`、`7_stage_failed.jpg`
 - 結果のランク: `8_rankSS.png`、`8_rankS.png`、`8_rankA.png`、`8_rankB.png`、`8_rankC.png`、`8_rankD.png`、`8_rankE.png`
-- 選曲: `SongSelect/back1.png`、`SongSelect/back2.png`、`Sorting/recommended.png`
+- 選曲: `SongSelect/back1.png`、`SongSelect/back2.png`
 
 作り方:
 
@@ -37,7 +37,7 @@ DTXManiaST の画面の画像と効果音です。リリースのビルドでは
 `Graphics/` の次の 116 ファイルも、DTXManiaST のために作ったものです。
 
 - 演奏: `7_Paret.png`、`7_Paret_Dark.png`、`7_chips_drums.png`、`7_pads.png`、`ScreenPlayDrums pads flush.png`、`7_judge strings.png`、`ScreenPlayDrums hit-bar.png`、`ScreenPlayDrums combo.png`、`ScreenPlayDrums combo_2.png`、`7_combobomb.png`、`ScreenPlayDrums chip fire_*.png`（11）、`ScreenPlayDrums chip star_*.png`（10）、`ScreenPlayDrums lane flush *.png`（20）、`7_SkillPanel.png`、`7_Difficulty.png`、`7_LevelNumber.png`、`7_Ratenumber_l.png`、`7_Ratenumber_s.png`、`7_RatePercent_l.png`、`7_skill max.png`、`7_score numbersGD.png`、`7_lag numbers.png`、`7_Gauge.png`、`7_gauge_bar.png`、`7_gauge_bar.jpg`、`7_panel_icons.jpg`、`7_Drum_Progress_bg.png`、`7_JacketPanel.png`、`7_Excellent.png`
-- 選曲: `5_bar.png`、`5_box_closed.png`、`5_box_open.png`、`5_bpm font.png`、`5_difficulty_panel.png`、`5_difficultyframe.png`、`5_level number.png`、`5_skillbar.png`、`5_skillbar_fill.png`、`5_sortmenu_bg.png`、`SongSelect/graph_fg_drums.png`、`SongSelect/graph_panel_drums.png`、`SongSelect/top_bar.png`、`Lamp/00.png`〜`05.png`、`Rank/rank_0.png`〜`rank_6.png`、`Rank/skill.png`、`Sorting/` の `allmusic.png`・`artist.png`・`difficulty.png`・`level.png`・`player.png`・`skill.png`・`title.png`
+- 選曲: `5_bar.png`、`5_box_closed.png`、`5_box_open.png`、`5_bpm font.png`、`5_difficulty_panel.png`、`5_difficultyframe.png`、`5_level number.png`、`5_skillbar.png`、`5_skillbar_fill.png`、`5_sortmenu_bg.png`、`SongSelect/graph_fg_drums.png`、`SongSelect/graph_panel_drums.png`、`SongSelect/top_bar.png`、`Lamp/00.png`〜`05.png`、`Rank/rank_0.png`〜`rank_6.png`、`Rank/skill.png`、`Sorting/` の `allmusic.png`・`artist.png`・`box.png`・`difficulty.png`・`favorite.png`・`folder.png`・`level.png`・`player.png`・`skill.png`・`title.png`（`box.png`・`favorite.png`・`folder.png` は、`title.png` の輪に絵を描き替えて `tools/skin/build_sort_icons.py` で作りました）
 - 結果: `ScreenResult Excellent.png`、`ScreenResult fullcombo.png`、`ScreenResult StageCleared.png`、`8_New Record.png`、`8_progress_bar_panel.png`
 - 読み込み: `6_Difficulty.png`、`6_LevelNumber.png`、`6_Part.png`
 - タイトル・設定・共通: `2_menu.png`、`4_background.png`、`4_header panel.png`、`4_footer panel.png`、`Screen font dfp.png`、`Screen font dfp em.png`、`logo_small.png`
@@ -54,12 +54,12 @@ DTXManiaST の画面の画像と効果音です。リリースのビルドでは
 
 ### 音（段階 2）
 
-次の 25 ファイルは、DTXManiaST のために作ったものです。作り方の道具と設定は `tools/skin/`（`sounds.json` に指示文・言葉・日付・費用）にあります。
+次の 27 ファイルは、DTXManiaST のために作ったものです。作り方の道具と設定は `tools/skin/`（`sounds.json` に指示文・言葉・日付・費用）にあります。
 
 - 操作音: `Sounds/Move.ogg`、`Sounds/Change.ogg`、`Sounds/Decide.ogg`、`Sounds/Cancel.ogg`。FM 合成のベルのような音に響きを足したもので、`tools/skin/ui_sounds.py` で作りました。ライセンスは絵と同じ CC BY 4.0 です。
 - タイトル曲: `Sounds/Title.ogg`。Google の音楽生成モデル Lyria 3（`google/lyria-3-clip-preview` を OpenRouter から使用、2026-11-23）で作った 30 秒の曲の終わりを、3 秒かけて消しました（`tools/skin/lyria.py`）。指示文には既存の曲や演奏者の名前を入れていません。Lyria の出力には、聞こえない透かし（SynthID）が入っています。ライセンスは CC BY 4.0 です。
 - 結果・開始・終了・読み込み中の音: `Sounds/stage clear.ogg`、`Sounds/Full combo.ogg`、`Sounds/Excellent.ogg`、`Sounds/Stage failed.ogg`、`Sounds/New Record.ogg`、`Sounds/Game start.ogg`、`Sounds/Game end.ogg`、`Sounds/Now loading.ogg`。タイトル曲と同じく Lyria 3 で作った曲から数秒を切り出して終わりを消し、読み込み中のほかは春日部つむぎの声を重ねました（`tools/skin/jingles.py`）。曲の部分は CC BY 4.0 ですが、声を重ねた 7 つのファイルは、ファイルとしては下の「声の扱い」に従います。
-- 声: `Sounds/Basic.ogg`、`Sounds/Advanced.ogg`、`Sounds/Extreme.ogg`、`Sounds/Master.ogg` と、`Graphics/Sorting/` の `recommended.wav`・`title.wav`・`artist.wav`・`difficulty.wav`・`level.wav`・`player.wav`・`allmusic.wav`・`skill.wav`。結果・開始・終了の音の声も同じです。[VOICEVOX](https://voicevox.hiroshiba.jp/) の春日部つむぎで読み上げ、響きを足しました（`tools/skin/voice.py`）。アクセントは NHK のアクセント辞典の型に合わせて指定しています（`sounds.json` の `kana`）。
+- 声: `Sounds/Basic.ogg`、`Sounds/Advanced.ogg`、`Sounds/Extreme.ogg`、`Sounds/Master.ogg` と、`Graphics/Sorting/` の `folder.wav`・`box.wav`・`favorite.wav`・`title.wav`・`artist.wav`・`difficulty.wav`・`level.wav`・`player.wav`・`allmusic.wav`・`skill.wav`。結果・開始・終了の音の声も同じです。[VOICEVOX](https://voicevox.hiroshiba.jp/) の春日部つむぎで読み上げ、響きを足しました（`tools/skin/voice.py`）。アクセントは NHK のアクセント辞典の型に合わせて指定しています（`sounds.json` の `kana`）。
 
 声の扱い:
 

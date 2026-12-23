@@ -319,6 +319,20 @@ impl SongList {
         }
     }
 
+    /// 選んでいる曲がお気に入りか
+    pub fn is_favorite(&self) -> bool {
+        self.selected_song()
+            .is_some_and(|s| library::sort::favorite(s, &self.stats).is_some())
+    }
+
+    /// 曲の譜面 `charts`（難易度すべて）をお気に入りにした時刻（外したら None）を入れる。
+    /// お気に入りの並びを開いているあいだは、外しても一覧には残す（間違えて外しても、すぐ戻せるように）
+    pub fn set_favorite(&mut self, charts: &[PathBuf], at: Option<i64>) {
+        for c in charts {
+            self.stats.entry(c.clone()).or_default().favorite = at;
+        }
+    }
+
     /// スキルに数える譜面
     pub fn skill_charts(&self) -> &HashSet<PathBuf> {
         &self.skill_charts
@@ -836,6 +850,31 @@ mod tests {
         assert_eq!(l.selected_song().unwrap().title, moved);
     }
 
+    /// お気に入りの並びで外しても、並べ直すまでは一覧に残す
+    #[test]
+    fn removing_a_favorite_keeps_the_row_until_the_next_sort() {
+        let mut l = list();
+        let b = [PathBuf::from("b1.dtx")];
+        assert!(l.reveal(&b[0]));
+        assert!(!l.is_favorite());
+        l.set_favorite(&b, Some(100));
+        l.set_favorite(&[PathBuf::from("c2.dtx")], Some(200));
+        assert!(l.is_favorite());
+        l.set_sort(SortKind::Favorite);
+        assert_eq!(
+            l.nodes().iter().map(Node::title).collect::<Vec<_>>(),
+            ["c", "b"]
+        );
+        // 選んでいた曲のまま
+        assert_eq!(l.selected_song().unwrap().title, "b");
+        l.set_favorite(&b, None);
+        assert!(!l.is_favorite());
+        assert_eq!(l.selected_song().unwrap().title, "b");
+        l.set_sort(SortKind::Title);
+        l.set_sort(SortKind::Favorite);
+        assert_eq!(l.nodes().iter().map(Node::title).collect::<Vec<_>>(), ["c"]);
+    }
+
     /// 曲を選んでいなければ、それぞれの並べ替えで最後にいた場所に戻る
     #[test]
     fn each_sort_keeps_its_own_place() {
@@ -857,6 +896,7 @@ mod tests {
             best_rate: Some(80.0),
             best_rank: Some(rank),
             last_played: Some(unix_now() - ago_days * 86_400),
+            favorite: None,
         };
         let chart = |p: &str| PathBuf::from(p);
         let mut l = list();

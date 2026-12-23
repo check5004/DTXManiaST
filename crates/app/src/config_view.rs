@@ -324,6 +324,8 @@ pub enum ItemId {
     PracticeSong,
     /// 簡易設定から、選んでいる曲の上達の記録へ
     SongRecords,
+    /// 選んでいる曲（難易度すべて）をお気に入りにする
+    SongFavorite,
     /// 簡易設定から、選んでいる曲の特殊な音の扱いへ
     SongSounds,
     /// 選んでいる曲（難易度すべて）の、特殊な音の種類ごとの扱い（全部の曲の設定は変えない）
@@ -1254,6 +1256,8 @@ pub struct ConfigInfo<'a> {
     pub song_quiet: bool,
     /// 選んでいる曲のドラムの音のバランスを、この曲だけ変えている
     pub song_mixed: bool,
+    /// 選んでいる曲がお気に入り
+    pub song_favorite: bool,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1952,6 +1956,16 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     )
                     .to_owned(),
                     None,
+                ));
+                r.push(toggle(
+                    ItemId::SongFavorite,
+                    t("Favorite", "お気に入り"),
+                    info.song_favorite,
+                    false,
+                    t(
+                        "Puts a heart on this song and adds it to the Favorites sort (F on the keyboard).",
+                        "ジャケットにハートの印が付き、並べ替えの Favorites にまとまります（キーボードなら F）。",
+                    ),
                 ));
                 if !info.song_kinds.is_empty() {
                     r.push(page_row(
@@ -6149,6 +6163,7 @@ mod tests {
             song_base: None,
             song_quiet: false,
             song_mixed: false,
+            song_favorite: false,
             kinds: BTreeMap::new(),
             all_kinds: Vec::new(),
             extras: Default::default(),
@@ -6757,8 +6772,8 @@ mod tests {
         };
         let list = rows(Page::Quick, &with_kit);
         let i = find(&list, ItemId::SongKit);
-        // 曲の行（区間練習・記録）のすぐ下
-        assert_eq!(list[i - 1].id, Some(ItemId::SongRecords));
+        // 曲の行（区間練習・記録・お気に入り）のすぐ下
+        assert_eq!(list[i - 1].id, Some(ItemId::SongFavorite));
         assert_eq!(list[i].value, "12 Kit");
         // 項目名と説明はつないでいる機種の名前
         assert_eq!(list[i].name, "V31 のキット");
@@ -6839,8 +6854,8 @@ mod tests {
         };
         let list = rows(Page::Quick, &with_kinds);
         let i = find(&list, ItemId::SongSounds);
-        // 曲の行（区間練習・記録）のすぐ下に、今の扱いを出す
-        assert_eq!(list[i - 1].id, Some(ItemId::SongRecords));
+        // 曲の行（区間練習・記録・お気に入り）のすぐ下に、今の扱いを出す
+        assert_eq!(list[i - 1].id, Some(ItemId::SongFavorite));
         assert_eq!(list[i].name, "この曲の特殊な音");
         assert_eq!(list[i].value, "チャイナ 叩く・クラップ 自動");
         // 開くと、この曲にある種類と「この曲は次から聞かずに始める」（どれもこの曲の行。全部の曲の設定の行は無い）
@@ -7756,13 +7771,18 @@ mod tests {
         let mut info = info(&config);
         let fav = ids(&rows(Page::Cat(Cat::Fav), &info));
         let quick = ids(&rows(Page::Quick, &info));
-        // 区間練習が一番上（開いたときに選んでいる）、その下に記録とこの曲の音のバランス
+        // 区間練習が一番上（開いたときに選んでいる）、その下に記録・お気に入り・この曲の音のバランス
         assert_eq!(
-            quick[..3],
-            [ItemId::PracticeSong, ItemId::SongRecords, ItemId::DrumMix]
+            quick[..4],
+            [
+                ItemId::PracticeSong,
+                ItemId::SongRecords,
+                ItemId::SongFavorite,
+                ItemId::DrumMix
+            ]
         );
-        assert_eq!(quick[3..fav.len() + 3], fav[..]);
-        assert_eq!(quick[fav.len() + 3..], [ItemId::AllSettings]);
+        assert_eq!(quick[4..fav.len() + 4], fav[..]);
+        assert_eq!(quick[fav.len() + 4..], [ItemId::AllSettings]);
         let list = rows(Page::Quick, &info);
         let mut v = ConfigView::panel(Page::Quick);
         assert_eq!(

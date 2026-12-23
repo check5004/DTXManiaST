@@ -1,4 +1,4 @@
-//! 選曲の並べ替え。NX v2.0（BocuD 版）の並べ替えメニューと同じ 9 種類で、曲の木を作り直す。
+//! 選曲の並べ替え。NX v2.0（BocuD 版）の並べ替えメニューと同じ 9 種類と、お気に入りで、曲の木を作り直す。
 //!
 //! 曲名やアーティストの頭文字、レベル、難易度、遊んだ記録で BOX に分ける。レベルや難易度で
 //! 分けるときは、曲をその譜面 1 つだけにした写しを入れる（選ぶとその譜面を遊ぶ）。
@@ -20,6 +20,8 @@ pub enum SortKind {
     Default,
     /// 一番上の BOX だけを並べ、BOX に入っていない曲は「BOX の外の曲」に
     Box,
+    /// お気に入りの曲を 1 列に
+    Favorite,
     Title,
     Artist,
     /// 難易度（BASIC〜DTX）ごと
@@ -35,9 +37,10 @@ pub enum SortKind {
 }
 
 impl SortKind {
-    pub const ALL: [SortKind; 9] = [
+    pub const ALL: [SortKind; 10] = [
         SortKind::Default,
         SortKind::Box,
+        SortKind::Favorite,
         SortKind::Title,
         SortKind::Artist,
         SortKind::Difficulty,
@@ -62,6 +65,7 @@ impl SortKind {
         match self {
             SortKind::Default => "default",
             SortKind::Box => "box",
+            SortKind::Favorite => "favorite",
             SortKind::Title => "title",
             SortKind::Artist => "artist",
             SortKind::Difficulty => "difficulty",
@@ -79,8 +83,9 @@ impl SortKind {
 
     pub fn name(self) -> &'static str {
         match self {
-            SortKind::Default => "Default",
+            SortKind::Default => "Folders",
             SortKind::Box => "BOX",
+            SortKind::Favorite => "Favorites",
             SortKind::Title => "Title",
             SortKind::Artist => "Artist",
             SortKind::Difficulty => "Difficulty",
@@ -94,7 +99,9 @@ impl SortKind {
     /// スキンの `Graphics/Sorting/` の画像と音の名前
     pub fn icon(self) -> &'static str {
         match self {
-            SortKind::Default | SortKind::Box => "recommended",
+            SortKind::Default => "folder",
+            SortKind::Box => "box",
+            SortKind::Favorite => "favorite",
             SortKind::Title => "title",
             SortKind::Artist => "artist",
             SortKind::Difficulty => "difficulty",
@@ -120,6 +127,8 @@ pub struct ChartStats {
     pub best_rank: Option<u8>,
     /// 最後に遊んだ時刻（UNIX 秒。練習も含む）
     pub last_played: Option<i64>,
+    /// お気に入りにした時刻（UNIX 秒）。同じ曲の譜面すべてに付ける
+    pub favorite: Option<i64>,
 }
 
 /// 譜面のファイルごとの記録
@@ -157,11 +166,21 @@ pub fn top_skill(song: &Song, stats: &Stats) -> Option<(usize, f64)> {
     best
 }
 
+/// 曲をお気に入りにした時刻。お気に入りでなければ None
+pub fn favorite(song: &Song, stats: &Stats) -> Option<i64> {
+    song.charts
+        .iter()
+        .flatten()
+        .filter_map(|c| stats.get(&c.path)?.favorite)
+        .max()
+}
+
 /// 並べ替えた木。`now` は今の時刻（UNIX 秒。最後に遊んだ日で分けるのに使う）
 pub fn sorted(lib: &Library, kind: SortKind, stats: &Stats, now: i64) -> Vec<Node> {
     match kind {
         SortKind::Default => lib.nodes.clone(),
         SortKind::Box => by_box(lib),
+        SortKind::Favorite => by_favorite(lib, stats),
         SortKind::Title => by_initial(lib, |s| &s.title, t("No Title", "曲名なし")),
         SortKind::Artist => by_initial(lib, |s| &s.artist, t("No Artist", "アーティスト名なし")),
         SortKind::Difficulty => by_difficulty(lib),
@@ -217,6 +236,23 @@ fn by_box(lib: &Library) -> Vec<Node> {
         .collect();
     boxes.extend(group(t("Songs Outside Boxes", "BOX の外の曲"), loose));
     boxes
+}
+
+/// お気に入りの曲を、新しく入れた順に
+fn by_favorite(lib: &Library, stats: &Stats) -> Vec<Node> {
+    let mut songs: Vec<(i64, &Song)> = lib
+        .all_songs()
+        .into_iter()
+        .filter_map(|s| Some((favorite(s, stats)?, s)))
+        .collect();
+    songs.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| name_key(&a.1.title).cmp(&name_key(&b.1.title)))
+    });
+    songs
+        .into_iter()
+        .map(|(_, s)| Node::Song(Box::new(s.clone())))
+        .collect()
 }
 
 /// 頭文字の分け方
@@ -626,6 +662,30 @@ mod tests {
     }
 
     #[test]
+    fn favorites_are_one_list_with_the_newest_first() {
+        let mut stats = Stats::new();
+        assert!(sorted(&lib(), SortKind::Favorite, &stats, 0).is_empty());
+        // 曲の譜面すべてに付ける。ひとつでもあればお気に入り
+        for (path, at) in [
+            ("apple/0.dtx", 100),
+            ("apple/2.dtx", 100),
+            ("夜明け/4.dtx", 300),
+            ("Banana/0.dtx", 100),
+            // 一覧に無い曲（曲のフォルダを外したなど）は出さない
+            ("gone/0.dtx", 900),
+        ] {
+            stats.entry(PathBuf::from(path)).or_default().favorite = Some(at);
+        }
+        let f = sorted(&lib(), SortKind::Favorite, &stats, 0);
+        // BOX に分けず、新しく入れた順。同じ時刻なら曲名の順
+        assert_eq!(titles(&f), ["夜明け", "apple", "Banana"]);
+        let Node::Song(apple) = &f[1] else { panic!() };
+        // 難易度はそのまま全部
+        assert_eq!(apple.levels().collect::<Vec<_>>(), [0, 2]);
+        assert_eq!(favorite(apple, &stats), Some(100));
+    }
+
+    #[test]
     fn player_and_skill_use_the_records() {
         let _ja = i18n::scoped(Lang::Ja);
         let now = 1_000_000_000;
@@ -636,6 +696,7 @@ mod tests {
                 best_rate: Some(90.0),
                 best_rank: Some(1),
                 last_played: Some(now - 3600),
+                favorite: None,
             },
         );
         stats.insert(
@@ -644,6 +705,7 @@ mod tests {
                 best_rate: Some(50.0),
                 best_rank: Some(4),
                 last_played: Some(now - 40 * 86_400),
+                favorite: None,
             },
         );
         let p = sorted(&lib(), SortKind::Player, &stats, now);
