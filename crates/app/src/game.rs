@@ -33,6 +33,20 @@ use crate::replay::{Feed, Take};
 use crate::stretch::{SectionAudio, mix_bgm};
 use crate::time::host_us;
 
+/// 曲の最後のチップの時刻
+fn last_chip_ms(chart: &dtx::Chart, tempo: &dtx::TempoMap) -> f64 {
+    chart
+        .chips
+        .iter()
+        .map(|c| tempo.chip_ms(c))
+        .fold(0.0, f64::max)
+}
+
+/// 普通に遊んだときの曲の長さ（ミリ秒）。演奏の画面の曲の位置と同じ数え方
+pub fn song_length_ms(chart: &dtx::Chart, tempo: &dtx::TempoMap) -> f64 {
+    last_chip_ms(chart, tempo) + SONG_TAIL_MS
+}
+
 /// 曲が始まる前の空白（ミリ秒）
 const LEAD_IN_MS: f64 = 2000.0;
 
@@ -41,6 +55,8 @@ const PRACTICE_LEAD_IN_MS: f64 = 1000.0;
 
 /// 基礎練習で、最後の小節が終わってから結果へ移るまで（ミリ秒）
 const DRILL_TAIL_MS: f64 = 1000.0;
+/// 曲の最後のチップから、結果へ移るまで（ミリ秒）
+const SONG_TAIL_MS: f64 = 2000.0;
 /// 間違えて始めた曲から戻れるのは、最初の叩く音符のこれだけ前まで（[`Play::before_first_note`]）
 pub const FIRST_NOTE_MARGIN_MS: f64 = 300.0;
 /// 限界チャレンジで 3 つ落としてから結果へ移るまで（ミリ秒）
@@ -929,14 +945,10 @@ impl Play {
             auto_kinds,
         } = KindSplit::new(notes, &all_kinds, &rules.auto_kinds);
         let notes_per_measure = count_per_measure(&notes, tempo.measure_count());
-        let last_chip_ms = chart
-            .chips
-            .iter()
-            .map(|c| tempo.chip_ms(c))
-            .fold(0.0, f64::max);
+        let last_chip_ms = last_chip_ms(&chart, &tempo);
         let end_ms = match &drill {
             Some(run) => tempo.measure_start_ms(run.measure_count() as usize) + DRILL_TAIL_MS,
-            None => last_chip_ms + 2000.0,
+            None => last_chip_ms + SONG_TAIL_MS,
         };
         let mut chart_sounds = ChartSounds::mixed(&chart, &tempo, rules.auto_mix);
         chart_sounds.set_parts(&note_parts);

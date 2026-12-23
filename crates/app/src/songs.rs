@@ -82,6 +82,8 @@ pub struct SongList {
     carried: Option<(PathBuf, (Vec<usize>, usize))>,
     /// BOX から出たときに、その中で選んでいたもの（並べ替えと、BOX の名前の並びごと）
     left_at: HashMap<(SortKind, Vec<String>), NodeKey>,
+    /// 曲を探したフォルダ
+    dirs: Vec<PathBuf>,
     /// 今いる BOX までの道（各階層で開いた BOX の位置）
     path: Vec<usize>,
     pub cursor: usize,
@@ -130,6 +132,7 @@ impl SongList {
     /// 探し直す（探している途中ならやめて、始めから）
     pub fn rescan(&mut self, dirs: Vec<PathBuf>) {
         self.scanning = None;
+        self.dirs.clone_from(&dirs);
         let (tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
@@ -177,6 +180,16 @@ impl SongList {
     /// 探している途中なら、その数
     pub fn scanning(&self) -> Option<Progress> {
         self.scanning.as_ref().map(|s| s.progress)
+    }
+
+    /// 曲を探したフォルダ
+    pub fn dirs(&self) -> &[PathBuf] {
+        &self.dirs
+    }
+
+    /// 探し終えて、曲が 1 つも無い
+    pub fn none_found(&self) -> bool {
+        self.scanning.is_none() && self.library.songs == 0
     }
 
     /// 探した結果を受け取る。探し終えて一覧が新しくなったら true
@@ -411,6 +424,13 @@ impl SongList {
 
     pub fn selected_entry(&self) -> Option<Entry<'_>> {
         self.entry(self.cursor)
+    }
+
+    /// 選んでいるものが、今いる BOX の何番目か（`<< BACK` と `< RANDOM SELECT >` なら None）
+    pub fn place(&self) -> Option<usize> {
+        self.cursor
+            .checked_sub(self.back_rows())
+            .filter(|&i| i < self.nodes().len())
     }
 
     pub fn selected(&self) -> Option<&Node> {

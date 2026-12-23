@@ -67,6 +67,7 @@ mod module_kits;
 mod module_link;
 mod module_probe;
 mod movie;
+mod no_songs;
 mod note_colors;
 mod nx_import;
 mod output;
@@ -90,6 +91,7 @@ mod rim_look;
 mod rollback;
 mod section_sound;
 mod select;
+mod select_hud;
 mod settings;
 mod settings_ui;
 mod sfx;
@@ -849,6 +851,8 @@ enum AfterClose {
     GuideBack,
     /// 案内の途中で、他の DTXMania から引き継ぐ画面を開く
     GuideImport,
+    /// 選曲から、他の DTXMania から引き継ぐ画面を開く（戻ると選曲）
+    Import,
 }
 
 /// Discord に出すことを調べる間（変わっていなければ送らない）
@@ -1310,6 +1314,15 @@ impl App {
         self.shutter.open(CONFIG_OPEN_DELAY);
     }
 
+    /// 設定の画面を、他の DTXMania から引き継ぐページだけで開く（戻ると、設定の一覧でなく元の画面へ）
+    fn open_import(&mut self, from_select: bool) {
+        self.open_config(from_select);
+        let cursor = self.app_row(ItemId::Import);
+        if let Screen::Config(v, _) = &mut self.screen {
+            **v = ConfigView::single(config_view::Cat::App, cursor, config_view::Page::Import);
+        }
+    }
+
     /// 設定の「アプリ」の一覧で `id` の行が何行目か（無ければ 0）
     fn app_row(&self, id: ItemId) -> usize {
         let mut info = config_info(
@@ -1638,14 +1651,9 @@ impl App {
             AfterClose::GuideBack => self.resume_guide(),
             AfterClose::GuideImport => {
                 self.keep_guide();
-                self.open_config(false);
-                let cursor = self.app_row(ItemId::Import);
-                let view =
-                    ConfigView::single(config_view::Cat::App, cursor, config_view::Page::Import);
-                if let Screen::Config(v, _) = &mut self.screen {
-                    **v = view;
-                }
+                self.open_import(false);
             }
+            AfterClose::Import => self.open_import(true),
             AfterClose::Drills => self.open_drills(),
             AfterClose::TodayMenu => self.open_drills_at(true),
             AfterClose::Drill(run) => {
@@ -3395,6 +3403,8 @@ impl App {
         });
         if hit {
             self.awake.hit(now);
+            // 選曲の操作の説明は、最後に使ったほう（パッドかキーボード）の名前で出す
+            self.view.by_pads = true;
         }
         let playing = match &self.screen {
             Screen::Play(..) => !paused_panel,
@@ -5129,6 +5139,7 @@ impl App {
     }
 
     fn on_key(&mut self, code: KeyCode) {
+        self.view.by_pads = false;
         if self.after_close.is_some() || self.applying.is_some() {
             return;
         }
@@ -5496,6 +5507,14 @@ impl App {
             self.menu_response(r);
             return;
         }
+        // 曲が 1 つも無いときの案内の行
+        if self.songs.none_found() {
+            if let Some(p) = mouse.clicked_at {
+                let done = self.view.no_songs.click(p);
+                self.no_songs_done(done);
+            }
+            return;
+        }
         // 左上のランキング：行を押すと再生し、上でホイールを回すと順位を送る
         let hover = mouse.menu.hover;
         let over_ranking = hover.is_some_and(|p| self.ranking.contains(p));
@@ -5568,6 +5587,19 @@ impl App {
             self.close_then(AfterClose::Config(true), Duration::ZERO);
             return;
         }
+        if self.songs.none_found() {
+            match code {
+                KeyCode::ArrowUp => self.no_songs_input(no_songs::Input::Up),
+                KeyCode::ArrowDown => self.no_songs_input(no_songs::Input::Down),
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                    self.no_songs_input(no_songs::Input::Decide)
+                }
+                KeyCode::Escape | KeyCode::Backspace => self.select_cancel(),
+                KeyCode::F5 => self.select_action(ui::SelectAction::Rescan),
+                _ => {}
+            }
+            return;
+        }
         let delta = match code {
             KeyCode::ArrowUp => -1,
             KeyCode::ArrowDown => 1,
@@ -5612,6 +5644,25 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// 曲が 1 つも無いときの案内の操作
+    fn no_songs_input(&mut self, input: no_songs::Input) {
+        let done = self.view.no_songs.input(input);
+        self.no_songs_done(done);
+    }
+
+    fn no_songs_done(&mut self, (se, choice): (Option<Se>, Option<no_songs::Choice>)) {
+        if let Some(se) = se {
+            self.sfx.play(se);
+        }
+        match choice {
+            Some(no_songs::Choice::Folder) => self.config_run(ItemId::AddSongDir),
+            Some(no_songs::Choice::Import) => self.close_then(AfterClose::Import, Duration::ZERO),
+            Some(no_songs::Choice::Drills) => self.close_then(AfterClose::Drills, Duration::ZERO),
+            Some(no_songs::Choice::Title) => self.go_to_title(),
+            None => {}
         }
     }
 
@@ -6131,6 +6182,16 @@ impl App {
                         _ => return,
                     };
                     self.menu_input(input);
+                    return;
+                }
+                if self.songs.none_found() {
+                    match lane {
+                        DrumLane::HT => self.no_songs_input(no_songs::Input::Up),
+                        DrumLane::LT => self.no_songs_input(no_songs::Input::Down),
+                        DrumLane::CY | DrumLane::RD => self.no_songs_input(no_songs::Input::Decide),
+                        DrumLane::LC => self.select_cancel(),
+                        _ => {}
+                    }
                     return;
                 }
                 match lane {
@@ -7151,6 +7212,8 @@ impl App {
                 self.gfx.begin(&c, ctx.pixels_per_point());
                 self.view.update(&mut self.songs);
                 self.view.left_bass_apart = self.config.settings.left_bass_apart();
+                self.view.covered = self.quick.is_some() || self.menu.is_some();
+                self.view.monitored = self.config.settings.choice(settings::MONITOR) > 0;
                 self.view.draw(&c, &mut self.gfx, &self.songs);
                 self.refresh_ranking();
                 self.ranking.draw(&c, &mut self.gfx);
