@@ -94,6 +94,8 @@ With DTX Web Editor, a free chart editor in your browser by the same author.
 | Quit the song (while playing) | <kbd>Esc</kbd> twice | |
 | Back out of a song you started by mistake | <kbd>Esc</kbd> twice | LC twice before the first note |
 
+The mouse works on every screen too. Click a row or a button, click ◀ ▶ to change a value, and use the wheel to scroll. To close a list or the quick settings, click outside.
+
 Playing on the keyboard: <kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> are LC, HH, LP, SD, HT, BD, LT, FT, CY and RD, and <kbd>Q</kbd> is the open hi-hat. While playing, <kbd>↑</kbd> <kbd>↓</kbd> change the scroll speed, <kbd>R</kbd> restarts and <kbd>←</kbd> <kbd>→</kbd> skip back and forward. <kbd>F11</kbd> or <kbd>Alt</kbd>+<kbd>Enter</kbd> toggles full screen, <kbd>F9</kbd> shows the frame rate and latency, and <kbd>F12</kbd> saves a screenshot. Mashing <kbd>Esc</kbd> goes back one screen at a time and stops there, so it never quits the game.
 </details>
 

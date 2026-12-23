@@ -185,6 +185,11 @@ impl Detail {
         std::mem::replace(&mut self.row, to) == to
     }
 
+    /// 一番上の所を選んでいる
+    pub fn at_top(&self) -> bool {
+        self.row == 0
+    }
+
     /// 選んでいる区間（練習するとよい所が無ければ None）
     pub fn spot(&self) -> Option<Section> {
         self.spots.get(self.row).map(section)

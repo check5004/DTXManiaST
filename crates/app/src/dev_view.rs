@@ -19,7 +19,7 @@ use i18n::{t, tf};
 use crate::dev_report::{
     self, Environment, Finding, MidiEntry, Names, REPORTS_DIR, Report, Send, TOOLS,
 };
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::midi::RawMidi;
 use crate::settings_ui::{self as ui, Hint, Pad};
 use crate::sfx::Se;
@@ -574,6 +574,30 @@ impl DevView {
         }
     }
 
+    /// マウスで押した。道具は、選んでいる行をもう一度押すと始める。報告のボタンは 1 回で押す
+    pub fn click(&mut self, press: Press) -> DevResponse {
+        if !matches!(self.mode, Mode::Idle) {
+            return DevResponse::default();
+        }
+        match press {
+            Press::Row(i) if i == self.cursor => {
+                self.on_report = false;
+                self.list_input(DevInput::Decide)
+            }
+            Press::Row(i) if i < self.items.len() => {
+                self.on_report = false;
+                self.cursor = i;
+                DevResponse::se(Se::Move)
+            }
+            Press::Chip(_, i) if i < BUTTONS.len() && self.ready_here().is_some() => {
+                self.on_report = true;
+                self.button = i;
+                self.report_input(DevInput::Decide)
+            }
+            _ => DevResponse::default(),
+        }
+    }
+
     fn list_input(&mut self, input: DevInput) -> DevResponse {
         self.on_report = false;
         match input {
@@ -830,6 +854,7 @@ impl DevView {
         let desc = ui::plain(13.0, ui::MUTED);
         for (i, &item) in self.items.iter().enumerate() {
             let ry = y + 16.0 + i as f32 * (ROW_H + ROW_GAP);
+            g.clickable((x + 12.0, ry, w - 24.0, ROW_H), Press::Row(i));
             let sel = i == self.cursor;
             if sel {
                 let alpha = if self.on_report { 0.45 } else { 1.0 };
@@ -1007,6 +1032,7 @@ impl DevView {
         );
         for (i, b) in BUTTONS.iter().enumerate() {
             let bx = PREVIEW.0 + i as f32 * (BUTTON_W + BUTTON_GAP);
+            g.clickable((bx, BUTTON_Y, BUTTON_W, BUTTON_H), Press::Chip(0, i));
             let sel = self.on_report && i == self.button;
             if sel {
                 ui::selection(c, bx, BUTTON_Y, BUTTON_W, BUTTON_H, 1.0);
@@ -1060,6 +1086,7 @@ impl DevView {
 
     fn draw_confirm(&self, c: &Canvas, g: &mut Gfx) {
         c.cover(Color32::from_black_alpha(140));
+        g.block(Press::Nothing);
         let (x, y, w, h) = (330.0, 190.0, 620.0, 320.0);
         ui::pick_panel(c, x, y, w, h);
         ui::text(
@@ -1257,6 +1284,29 @@ mod tests {
         v.input(DevInput::Cancel);
         assert!(!v.on_report);
         assert!(v.input(DevInput::Cancel).back);
+    }
+
+    /// 道具は 2 回目のクリックで始まり、報告のボタンは 1 回で押せる
+    #[test]
+    fn a_second_click_starts_the_tool() {
+        let mut v = view();
+        let env = v.items.iter().position(|&i| i == Item::Env).unwrap();
+        let midi = v.items.iter().position(|&i| i == Item::Midi).unwrap();
+        // 報告がまだ無ければ、ボタンの所を押しても何もしない
+        assert_eq!(v.click(Press::Chip(0, 0)).se, None);
+        assert_eq!(v.click(Press::Row(midi)).se, Some(Se::Move));
+        assert!(!v.wants_midi());
+        v.click(Press::Row(env));
+        v.click(Press::Row(env));
+        assert_eq!(v.ready.as_ref().expect("a report").item, Item::Env);
+        assert!(v.on_report);
+        v.click(Press::Row(midi));
+        assert!(!v.on_report);
+        v.click(Press::Row(midi));
+        assert!(v.wants_midi());
+        // 記録中は、行を押しても移らない
+        assert_eq!(v.click(Press::Row(env)).se, None);
+        assert_eq!(v.item(), Item::Midi);
     }
 
     #[test]

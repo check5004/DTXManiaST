@@ -148,10 +148,10 @@ use winit::window::{Fullscreen, Window, WindowId};
 use crate::chart_sound::AutoMix;
 use crate::config::Config;
 use crate::config_view::{
-    ConfigAction, ConfigInfo, ConfigInput, ConfigView, Drill, ItemId, PlayPos, Setting,
+    ConfigAction, ConfigInfo, ConfigInput, ConfigView, Drill, ItemId, PlayPos, Row, Setting,
 };
 use crate::game::{GaugeRule, HitSoundRule, Outcome, Play, Rules};
-use crate::gfx::{Canvas, Gfx, Press};
+use crate::gfx::{Canvas, Gfx, Pointer, Press};
 use crate::history::History;
 use crate::input_gate::{InputGate, Scene};
 use crate::kind_board::{BoardInput, BoardResult};
@@ -163,7 +163,7 @@ use crate::mixer_view::MixerInput;
 use crate::pad_guard::PadGuard;
 use crate::play_view::PlayView;
 use crate::practice::{PracticeOptions, PracticeSetup};
-use crate::practice_menu::{Done, Finished, MenuInput, MenuMouse, PracticeMenu, Spot};
+use crate::practice_menu::{Done, Finished, MenuInput, PracticeMenu, Spot};
 use crate::ranking_view::{RankInput, Ranking};
 use crate::records_view::{RecordsAction, RecordsInput, RecordsView};
 use crate::replay_view::{Back, ReplayRun};
@@ -570,14 +570,8 @@ struct App {
     screen: Screen,
     /// 初めての案内の途中でほかの画面（遅れを合わせる、引き継ぎ）を開いているあいだの、案内
     guide: Option<(Box<WelcomeView>, GuideFrom)>,
-    /// 案内の行をマウスで押した（描き終えてから決定する）
-    guide_clicked: bool,
     /// 前回エラーで終わっていて、知らせるかをまだ聞いていない（タイトルに板を出して聞く）
     crash: Option<(crash::Crash, crash::CrashView)>,
-    /// その板の行をマウスで押した（描き終えてから答える）
-    crash_clicked: bool,
-    /// 下の操作の説明をマウスで押した（この描画のあとで処理する）
-    pressed: Option<Press>,
     songs: SongList,
     config: Config,
     /// プレイの記録
@@ -689,8 +683,10 @@ struct App {
     ranking: Ranking,
     /// 補正の行に出す、この曲の補正とおすすめ
     timing: Option<SongTiming>,
-    /// 選曲画面のマウスホイールの、まだ 1 行に満たない分
+    /// マウスホイールの、まだ 1 行に満たない分
     wheel: f32,
+    /// 最後に押した ◀▶ と、その場所（[`Self::press_here`]）
+    stepping: Option<(egui::Pos2, Press)>,
     /// 演奏中に設定と入力の情報を出す（I で切り替え）
     show_play_info: bool,
     /// 演奏中の短い知らせ（消す時刻）
@@ -810,6 +806,10 @@ const LOST_BGM_NOTICE_FOR: Duration = Duration::from_secs(6);
 
 /// 遊んでいるあいだ、マウスをこれだけ（秒）動かさなければ矢印を隠す
 const POINTER_HIDE_S: f32 = 2.0;
+/// ホイールを勢いよく回しても、1 回の描画のあいだに送る行の数
+const WHEEL_STEPS_MAX: usize = 10;
+/// 続けて押したあいだにこれだけ（NX の座標）動いても、マウスは止まっていると見なす
+const STILL: f32 = 4.0;
 
 /// 演奏中に譜面の音（叩いた音）を切り替えるキー。キーボードで叩くキー（A〜L、Q、Z）から離しておく
 /// （前の M は J・K のすぐ下で、叩くつもりで押すと気づかないうちに切れてしまう）
@@ -1055,10 +1055,7 @@ impl App {
             midi,
             screen,
             guide: None,
-            guide_clicked: false,
             crash,
-            crash_clicked: false,
-            pressed: None,
             songs,
             config,
             history,
@@ -1119,6 +1116,7 @@ impl App {
             ranking: Ranking::default(),
             timing: None,
             wheel: 0.0,
+            stepping: None,
             show_play_info: false,
             toast: None,
             adder: song_adder::Adder::default(),
@@ -2015,8 +2013,13 @@ impl App {
         }
     }
 
-    /// 遅れを合わせる画面の操作（シャッターが開ききるまでは受け付けない）
+    /// 遅れを合わせる画面の操作
     fn sync_input(&mut self, input: sync_view::Input) {
+        self.sync_do(|view| view.input(input));
+    }
+
+    /// 遅れを合わせる画面を動かす（シャッターが開ききるまでは受け付けない）
+    fn sync_do(&mut self, f: impl FnOnce(&mut sync_view::SyncView) -> sync_view::Response) {
         if self.shutter.animating() {
             return;
         }
@@ -2024,7 +2027,7 @@ impl App {
             return;
         };
         let from_select = *from_select;
-        let r = view.input(input);
+        let r = f(view);
         if let Some(se) = r.se {
             self.sfx.play(se);
         }
@@ -2126,8 +2129,13 @@ impl App {
         dev_report::Environment { rows }
     }
 
-    /// 開発者メニューの操作（シャッターが開ききるまでは受け付けない）
+    /// 開発者メニューの操作
     fn dev_input(&mut self, input: dev_view::DevInput) {
+        self.dev_do(|view| view.input(input));
+    }
+
+    /// 開発者メニューを動かす（シャッターが開ききるまでは受け付けない）
+    fn dev_do(&mut self, f: impl FnOnce(&mut dev_view::DevView) -> dev_view::DevResponse) {
         if self.shutter.animating() {
             return;
         }
@@ -2135,7 +2143,7 @@ impl App {
             return;
         };
         let from_select = *from_select;
-        let r = view.input(input);
+        let r = f(view);
         if let Some(se) = r.se {
             self.sfx.play(se);
         }
@@ -2158,15 +2166,20 @@ impl App {
         self.shutter.open(CONFIG_OPEN_DELAY);
     }
 
-    /// 上達の記録の画面の操作（シャッターが開ききるまでは受け付けない）
+    /// 上達の記録の画面の操作
     fn records_input(&mut self, input: RecordsInput) {
+        self.records_do(|view| view.input(input));
+    }
+
+    /// 上達の記録の画面を動かす（シャッターが開ききるまでは受け付けない）
+    fn records_do(&mut self, f: impl FnOnce(&mut RecordsView) -> RecordsAction) {
         if self.shutter.animating() {
             return;
         }
         let Screen::Records(view) = &mut self.screen else {
             return;
         };
-        match view.input(input) {
+        match f(view) {
             RecordsAction::None => {}
             RecordsAction::Moved => self.sfx.play(Se::Move),
             RecordsAction::Changed => self.sfx.play(Se::Change),
@@ -2302,10 +2315,14 @@ impl App {
 
     /// 基礎練習の画面の操作
     fn drills_input(&mut self, input: drill_menu::Input) {
+        self.drills_do(|m| m.input(input));
+    }
+
+    fn drills_do(&mut self, f: impl FnOnce(&mut drill_menu::DrillMenu) -> drill_menu::Response) {
         let Screen::Drills(m) = &mut self.screen else {
             return;
         };
-        let r = m.input(input);
+        let r = f(m);
         let prefs = r.changed.then(|| m.prefs());
         if let Some(se) = r.se {
             self.sfx.play(se);
@@ -4083,8 +4100,13 @@ impl App {
         }
     }
 
-    /// 設定の画面の操作（v2 と同じく、シャッターが開ききるまでは受け付けない）
+    /// 設定の画面の操作
     fn config_input(&mut self, input: ConfigInput) {
+        self.config_do(|view, rows| view.input(input, rows));
+    }
+
+    /// 今の行を作って設定の画面に渡し、その結果を受ける（v2 と同じく、シャッターが開ききるまでは受け付けない）
+    fn config_do(&mut self, f: impl FnOnce(&mut ConfigView, &[Row]) -> config_view::Response) {
         if self.shutter.animating() {
             return;
         }
@@ -4106,7 +4128,7 @@ impl App {
         info.backups = &self.backups;
         info.rollback = self.rollback.supported().then_some(&self.rollback);
         let rows = config_view::rows(view.page(), &info);
-        let r = view.input(input, &rows);
+        let r = f(view, &rows);
         self.config_response(r);
     }
 
@@ -4669,6 +4691,11 @@ impl App {
 
     /// 簡易設定の板の操作
     fn quick_input(&mut self, input: ConfigInput) {
+        self.quick_do(|q, rows| q.input(input, rows));
+    }
+
+    /// 今の行を作って簡易設定の板に渡し、その結果を受ける
+    fn quick_do(&mut self, f: impl FnOnce(&mut ConfigView, &[Row]) -> config_view::Response) {
         let Some(page) = self.quick.as_ref().map(|q| q.page()) else {
             return;
         };
@@ -4676,7 +4703,7 @@ impl App {
         let Some(q) = &mut self.quick else {
             return;
         };
-        let r = q.input(input, &rows);
+        let r = f(q, &rows);
         if let Some(se) = r.se {
             self.sfx.play(se);
         }
@@ -4733,7 +4760,7 @@ impl App {
             }
             ConfigAction::Run(ItemId::Quit) => {
                 if let Screen::Play(play, _) = &self.screen {
-                    // 普通の演奏は、途中でやめたら結果を出さずに選曲へ（ここまでの記録は STAGE FAILED と同じく残す）。
+                    // 普通の演奏は、途中でやめたら結果を出さずに選曲へ（ここまでの記録は残さない）。
                     // 練習の「曲を通して」も選曲へ（途中までは記録に残らない。練習メニューへ戻る行は別にある）。
                     // 練習と基礎練習は、ここまでの周や段の結果へ（結果を出さずに戻る行は別にある）。
                     // まだ何も叩き終えていなければ、中身の無い結果を出さずに始めた画面へ戻る
@@ -5062,10 +5089,14 @@ impl App {
 
     /// ドラムの音のバランスの画面の操作
     fn mixer_input(&mut self, input: MixerInput) {
+        self.mixer_do(|m| m.input(input));
+    }
+
+    fn mixer_do(&mut self, f: impl FnOnce(&mut mixer_view::MixerView) -> (bool, Option<Se>)) {
         let Some(m) = &mut self.mixer else {
             return;
         };
-        let (back, se) = m.input(input);
+        let (back, se) = f(m);
         if let Some(se) = se {
             self.sfx.play(se);
         }
@@ -5413,6 +5444,7 @@ impl App {
 
     fn on_key(&mut self, code: KeyCode) {
         self.view.by_pads = false;
+        self.stepping = None;
         if self.after_close.is_some() || self.applying.is_some() {
             return;
         }
@@ -5772,41 +5804,37 @@ impl App {
     }
 
     /// 選曲画面のマウス：ホイールで動かし、曲バーを押すとそこへ動く（選んでいる曲なら決める）
-    fn select_mouse(&mut self, mouse: SelectMouse) {
+    fn select_mouse(&mut self, m: Pointer) {
         if !matches!(self.screen, Screen::Select)
             || self.after_close.is_some()
             || self.quick.is_some()
             || self.confirm.is_some()
         {
-            self.wheel = 0.0;
             return;
         }
-        if let Some(m) = &mut self.menu {
-            self.wheel = 0.0;
-            let r = m.mouse(mouse.menu);
-            self.menu_response(r);
-            return;
-        }
-        // 曲が 1 つも無いときの案内の行
-        if self.songs.none_found() {
-            if let Some(p) = mouse.clicked_at {
-                let done = self.view.no_songs.click(p);
-                self.no_songs_done(done);
+        if self.menu.is_some() {
+            let m = self.settled(m);
+            if let Some(menu) = &mut self.menu {
+                let r = menu.mouse(m);
+                self.menu_response(r);
             }
             return;
         }
+        // 曲が 1 つも無いときは、案内の行だけ（[`Self::press_screen`]）
+        if self.songs.none_found() {
+            return;
+        }
         // 左上のランキング：行を押すと再生し、上でホイールを回すと順位を送る
-        let hover = mouse.menu.hover;
-        let over_ranking = hover.is_some_and(|p| self.ranking.contains(p));
-        let (se, picked) = self.ranking.mouse(hover, mouse.clicked_at);
+        let over_ranking = m.hover.is_some_and(|p| self.ranking.contains(p));
+        let (se, picked) = self.ranking.mouse(m.hover, m.clicked);
         if se.is_some() || picked.is_some() {
             self.ranking_done(se, picked);
             return;
         }
-        if mouse.clicked_at.is_some() {
+        if m.clicked.is_some() {
             self.ranking.focus = false;
         }
-        self.wheel += mouse.wheel;
+        self.wheel += m.wheel;
         let steps = self.wheel.trunc();
         if steps != 0.0 {
             self.wheel -= steps;
@@ -5817,7 +5845,7 @@ impl App {
                 self.move_cursor(-steps as isize);
             }
         }
-        match mouse.clicked_row {
+        match m.clicked.and_then(|p| self.view.row_at(p)) {
             // BOX をダブルクリックしても、2 回目で中の曲を始めない
             Some(0) => {
                 if self.gate.click(Instant::now()) {
@@ -5831,7 +5859,7 @@ impl App {
             }
             _ => {}
         }
-        if let Some(d) = mouse.clicked_sort {
+        if let Some(d) = m.clicked.and_then(SelectView::sort_at) {
             self.change_sort(d);
         }
     }
@@ -6100,8 +6128,12 @@ impl App {
             },
             level: self.depth(),
         };
-        self.gate
-            .observe(scene, self.shutter.covers(), Instant::now());
+        if self
+            .gate
+            .observe(scene, self.shutter.covers(), Instant::now())
+        {
+            self.stepping = None;
+        }
     }
 
     /// パッド `lane` が、今の画面で曲や項目を送るだけの操作か（ほかは決定・戻る・並べ替え・ページの切り替えなど）。
@@ -6142,7 +6174,12 @@ impl App {
     fn takes_pad(&mut self, hit: MenuHit) -> bool {
         let now = Instant::now();
         if hit.clicked {
-            return self.gate.click(now);
+            // 画面の行や下の説明を押した分。送るだけのものは、開いた直後でもすぐ動かす
+            return if self.only_steps(hit.lane) {
+                self.gate.scroll(now)
+            } else {
+                self.gate.click(now)
+            };
         }
         if self.only_steps(hit.lane) {
             return self.gate.step(now);
@@ -6416,13 +6453,18 @@ impl App {
         }
     }
 
-    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いをこの曲（難易度すべて）に覚える。
-    /// 全部の曲の扱いは設定の画面で変える
+    /// 特殊な音の板の操作
     fn board_input(&mut self, input: BoardInput) {
+        self.board_do(|l| l.board_input(input));
+    }
+
+    /// 特殊な音の板を動かす。「この設定で始める」なら選んだ扱いをこの曲（難易度すべて）に覚える。
+    /// 全部の曲の扱いは設定の画面で変える
+    fn board_do(&mut self, f: impl FnOnce(&mut Loading) -> Option<BoardResult>) {
         let Screen::Loading(l) = &mut self.screen else {
             return;
         };
-        match l.board_input(input) {
+        match f(l) {
             Some(BoardResult::Moved) => self.sfx.play(Se::Move),
             Some(BoardResult::Changed) => self.sfx.play(Se::Change),
             Some(BoardResult::Start(choice)) => {
@@ -6467,6 +6509,7 @@ impl App {
             return;
         }
         let MenuHit { lane, at_us, .. } = hit;
+        self.stepping = None;
         self.track_scene();
         // 読み込み中は、間違えて始めた曲から LC 2 回で戻る（叩き続けていても効く）。
         // ほかのパッドは特殊な音の板の操作と、HH 2 回で板を出し直すことだけ
@@ -6988,6 +7031,14 @@ impl App {
         self.remember_level();
     }
 
+    /// 難易度のパネルを押した。その難易度の譜面があれば選ぶ
+    fn pick_level(&mut self, level: usize) {
+        if self.songs.pick_level(level) {
+            self.sfx.play(Se::level(level));
+            self.remember_level();
+        }
+    }
+
     /// 並べ替えを `delta` 個となりへ（v2 の ← → とパッドの SD・FT、アイコンを押す）
     fn change_sort(&mut self, delta: isize) {
         // 検索しているあいだは、並べ替えの帯を出していない
@@ -7125,10 +7176,6 @@ impl App {
         if self.after_close.is_some() {
             return;
         }
-        if let ui::ResultAction::Review(input) = action {
-            self.review_input(input);
-            return;
-        }
         let Screen::Result(o, _) = &self.screen else {
             return;
         };
@@ -7145,7 +7192,7 @@ impl App {
                     return;
                 }
                 ui::ResultAction::Retry => {}
-                ui::ResultAction::Practice(_) | ui::ResultAction::Review(_) => return,
+                ui::ResultAction::Practice(_) => return,
             }
         } else if action == ui::ResultAction::Next {
             return;
@@ -7183,8 +7230,8 @@ impl App {
                 self.sfx.play(Se::Cancel);
                 self.close_then(AfterClose::Select, Duration::ZERO);
             }
-            // 次へは今日のメニューの結果だけ、チョークを確かめる画面の操作は上で受けている
-            ui::ResultAction::Next | ui::ResultAction::Review(_) => {}
+            // 次へは今日のメニューの結果だけ
+            ui::ResultAction::Next => {}
             // もう一度は特殊な音の扱いを聞かない（読み込みの画面の 1 行から HH 2 回で選び直せる）
             ui::ResultAction::Retry => match options {
                 Some(o) => self.start_practice(path, o),
@@ -7322,8 +7369,7 @@ impl App {
             .as_ref()
             .map(MidiIn::open_names)
             .unwrap_or_default();
-        let mut mouse = SelectMouse::default();
-        let mut result_actions = Vec::new();
+        let mut pointer = Pointer::default();
         let toast = self
             .toast
             .as_ref()
@@ -7373,13 +7419,8 @@ impl App {
                 Screen::Play(..) | Screen::Loading(_) | Screen::Replay(_)
             );
         let output = egui_ctx.run_ui(input, |ui| {
-            self.draw_screen(ui, &ports, scanning, &mut mouse, &mut result_actions);
+            self.draw_screen(ui, &ports, scanning);
             let ctx = ui.ctx().clone();
-            // 遊んでいるあいだは、しばらく動かしていないマウスの矢印を隠す（動かすか一時停止すると出る）
-            if hide_pointer && ctx.input(|i| i.pointer.time_since_last_movement()) > POINTER_HIDE_S
-            {
-                ctx.set_cursor_icon(egui::CursorIcon::None);
-            }
             // 2 回叩いて確かめる操作の「続けて叩くと」と、確かめ
             self.draw_guard(&Canvas::overlay(
                 &ctx.layer_painter(egui::LayerId::new(
@@ -7438,12 +7479,16 @@ impl App {
                 .draw(&Canvas::overlay(&top, ctx.content_rect()), &mut self.gfx);
             let c = Canvas::overlay(&top, ctx.content_rect());
             self.perf.draw(&c);
-            // 下の操作の説明と、確かめの「はい・いいえ」は、マウスでも押せる
-            let clicked = ctx.input(|i| {
-                let clicked = i.pointer.primary_clicked();
-                clicked.then(|| i.pointer.interact_pos()).flatten()
-            });
-            self.pressed = clicked.and_then(|p| self.gfx.press_at(c.to_nx(p)));
+            pointer = Pointer::read(&ctx, &c);
+            // 遊んでいるあいだは、しばらく動かしていないマウスの矢印を隠す（動かすか一時停止すると出る）。
+            // 押せる物の上では、矢印を指の形にする
+            let still = ctx.input(|i| i.pointer.time_since_last_movement()) > POINTER_HIDE_S;
+            let over = pointer.hover.and_then(|p| self.gfx.press_at(p));
+            if hide_pointer && still {
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            } else if over.is_some_and(Press::acts) {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
         });
         self.perf.frames.built();
         if let Some(state) = &mut self.egui_state {
@@ -7465,25 +7510,54 @@ impl App {
                 path.display()
             ));
         }
-        self.select_mouse(mouse);
-        if let Some(press) = self.pressed.take() {
+        self.on_pointer(pointer);
+    }
+
+    /// この描画のあいだにあったマウスの操作を、今の画面に渡す
+    fn on_pointer(&mut self, m: Pointer) {
+        let press = m.clicked.and_then(|p| self.press_here(p));
+        // 自分で場所を見る画面（選曲の一覧とランキング、練習メニュー、つまみ）を先に。
+        // 板を閉じたクリックが、その下の一覧にも効かないように
+        self.select_mouse(m);
+        if self.mixer.is_some() {
+            let m = self.settled(m);
+            self.mixer_do(|v| v.mouse(m));
+        }
+        if let Some(press) = press {
             self.press(press);
         }
-        if std::mem::take(&mut self.guide_clicked) {
-            self.guide_input(welcome::Input::Decide);
+        self.on_wheel(m);
+    }
+
+    /// `p` にあるもの。◀ の場所は値の長さで動くので、マウスを動かさずに続けて押しているあいだは、
+    /// 初めに押した ◀▶ のまま送る（値の文字に当たって、選ぶ窓が開かないように）
+    fn press_here(&mut self, p: egui::Pos2) -> Option<Press> {
+        if let Some((_, step)) = self.stepping.filter(|(at, _)| at.distance(p) < STILL) {
+            // 左の列から一覧に移ったばかりでも、続けて送れる
+            self.gate.scroll(Instant::now());
+            return Some(step);
         }
-        if std::mem::take(&mut self.crash_clicked) {
-            self.crash_decide();
+        let press = self.gfx.press_at(p);
+        self.stepping = press
+            .filter(|x| matches!(x, Press::Step(..)))
+            .map(|x| (p, x));
+        press
+    }
+
+    /// 場面が変わった直後なら、押したことを除く（ダブルクリックの 2 回目が、開いたばかりの板に効かないように）
+    fn settled(&mut self, m: Pointer) -> Pointer {
+        self.track_scene();
+        if self.gate.click(Instant::now()) {
+            return m;
         }
-        // 確かめを開いているあいだは、結果の画面のボタンも効かない
-        if self.confirm.is_none() {
-            for a in result_actions {
-                self.result_action(a);
-            }
+        Pointer {
+            pressed: None,
+            clicked: None,
+            ..m
         }
     }
 
-    /// 下の操作の説明を押した。そのパッドを叩くかキーを押すのと同じ。
+    /// マウスで押した。操作の説明の印なら、そのパッドを叩くかキーを押すのと同じ。
     /// 確かめを開いているあいだは、その「はい・いいえ」だけ
     fn press(&mut self, press: Press) {
         match press {
@@ -7491,18 +7565,65 @@ impl App {
             _ if self.confirm.is_some() => {}
             Press::Pad(pad) => self.on_menu_pad(MenuHit::click(pad.lane(), host_us())),
             Press::Key(code) => self.on_key(code),
-            Press::Row(i) => self.press_row(i),
+            Press::Own | Press::Nothing => {}
+            _ => self.press_screen(press),
         }
     }
 
-    /// 今の画面の、上から `i` 番目の行を押した。選んで決める
-    fn press_row(&mut self, i: usize) {
+    /// 今の画面の中の行やボタンを押した。場面が変わった直後は受けない（ダブルクリックの 2 回目が、移った先に効かないように）
+    fn press_screen(&mut self, press: Press) {
         if self.after_close.is_some() || self.applying.is_some() {
             return;
         }
-        match &mut self.screen {
+        self.track_scene();
+        if !self.gate.click(Instant::now()) {
+            return;
+        }
+        self.guard.clear();
+        if self.mixer.is_some() {
+            self.mixer_do(|m| m.press(press));
+            return;
+        }
+        if self.quick.is_some() {
+            self.quick_do(|q, rows| q.press(press, rows));
+            return;
+        }
+        if let Some(m) = &mut self.menu {
+            let r = m.press(press);
+            self.menu_response(r);
+            return;
+        }
+        match (&mut self.screen, press) {
+            (Screen::Title, Press::Row(i)) => match &mut self.crash {
+                Some((_, view)) => {
+                    view.pick(i);
+                    self.crash_decide();
+                }
+                None => {
+                    if self.title.pick(i) {
+                        self.title_decide();
+                    }
+                }
+            },
+            (Screen::Welcome(..), Press::Row(i)) => self.guide_input(welcome::Input::Pick(i)),
+            (Screen::Config(..), _) => self.config_do(|view, rows| view.press(press, rows)),
+            (Screen::Drills(_), _) => self.drills_do(|m| m.press(press)),
+            (Screen::Records(_), _) => self.records_do(|v| v.press(press)),
+            (Screen::Dev(..), _) => self.dev_do(|v| v.click(press)),
+            (Screen::Sync(..), Press::Row(i)) => self.sync_input(sync_view::Input::Pick(i)),
+            (Screen::Loading(_), _) => self.board_do(|l| l.board_press(press)),
+            (Screen::Select, Press::Row(i)) if self.songs.none_found() => {
+                self.no_songs_input(no_songs::Input::Pick(i));
+            }
+            (Screen::Select, Press::Chip(_, level)) => self.pick_level(level),
+            // 拾ったチョークを確かめる画面
+            (Screen::Result(_, view), Press::Row(i)) if view.review.is_some() => {
+                if let Some(input) = view.review.as_ref().and_then(|r| r.spot(i)) {
+                    self.review_input(input);
+                }
+            }
             // 詳しい結果の練習するとよい所。1 回目で選び、選んでいる行をもう一度押すと練習メニューへ
-            Screen::Result(_, view) if view.choosing() => {
+            (Screen::Result(_, view), Press::Row(i)) if view.choosing() => {
                 if view.detail.pick(i) {
                     let spot = view.spot();
                     self.result_action(ui::ResultAction::Practice(spot));
@@ -7510,6 +7631,86 @@ impl App {
                     self.sfx.play(Se::Move);
                 }
             }
+            _ => {}
+        }
+    }
+
+    /// ホイールを 1 段回すごとに、上へなら HT、下へなら LT を叩いたように送る
+    /// （選曲の曲の一覧とランキングは [`Self::select_mouse`] が受ける）
+    fn on_wheel(&mut self, m: Pointer) {
+        if matches!(self.screen, Screen::Select)
+            && self.quick.is_none()
+            && self.menu.is_none()
+            && !self.songs.none_found()
+        {
+            return;
+        }
+        if !self.takes_wheel() {
+            self.wheel = 0.0;
+            return;
+        }
+        self.wheel += m.wheel;
+        let steps = self.wheel.trunc();
+        if steps == 0.0 {
+            return;
+        }
+        self.wheel -= steps;
+        self.stepping = None;
+        // 列の分かれた画面では、指している列を動かす
+        if let Some(p) = m.hover {
+            if let Some(v) = &mut self.mixer {
+                v.point_at(p);
+            } else if self.quick.is_none() {
+                match &mut self.screen {
+                    Screen::Config(view, _) => view.point_at(p),
+                    Screen::Drills(view) => view.point_at(p),
+                    _ => {}
+                }
+            }
+        }
+        let up = steps > 0.0;
+        for _ in 0..(steps.abs() as usize).min(WHEEL_STEPS_MAX) {
+            if matches!(&self.screen, Screen::Result(_, v) if v.review.is_none()) {
+                self.result_wheel(up);
+            } else {
+                let lane = if up { DrumLane::HT } else { DrumLane::LT };
+                self.on_menu_pad(MenuHit::click(lane, host_us()));
+            }
+        }
+    }
+
+    /// ホイールで上下に送るところか。演奏しているあいだと、叩くのや文字を打つのを待っているあいだは使わない
+    fn takes_wheel(&self) -> bool {
+        let busy = self.after_close.is_some() || self.applying.is_some() || self.confirm.is_some();
+        if busy || self.checking() {
+            return false;
+        }
+        if let Some(q) = &self.quick {
+            return !q.waiting();
+        }
+        match &self.screen {
+            Screen::Play(..) | Screen::End(_) => false,
+            Screen::Sync(view, _) => !view.tapping(),
+            Screen::Config(view, _) => !view.waiting(),
+            _ => true,
+        }
+    }
+
+    /// 結果の画面のホイール。下へ回すと 1 ページ目から 2 ページ目へ進んで練習する所を順に選び、
+    /// 上へ回すと一番上から 1 ページ目に戻る
+    fn result_wheel(&mut self, up: bool) {
+        self.track_scene();
+        if !self.gate.click(Instant::now()) {
+            return;
+        }
+        let Screen::Result(_, view) = &self.screen else {
+            return;
+        };
+        let top = !view.choosing() || view.detail.at_top();
+        match (view.page, up) {
+            (Page::Summary, false) => self.turn_result(),
+            (Page::Analysis, true) if top => self.turn_result(),
+            (Page::Analysis, _) => self.choose_spot(if up { -1 } else { 1 }),
             _ => {}
         }
     }
@@ -7607,14 +7808,7 @@ impl App {
     }
 
     /// 今の画面を描く
-    fn draw_screen(
-        &mut self,
-        ui: &mut egui::Ui,
-        ports: &[String],
-        scanning: bool,
-        mouse: &mut SelectMouse,
-        result_actions: &mut Vec<ui::ResultAction>,
-    ) {
+    fn draw_screen(&mut self, ui: &mut egui::Ui, ports: &[String], scanning: bool) {
         let guide = matches!(self.screen, Screen::Welcome(..)).then(|| self.guide_info());
         match &mut self.screen {
             Screen::Title => {
@@ -7624,15 +7818,8 @@ impl App {
                 self.gfx.begin(&c, ctx.pixels_per_point());
                 let covered = self.crash.is_some();
                 self.title.draw(&c, &mut self.gfx, scanning, covered);
-                if let Some((_, view)) = &mut self.crash {
+                if let Some((_, view)) = &self.crash {
                     view.draw(&c, &mut self.gfx);
-                    let pressed = ctx.input(|i| {
-                        i.pointer
-                            .primary_pressed()
-                            .then(|| i.pointer.interact_pos())
-                            .flatten()
-                    });
-                    self.crash_clicked = pressed.is_some_and(|p| view.click(c.to_nx(p)));
                 }
             }
             Screen::Drills(m) => {
@@ -7719,14 +7906,6 @@ impl App {
                     );
                     let rows = config_view::rows(q.page(), &info);
                     q.draw_panel(&c, &mut self.gfx, &rows, &info);
-                } else {
-                    let pressed = ctx.input(|i| {
-                        i.pointer
-                            .primary_pressed()
-                            .then(|| i.pointer.interact_pos())
-                            .flatten()
-                    });
-                    self.guide_clicked = pressed.is_some_and(|p| view.click(c.to_nx(p)));
                 }
             }
             Screen::Select => {
@@ -7781,7 +7960,6 @@ impl App {
                         q.draw_panel(&c, &mut self.gfx, &rows, &info);
                     }
                 }
-                *mouse = SelectMouse::read(&ctx, &c, &self.view);
             }
             Screen::Loading(l) => {
                 let ctx = ui.ctx().clone();
@@ -7846,15 +8024,6 @@ impl App {
                 if let Some(r) = &mut view.review {
                     // 拾ったチョークを確かめる画面（結果の代わりに出す）
                     r.draw(&c, &mut self.gfx, &self.sfx, self.config.scroll_px_per_ms);
-                    let pressed = ctx.input(|i| {
-                        i.pointer
-                            .primary_pressed()
-                            .then(|| i.pointer.interact_pos())
-                            .flatten()
-                    });
-                    if let Some(input) = pressed.and_then(|p| r.click(c.to_nx(p))) {
-                        result_actions.push(ui::ResultAction::Review(input));
-                    }
                 } else {
                     match view.page {
                         Page::Summary => view.draw_summary(&c, &mut self.gfx, o),
@@ -8201,65 +8370,6 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.remember_place();
         self.remember_window();
-    }
-}
-
-/// 選曲画面で、この描画のあいだにあったマウスの操作
-#[derive(Default)]
-struct SelectMouse {
-    /// ホイールを回した行数（上が正）
-    wheel: f32,
-    /// 押した曲の帯が、選んでいる曲から何本先か
-    clicked_row: Option<isize>,
-    /// 押した並べ替えのアイコンが、選んでいるものから何個先か
-    clicked_sort: Option<isize>,
-    /// 押した所（NX の座標。ランキングの行を押したか見る）
-    clicked_at: Option<egui::Pos2>,
-    /// 練習メニューへのマウスの操作
-    menu: MenuMouse,
-}
-
-impl SelectMouse {
-    fn read(ctx: &egui::Context, c: &Canvas, view: &SelectView) -> Self {
-        ctx.input(|i| {
-            let wheel = i
-                .events
-                .iter()
-                .map(|e| match e {
-                    egui::Event::MouseWheel { unit, delta, .. } => match unit {
-                        egui::MouseWheelUnit::Line => delta.y,
-                        egui::MouseWheelUnit::Page => delta.y * 10.0,
-                        egui::MouseWheelUnit::Point => delta.y / 40.0,
-                    },
-                    _ => 0.0,
-                })
-                .sum();
-            let clicked = i
-                .pointer
-                .primary_clicked()
-                .then(|| i.pointer.interact_pos())
-                .flatten()
-                .map(|p| c.to_nx(p));
-            let clicked_row = clicked.and_then(|p| view.row_at(p));
-            let clicked_sort = clicked.and_then(SelectView::sort_at);
-            let menu = MenuMouse {
-                pressed: i
-                    .pointer
-                    .primary_pressed()
-                    .then(|| i.pointer.interact_pos())
-                    .flatten()
-                    .map(|p| c.to_nx(p)),
-                down: i.pointer.primary_down(),
-                hover: i.pointer.hover_pos().map(|p| c.to_nx(p)),
-            };
-            Self {
-                wheel,
-                clicked_row,
-                clicked_sort,
-                clicked_at: clicked,
-                menu,
-            }
-        })
     }
 }
 

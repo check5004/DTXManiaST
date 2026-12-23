@@ -1,10 +1,10 @@
 //! 選曲に曲が 1 つも無いときの案内。曲の入れ方と、曲が無くてもできること、戻り方を選べるようにする
 //! （空の一覧だけでは、初めての人がそこで行き止まりになる）。
 
-use egui::{Color32, Pos2, Rect, pos2, vec2};
+use egui::Color32;
 use i18n::{t, tf};
 
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::select_hud::{ENTER, ESC, Hint, UP_DOWN};
 use crate::settings_ui::{self as ui, Pad};
 use crate::sfx::Se;
@@ -66,6 +66,8 @@ pub enum Input {
     Up,
     Down,
     Decide,
+    /// マウスで押した行に決める
+    Pick(usize),
 }
 
 /// 案内の、選んでいる行
@@ -81,6 +83,10 @@ impl NoSongs {
             Input::Up if self.row > 0 => self.row -= 1,
             Input::Down if self.row + 1 < CHOICES.len() => self.row += 1,
             Input::Up | Input::Down => return (None, None),
+            Input::Pick(i) => {
+                self.row = i.min(CHOICES.len() - 1);
+                return self.input(Input::Decide);
+            }
             Input::Decide => {
                 let choice = CHOICES[self.row];
                 let se = match choice {
@@ -91,17 +97,6 @@ impl NoSongs {
             }
         }
         (Some(Se::Move), None)
-    }
-
-    /// 押した所（NX の座標）の行を決める
-    pub fn click(&mut self, p: Pos2) -> (Option<Se>, Option<Choice>) {
-        match (0..CHOICES.len()).find(|&i| row_rect(i).contains(p)) {
-            Some(i) => {
-                self.row = i;
-                self.input(Input::Decide)
-            }
-            None => (None, None),
-        }
     }
 
     /// `folders` は探した曲のフォルダ
@@ -134,6 +129,7 @@ impl NoSongs {
         );
         for (i, choice) in CHOICES.into_iter().enumerate() {
             let y = ROW_Y + i as f32 * ROW_STEP;
+            g.clickable((ROW_X, y, ROW_W, ROW_H), Press::Row(i));
             if i == self.row {
                 ui::selection(c, ROW_X, y, ROW_W, ROW_H, 1.0);
             } else {
@@ -175,10 +171,6 @@ impl NoSongs {
     }
 }
 
-fn row_rect(i: usize) -> Rect {
-    Rect::from_min_size(pos2(ROW_X, ROW_Y + i as f32 * ROW_STEP), vec2(ROW_W, ROW_H))
-}
-
 /// 下に出す操作の説明
 pub fn hints() -> Vec<Hint> {
     vec![
@@ -213,10 +205,9 @@ mod tests {
     #[test]
     fn clicking_a_row_decides_it() {
         let mut v = NoSongs::default();
-        let drills = row_rect(2).center();
-        assert_eq!(v.click(drills), (Some(Se::Decide), Some(Choice::Drills)));
-        // 行の外では何もしない
-        assert_eq!(v.click(pos2(100.0, 100.0)), (None, None));
-        assert_eq!(v.click(pos2(X + 40.0, Y + 30.0)), (None, None));
+        let drills = (Some(Se::Decide), Some(Choice::Drills));
+        assert_eq!(v.input(Input::Pick(2)), drills);
+        // 選んだ行に残っている
+        assert_eq!(v.input(Input::Decide), drills);
     }
 }

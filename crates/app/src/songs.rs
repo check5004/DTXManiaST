@@ -768,6 +768,18 @@ impl SongList {
         }
         self.level = level;
     }
+
+    /// 選んでいる曲の難易度を `level` にする。遊べる譜面が無いか、もう選んでいれば何もせず false
+    pub fn pick_level(&mut self, level: usize) -> bool {
+        let Some(song) = self.selected_song() else {
+            return false;
+        };
+        if self.level_for(song) == Some(level) || song.nearest_level(level) != Some(level) {
+            return false;
+        }
+        self.level = level;
+        true
+    }
 }
 
 /// 譜面 `chart` のある曲か（BOX の中は見ない）
@@ -1019,6 +1031,23 @@ mod tests {
         assert_eq!(l.random_chart(), None);
         l.pick_random();
         assert_eq!(l.cursor, 0);
+    }
+
+    /// 難易度の札は、譜面のあるものだけ選べる
+    #[test]
+    fn picking_a_level_needs_a_chart() {
+        let mut l = list();
+        l.enter();
+        assert_eq!(l.level, 2);
+        // 曲 a にあるのは 0 と 3
+        assert!(l.pick_level(0));
+        assert_eq!(l.selected_chart(), Some(PathBuf::from("a0.dtx")));
+        // もう選んでいるものと、譜面の無いものは何もしない
+        assert!(!l.pick_level(0));
+        assert!(!l.pick_level(1));
+        assert_eq!(l.level, 0);
+        assert!(l.pick_level(3));
+        assert_eq!(l.selected_chart(), Some(PathBuf::from("a3.dtx")));
     }
 
     /// 並べ替えを変えても、選んでいる曲はそのまま

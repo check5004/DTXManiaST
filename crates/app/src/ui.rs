@@ -34,8 +34,6 @@ pub enum ResultAction {
     Practice(Option<Section>),
     /// 今日のメニューの次へ
     Next,
-    /// 拾ったチョークを確かめる画面をマウスで操作した
-    Review(crate::choke_review::Input),
 }
 
 /// 遊ぶ譜面のパス（ドロップや引数で渡されたもの）の扱い

@@ -94,6 +94,8 @@ USB-MIDI でつなげば、すぐに叩けます。
 | 演奏をやめる（演奏中） | <kbd>Esc</kbd> を 2 回 | |
 | 間違えて始めた曲から戻る | <kbd>Esc</kbd> を 2 回 | 最初の音符までに LC を 2 回 |
 
+マウスでも、どの画面も操作できます。行やボタンはクリックで選び、値は ◀ ▶ で変え、ホイールで上下に動かします。開いた一覧や簡易設定は、外をクリックすると閉じます。
+
 キーボードで叩く場合は、<kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> が順に LC・HH・LP・SD・HT・BD・LT・FT・CY・RD、<kbd>Q</kbd> がハイハットオープンです。演奏中は <kbd>↑</kbd> <kbd>↓</kbd> で譜面スピード、<kbd>R</kbd> でリトライ、<kbd>←</kbd> <kbd>→</kbd> で巻き戻し・早送りができます。<kbd>F11</kbd> または <kbd>Alt</kbd>+<kbd>Enter</kbd> で全画面の切り替え、<kbd>F9</kbd> でフレームレートと遅延の表示、<kbd>F12</kbd> でスクリーンショットを保存します。<kbd>Esc</kbd> を連打しても 1 画面ずつしか戻らず、アプリは終了しません。
 </details>
 

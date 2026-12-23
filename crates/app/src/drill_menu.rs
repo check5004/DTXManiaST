@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use chrono::{Datelike, NaiveDate};
-use egui::{Color32, Stroke};
+use egui::{Color32, Pos2, Stroke};
 use engine::drill::{
     BPM_STEP, COUNT_IN_MEASURES, Category, DEFAULT_RISE, DRILLS, Drill, Hand, LIMIT_RISE,
     LIMIT_STEP_MEASURES, MANY_MISSES, RISES, Run, Way, nudge_bpm,
@@ -29,7 +29,7 @@ use crate::drill::{
     lead_name, pattern_line, way_name,
 };
 use crate::drill_hud::{DEMO_COLOR, Stairs, clock};
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::settings_ui::{self as ui, Pad};
 use crate::sfx::Se;
 use crate::text::Style;
@@ -51,6 +51,13 @@ const ROLE_W: f32 = 74.0;
 /// 左の列の下の、上げ幅とタイトルへの行の場所（板の下の端から）
 const FOOT_H: f32 = 92.0;
 const FOOT_ROW_H: f32 = 36.0;
+/// ◀▶ の番号（目標のテンポと、左の列の上げ幅）
+const TEMPO_STEP: usize = 0;
+const RISE_STEP: usize = 1;
+/// 札の行の番号（やり方・手順・今日のメニューの長さ）
+const WAY_ROW: usize = 0;
+const LEAD_ROW: usize = 1;
+const LENGTH_ROW: usize = 2;
 
 /// 選べる行
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -509,6 +516,123 @@ impl DrillMenu {
         r
     }
 
+    /// マウスで押した。左の列は 1 回で開き、真ん中の列は、選んでいる行をもう一度押すと始める
+    pub fn press(&mut self, press: Press) -> Response {
+        let r = self.pressed(press);
+        if r.changed {
+            self.refresh_today();
+        }
+        r
+    }
+
+    fn pressed(&mut self, press: Press) -> Response {
+        let moved = Response {
+            se: Some(Se::Move),
+            changed: true,
+            ..Default::default()
+        };
+        let changed = Response {
+            se: Some(Se::Change),
+            changed: true,
+            ..Default::default()
+        };
+        match press {
+            Press::Side(i) if i < left_items().len() => {
+                self.focus = Focus::Left;
+                self.left = i;
+                match left_items()[i] {
+                    // 今日のメニューも、開くだけで始めない
+                    Item::Today => self.showing_today = true,
+                    Item::Category(c) => {
+                        self.category = Category::ALL.iter().position(|&x| x == c).unwrap_or(0);
+                        self.showing_today = false;
+                    }
+                    _ => return self.input_left(Input::Decide),
+                }
+                self.enter()
+            }
+            Press::Step(RISE_STEP, d) => {
+                self.focus = Focus::Left;
+                self.left = left_items().len() - 2;
+                self.input_left(if d < 0 { Input::Left } else { Input::Right })
+            }
+            Press::Row(i) if self.showing_today => {
+                if self.focus == Focus::Today && self.today.cursor == i {
+                    return self.start_today();
+                }
+                self.focus = Focus::Today;
+                self.today.cursor = i.min(self.today.plan.steps.len().saturating_sub(1));
+                moved
+            }
+            Press::Row(i) => {
+                if self.focus == Focus::Drills && self.picked[self.category] == i {
+                    return self.input_drills(Input::Decide);
+                }
+                self.focus = Focus::Drills;
+                self.picked[self.category] = i.min(drills_of(self.category()).len() - 1);
+                moved
+            }
+            Press::Step(_, d) => {
+                self.focus = Focus::Drills;
+                self.input_drills(if d < 0 { Input::Left } else { Input::Right })
+            }
+            Press::Chip(WAY_ROW, i) => {
+                self.focus = Focus::Drills;
+                self.pick_way(i);
+                changed
+            }
+            Press::Chip(LEAD_ROW, i) if self.lefty != (i == 1) => {
+                self.focus = Focus::Drills;
+                self.input_drills(Input::Lead)
+            }
+            Press::Chip(LENGTH_ROW, i)
+                if LENGTHS.get(i).is_some_and(|m| *m != self.today.minutes) =>
+            {
+                self.focus = Focus::Today;
+                self.set_length(LENGTHS[i]);
+                changed
+            }
+            Press::Start if self.showing_today => self.start_today(),
+            Press::Start => self.input_drills(Input::Decide),
+            _ => Response::default(),
+        }
+    }
+
+    /// やり方の札を押した。ほかの札ならそのやり方に、もう選んでいる札なら長さや隠す音符を次へ
+    fn pick_way(&mut self, chip: usize) {
+        let (d, now) = (self.drill(), self.way());
+        let kinds: Vec<Way> = Way::ALL
+            .into_iter()
+            .filter(|&w| same_chip(w, WAY_CHIPS[chip.min(WAY_CHIPS.len() - 1)]) && w.fits(d))
+            .collect();
+        let next = kinds
+            .iter()
+            .position(|&w| w == now)
+            .map_or(0, |i| (i + 1) % kinds.len());
+        if let Some(&w) = kinds.get(next) {
+            self.way = w;
+        }
+    }
+
+    /// ホイールを回す前に、マウスで指している列へ移る（右の板の上では今の列のまま）
+    pub fn point_at(&mut self, p: Pos2) {
+        let left = self.focus == Focus::Left;
+        if p.x < LIST.0 && !left {
+            self.focus = Focus::Left;
+            self.left = if self.showing_today {
+                0
+            } else {
+                left_of(self.category)
+            };
+        } else if (LIST.0..DETAIL.0).contains(&p.x) && left {
+            self.focus = if self.showing_today {
+                Focus::Today
+            } else {
+                Focus::Drills
+            };
+        }
+    }
+
     /// 左の列の分け方（か今日のメニュー）から真ん中の列へ
     fn enter(&mut self) -> Response {
         if left_items()[self.left] == Item::Today {
@@ -608,10 +732,7 @@ impl DrillMenu {
                     .unwrap_or(1);
                 let j = (i as i32 + dir).clamp(0, LENGTHS.len() as i32 - 1) as usize;
                 if j != i {
-                    self.today.minutes = LENGTHS[j];
-                    // 終えたメニューの長さを変えたら、新しいメニューにする
-                    self.today.progress = None;
-                    self.today.cursor = 0;
+                    self.set_length(LENGTHS[j]);
                     r.se = Some(Se::Change);
                     r.changed = true;
                 }
@@ -625,6 +746,13 @@ impl DrillMenu {
             Input::Way | Input::Lead => {}
         }
         r
+    }
+
+    /// 今日のメニューの長さを決める。終えたメニューの長さを変えたら、新しいメニューにする
+    fn set_length(&mut self, minutes: u32) {
+        self.today.minutes = minutes;
+        self.today.progress = None;
+        self.today.cursor = 0;
     }
 
     /// 今日のメニューを、真ん中の列で選んでいるものから始める
@@ -752,11 +880,11 @@ impl DrillMenu {
         v
     }
 
-    /// 札の行（やり方・手順）。札は（名前、選んでいるか、使えるか）。入りきらなければ字を小さく
+    /// `row` 番目の札の行（やり方・手順）。札は（名前、選んでいるか、使えるか）。入りきらなければ字を小さく
     fn chip_row(
         c: &Canvas,
         g: &mut Gfx,
-        label: &str,
+        (row, label): (usize, &str),
         chips: &[(String, bool, bool)],
         y: f32,
         on_list: bool,
@@ -778,8 +906,14 @@ impl DrillMenu {
             ws = widths(g, px);
         }
         let mut cx = from;
-        for ((text, on, fits), cw) in chips.iter().zip(ws) {
+        for (i, ((text, on, fits), cw)) in chips.iter().zip(ws).enumerate() {
             let h = 26.0;
+            if *fits {
+                g.clickable(
+                    (cx - gap / 2.0, y - 2.0, cw + gap, h + 4.0),
+                    Press::Chip(row, i),
+                );
+            }
             if *on {
                 let fill = if on_list {
                     ACCENT
@@ -878,6 +1012,8 @@ impl DrillMenu {
         );
         for (k, cat) in Category::ALL.into_iter().enumerate() {
             let ry = y + 12.0 + CAT_H + TODAY_GAP + k as f32 * CAT_H;
+            let area = (x + 8.0, ry, w - 16.0, CAT_H - 6.0);
+            g.clickable(area, Press::Side(left_of(k)));
             let open = !self.showing_today && k == self.category;
             let on = left && self.left == left_of(k);
             if open {
@@ -912,6 +1048,8 @@ impl DrillMenu {
         c.fill(x + 16.0, fy, w - 32.0, 1.0, Color32::from_white_alpha(50));
         for (k, item) in [Item::Rise, Item::Back].into_iter().enumerate() {
             let ry = fy + 10.0 + k as f32 * FOOT_ROW_H;
+            let area = (x + 8.0, ry, w - 16.0, FOOT_ROW_H - 4.0);
+            g.clickable(area, Press::Side(items.len() - 2 + k));
             let on = left && items[self.left] == item;
             if on {
                 Self::row_mark(c, (x + 8.0, ry, w - 16.0, FOOT_ROW_H - 4.0), true);
@@ -942,6 +1080,9 @@ impl DrillMenu {
                         ACCENT,
                     );
                     ui::triangle(c, x + w - 18.0, ry + FOOT_ROW_H / 2.0 - 2.0, 6.0, 1, ACCENT);
+                    for (ax, d) in [(x + w - 96.0, -1), (x + w - 32.0, 1)] {
+                        g.clickable((ax, ry, 24.0, FOOT_ROW_H - 4.0), Press::Step(RISE_STEP, d));
+                    }
                 }
                 ui::text_center(
                     c,
@@ -980,6 +1121,7 @@ impl DrillMenu {
         let mut ry = y + LIST_TOP;
         for (k, &i) in list.iter().enumerate().skip(self.top).take(rows) {
             let d = &DRILLS[i];
+            g.clickable((x + 8.0, ry, w - 16.0, ROW_H - 6.0), Press::Row(k));
             let on = k == at;
             if on {
                 Self::row_mark(
@@ -1130,7 +1272,8 @@ impl DrillMenu {
             })
             .collect();
         let on_list = self.focus == Focus::Drills;
-        Self::chip_row(c, g, t("Mode", "やり方"), &ways, y + 236.0, on_list);
+        let label = (WAY_ROW, t("Mode", "やり方"));
+        Self::chip_row(c, g, label, &ways, y + 236.0, on_list);
         ui::text(
             c,
             g,
@@ -1144,7 +1287,8 @@ impl DrillMenu {
             .into_iter()
             .map(|l| (lead_name(l).to_owned(), l == self.lefty, true))
             .collect();
-        Self::chip_row(c, g, t("Lead Hand", "手順"), &leads, y + 290.0, on_list);
+        let label = (LEAD_ROW, t("Lead Hand", "手順"));
+        Self::chip_row(c, g, label, &leads, y + 290.0, on_list);
         rule(c, y + 326.0);
         // テンポ
         let ty = y + 334.0;
@@ -1158,6 +1302,9 @@ impl DrillMenu {
         let arrow = if tempo_on { ACCENT } else { ui::MUTED };
         ui::triangle(c, x + 30.0, ty + 56.0, 10.0, -1, arrow);
         ui::triangle(c, x + 222.0, ty + 56.0, 10.0, 1, arrow);
+        for (ax, dir) in [(x + 10.0, -1), (x + 202.0, 1)] {
+            g.clickable((ax, ty + 32.0, 40.0, 48.0), Press::Step(TEMPO_STEP, dir));
+        }
         ui::text_center(
             c,
             g,
@@ -1285,6 +1432,7 @@ fn start_button(c: &Canvas, g: &mut Gfx, label: &str, on: bool) {
     let (x, y, w, _) = DETAIL;
     {
         let (bx, by, bw, bh) = (x + w - 250.0, y + DETAIL.3 - 72.0, 230.0, 52.0);
+        g.clickable((bx, by, bw, bh), Press::Start);
         ui::round_fill(
             c,
             bx,
@@ -1366,6 +1514,7 @@ impl DrillMenu {
     /// 左の列の一番上の行。右に長さか、進み具合か、終えた印
     fn draw_today_row(&self, c: &Canvas, g: &mut Gfx, (x, ry, w): (f32, f32, f32)) {
         let on = self.focus == Focus::Left && self.left == 0;
+        g.clickable((x + 8.0, ry, w - 16.0, CAT_H - 6.0), Press::Side(0));
         if self.showing_today {
             Self::row_mark(c, (x + 8.0, ry, w - 16.0, CAT_H - 6.0), on);
         }
@@ -1423,6 +1572,7 @@ impl DrillMenu {
         let mut ry = y + LIST_TOP;
         for (k, step) in st.plan.steps.iter().enumerate().take(today::MAX_STEPS) {
             let done = self.today_done(k);
+            g.clickable((x + 8.0, ry, w - 16.0, ROW_H - 6.0), Press::Row(k));
             let on = k == st.cursor;
             if on {
                 Self::row_mark(c, (x + 8.0, ry, w - 16.0, ROW_H - 6.0), active);
@@ -1519,7 +1669,8 @@ impl DrillMenu {
             .map(|&m| (tf!("{m} min", "{m} 分"), m == st.minutes, !locked))
             .collect();
         let active = self.focus == Focus::Today;
-        Self::chip_row(c, g, t("Length", "長さ"), &chips, y + 60.0, active);
+        let label = (LENGTH_ROW, t("Length", "長さ"));
+        Self::chip_row(c, g, label, &chips, y + 60.0, active);
         // 全体の帯
         self.draw_strip(c, g, (x + 20.0, y + 104.0, w - 40.0, 40.0));
         let left_secs: f64 = st
@@ -2159,6 +2310,100 @@ mod tests {
         assert_eq!(m.drill().id, second);
         m.input(Input::Cancel);
         assert_eq!(m.input(Input::Cancel).done, Some(Done::Back));
+    }
+
+    /// 左の列はクリックで開くだけ。真ん中の列は、選んでいる行をもう一度押すと始める
+    #[test]
+    fn a_click_opens_picks_and_starts() {
+        let mut m = menu();
+        let left = |item: Item| left_items().iter().position(|&i| i == item).unwrap();
+        let r = m.press(Press::Side(left(Item::Category(Category::Rudiments))));
+        assert_eq!((r.se, r.done), (Some(Se::Decide), None));
+        assert_eq!(m.drill().category, Category::Rudiments);
+        assert!(matches!(m.selected(), Item::Drill(_)));
+        // ほかの行を押すと選ぶだけ、もう一度で始まる
+        assert_eq!(m.press(Press::Row(1)).done, None);
+        assert_eq!(m.drill().id, DRILLS[drills_of(Category::Rudiments)[1]].id);
+        assert!(matches!(m.press(Press::Row(1)).done, Some(Done::Start(_))));
+        assert!(matches!(m.press(Press::Start).done, Some(Done::Start(_))));
+        // テンポの三角
+        let before = m.bpm_of(m.drill());
+        m.press(Press::Step(TEMPO_STEP, 1));
+        assert_eq!(m.bpm_of(m.drill()), before + BPM_STEP);
+        m.press(Press::Step(TEMPO_STEP, -1));
+        assert_eq!(m.bpm_of(m.drill()), before);
+        // 上げ幅の三角。もう一度左の列を押しても、上げ幅の行では始まらない
+        m.press(Press::Step(RISE_STEP, -1));
+        assert_eq!(m.selected(), Item::Rise);
+        assert!(m.rise < DEFAULT_RISE);
+        assert_eq!(m.press(Press::Side(left(Item::Rise))).done, None);
+        // 一番下の「タイトルに戻る」
+        assert_eq!(
+            m.press(Press::Side(left(Item::Back))).done,
+            Some(Done::Back)
+        );
+    }
+
+    #[test]
+    fn clicking_a_chip_changes_the_mode_and_the_lead_hand() {
+        let mut m = menu();
+        assert_eq!(m.run().way, Way::Climb);
+        let chip = |way: Way| WAY_CHIPS.iter().position(|&w| same_chip(w, way)).unwrap();
+        let r = m.press(Press::Chip(WAY_ROW, chip(Way::Limit)));
+        assert_eq!((r.se, r.changed), (Some(Se::Change), true));
+        assert_eq!(m.run().way, Way::Limit);
+        // 持久は、押すたびに長さが変わる
+        let lengths: Vec<Way> = (0..4)
+            .map(|_| {
+                m.press(Press::Chip(WAY_ROW, chip(Way::Endurance(1))));
+                m.run().way
+            })
+            .collect();
+        assert_eq!(lengths[0], Way::Endurance(1));
+        assert_ne!(lengths[1], lengths[0]);
+        assert_eq!(lengths.iter().filter(|w| **w == lengths[0]).count(), 2);
+        // 始める手。今と同じほうを押しても変わらない
+        assert_eq!(m.press(Press::Chip(LEAD_ROW, 0)), Response::default());
+        m.press(Press::Chip(LEAD_ROW, 1));
+        assert!(m.run().lefty);
+        m.press(Press::Chip(LEAD_ROW, 0));
+        assert!(!m.run().lefty);
+    }
+
+    #[test]
+    fn todays_menu_opens_without_starting() {
+        let mut m = menu();
+        assert_eq!(m.press(Press::Side(0)).done, None);
+        assert_eq!(m.focus, Focus::Today);
+        assert!(m.showing_today);
+        // 長さの札
+        let other = LENGTHS.iter().position(|&l| l != m.today.minutes).unwrap();
+        m.press(Press::Chip(LENGTH_ROW, other));
+        assert_eq!(m.today.minutes, LENGTHS[other]);
+        // 行は選ぶだけ、もう一度でそこから始まる
+        assert_eq!(m.press(Press::Row(1)).done, None);
+        assert_eq!(m.today.cursor, 1);
+        assert!(matches!(
+            m.press(Press::Row(1)).done,
+            Some(Done::Today(_, 1))
+        ));
+        assert!(matches!(
+            m.press(Press::Start).done,
+            Some(Done::Today(_, 1))
+        ));
+    }
+
+    /// ホイールは、マウスで指している列を送る
+    #[test]
+    fn the_wheel_moves_the_column_under_the_mouse() {
+        let mut m = menu();
+        m.point_at(Pos2::new(LIST.0 + 20.0, 300.0));
+        assert!(matches!(m.selected(), Item::Drill(_)));
+        // 右の板の上では、今の列のまま
+        m.point_at(Pos2::new(DETAIL.0 + 20.0, 300.0));
+        assert!(matches!(m.selected(), Item::Drill(_)));
+        m.point_at(Pos2::new(CATS.0 + 20.0, 300.0));
+        assert_eq!(m.selected(), Item::Category(Category::Timing));
     }
 
     #[test]

@@ -15,14 +15,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use dtx::{DrumLane, TempoMap};
-use egui::{Color32, Pos2};
+use egui::Color32;
 use engine::judge::LaneGroups;
 use i18n::{t, tf};
 
 use crate::chart_sound::AutoMix;
 use crate::choke_pick::{Grid, PickedChoke, Placed, regrip, shift};
 use crate::game::BeatLine;
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::loading::Job;
 use crate::play_view::{Looks, MiniChoke, draw_mini_lanes};
 use crate::section_sound::SongSounds;
@@ -117,8 +117,8 @@ pub struct ChokeReview {
     audio: Audio,
     playing: Option<Playing>,
     note: Option<(String, Instant)>,
-    /// マウスで押せる所（NX の座標の x, y, 幅, 高さと、押したときの操作）
-    spots: Vec<([f32; 4], Input)>,
+    /// マウスで押せる所の操作（描いた順。[`Press::Row`] の番号）
+    spots: Vec<Input>,
 }
 
 impl ChokeReview {
@@ -451,13 +451,15 @@ impl ChokeReview {
         Some(Se::Decide)
     }
 
-    /// マウスで押した所（NX の座標）の操作
-    pub fn click(&self, p: Pos2) -> Option<Input> {
-        self.spots
-            .iter()
-            .rev()
-            .find(|([x, y, w, h], _)| p.x >= *x && p.x < x + w && p.y >= *y && p.y < y + h)
-            .map(|(_, i)| *i)
+    /// マウスで押した所（描いた順の番号）の操作
+    pub fn spot(&self, i: usize) -> Option<Input> {
+        self.spots.get(i).copied()
+    }
+
+    /// マウスで押せる所を覚える
+    fn add_spot(&mut self, g: &mut Gfx, rect: (f32, f32, f32, f32), input: Input) {
+        g.clickable(rect, Press::Row(self.spots.len()));
+        self.spots.push(input);
     }
 
     /// 画面の下に出すパッドの役目
@@ -546,6 +548,7 @@ impl ChokeReview {
             }
             ui::text(c, g, &m.to_string(), mx + 2.0, y + h + 2.0, &label, 40.0);
         }
+        let mut marks = Vec::new();
         for (i, p) in self.list.iter().enumerate() {
             let mx = x_of(p.at.measure as f32 + p.at.num as f32 / p.at.den.max(1) as f32);
             let color = if p.on {
@@ -567,8 +570,10 @@ impl ChokeReview {
             if self.cursor == i + 1 {
                 ui::round_frame(c, mx - 9.0, y - 2.0, 18.0, 22.0, 4.0, 2.0, Color32::WHITE);
             }
-            self.spots
-                .push(([mx - 8.0, y - 4.0, 16.0, h + 8.0], Input::Row(i + 1)));
+            marks.push(((mx - 8.0, y - 4.0, 16.0, h + 8.0), Input::Row(i + 1)));
+        }
+        for (rect, input) in marks {
+            self.add_spot(g, rect, input);
         }
     }
 
@@ -599,7 +604,7 @@ impl ChokeReview {
                 ui::round_frame(c, x, y, cw, 24.0, 12.0, 1.0, ui::MUTED);
             }
             ui::text(c, g, label, x + 12.0, y + 4.0, &style, cw);
-            self.spots.push(([x, y, cw, 24.0], Input::SetGrid(grid)));
+            self.add_spot(g, (x, y, cw, 24.0), Input::SetGrid(grid));
             x += cw + 8.0;
         }
     }
@@ -646,9 +651,11 @@ impl ChokeReview {
                     Some(p.lane),
                 )
             };
+            // 「前へ」「後へ」は、行よりあとに描いて上に重ねる
+            let rest = (LEFT_X + 50.0, y, LEFT_W - 50.0, ROW_H - 6.0);
+            self.add_spot(g, rest, Input::Row(row));
+            self.add_spot(g, (LEFT_X, y, 50.0, ROW_H - 6.0), Input::ToggleRow(row));
             ui::checkbox(c, LEFT_X + 14.0, cy, 20.0, on, selected);
-            self.spots
-                .push(([LEFT_X, y, 50.0, ROW_H - 6.0], Input::ToggleRow(row)));
             mark_icon(c, LEFT_X + 70.0, cy, color);
             let tx = LEFT_X + 102.0;
             let w = ui::text(
@@ -683,10 +690,6 @@ impl ChokeReview {
             if selected && !self.list.is_empty() {
                 self.draw_shift_buttons(c, g, y + 13.0);
             }
-            self.spots.push((
-                [LEFT_X + 50.0, y, LEFT_W - 50.0, ROW_H - 6.0],
-                Input::Row(row),
-            ));
             y += ROW_H;
         }
         // 隠れている行があれば、上下に小さく出す
@@ -727,8 +730,8 @@ impl ChokeReview {
             x -= pw + 4.0;
             ui::round_fill(c, x, y + 2.0, pw, 18.0, 9.0, pad.color());
             ui::text(c, g, pad.name(), x + 6.0, y + 3.0, &chip, pw);
-            self.spots
-                .push(([x - 4.0, y - 4.0, pw + lw + 12.0, 28.0], Input::Shift(dir)));
+            let area = (x - 4.0, y - 4.0, pw + lw + 12.0, 28.0);
+            self.add_spot(g, area, Input::Shift(dir));
             x -= 14.0;
         }
     }

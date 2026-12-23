@@ -21,7 +21,7 @@ use egui::{Color32, Pos2, Rect};
 use i18n::{t, tf};
 use library::{LEVELS, Node, Song, SongChart, SortKind};
 
-use crate::gfx::{Canvas, Gfx, Glyphs, Opt, Tex, src};
+use crate::gfx::{Canvas, Gfx, Glyphs, Opt, Press, Tex, src};
 use crate::jobs::Jobs;
 use crate::no_songs::{self, NoSongs};
 use crate::search_box::SearchBox;
@@ -685,6 +685,10 @@ impl SelectView {
             let Some(row) = row_of(self, k) else {
                 continue;
             };
+            // 押すと `row_at` で受ける
+            let left = LIST_X - 40.0;
+            let h = SPACING.min(ui::LEGEND_Y - y);
+            g.clickable((left, y, 1280.0 - left, h), Press::Own);
             self.draw_row(c, g, &row, x, y, k == 0);
         }
     }
@@ -829,6 +833,10 @@ impl SelectView {
             if let Some(tex) = g.skin.tex(&format!("Graphics/Sorting/{}.png", kind.icon())) {
                 c.draw(&tex, x - tex.w / 2.0, y - tex.h / 2.0);
             }
+            // 押すと `sort_at` で受ける
+            let left = (x - SORT_SPACING / 2.0).max(ART_X + ART_SIZE);
+            let w = x + SORT_SPACING / 2.0 - left;
+            g.clickable((left, SORT_Y, w, 92.0), Press::Own);
         }
     }
 
@@ -902,6 +910,11 @@ impl SelectView {
         let skill_charts = songs.skill_charts();
         for i in 0..LEVELS {
             let (tx, ty) = (PANE_X + 125.0, PANE_Y - 41.0 - PANE_SPACING * i as f32);
+            // 遊べる難易度は、押すと選べる
+            if song.is_some_and(|s| s.nearest_level(i) == Some(i)) {
+                let area = (PANE_X, ty - 39.0, 215.0, PANE_SPACING - 2.0);
+                g.clickable(area, Press::Chip(0, i));
+            }
             let chart = song.and_then(|s| s.charts[i].as_ref());
             let Some(chart) = chart else {
                 draw_level_number(c, numbers.as_ref(), tx, ty, 1.0, "-.--");

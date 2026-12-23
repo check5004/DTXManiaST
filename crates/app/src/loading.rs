@@ -15,9 +15,10 @@ use anyhow::{Result, anyhow};
 use egui::Color32;
 use i18n::t;
 use library::ChartHead;
+use winit::keyboard::KeyCode;
 
 use crate::game::Play;
-use crate::gfx::{Canvas, Gfx, Glyphs, Opt, fit_scale, src};
+use crate::gfx::{Canvas, Gfx, Glyphs, Opt, Press, fit_scale, src};
 use crate::kind_board::{self, BoardInput, BoardResult, BoardStart, KindBoard};
 use crate::kind_look::KindLook;
 use crate::settings_ui::Pad;
@@ -212,10 +213,22 @@ impl Loading {
 
     /// 板の操作。「この設定で始める」を決めたら板を閉じ、選んだものを返す（設定に残すのは呼ぶ側）
     pub fn board_input(&mut self, input: BoardInput) -> Option<BoardResult> {
+        self.with_board(|b| b.input(input))
+    }
+
+    /// 板をマウスで押した
+    pub fn board_press(&mut self, press: Press) -> Option<BoardResult> {
+        self.with_board(|b| b.press(press))
+    }
+
+    fn with_board(
+        &mut self,
+        f: impl FnOnce(&mut KindBoard) -> Option<BoardResult>,
+    ) -> Option<BoardResult> {
         let Kinds::Asking(board) = &mut self.kinds else {
             return None;
         };
-        let r = board.input(input);
+        let r = f(board);
         if let Some(BoardResult::Start(choice)) = &r {
             for &(k, p) in &choice.kinds {
                 self.places.set(k, p);
@@ -369,6 +382,7 @@ impl Loading {
             Color32::from_rgba_unmultiplied(8, 6, 15, 210),
         );
         ui::round_frame(c, x, y, w, h, 6.0, 1.0, PANEL_LINE);
+        g.clickable((x, y, w, h), Press::Key(KeyCode::Tab));
         let mut cx = x + 16.0;
         cx += ui::text(
             c,

@@ -10,6 +10,8 @@
 //! - 割り当ては「順に叩いて割り当てる」か、レーンを決定してから叩く（そのレーンに割り当て済みなら外す）。
 //!   叩かずに 5 秒たてば取りやめ
 //! - 取り消せない操作（割り当てを戻す、曲のフォルダを外す）は確かめる
+//! - マウスは 1 回のクリックで動く（行を押すと、選んで決める。◀▶ はその場で値を変える）。描いた所を
+//!   [`Gfx::clickable`] で覚えておき、押したら [`ConfigView::press`] に来る
 //!
 //! 項目の多くは設定の表（[`crate::settings`]）から作る。表に足した項目は、分類と小見出しのとおりにここへ出る。
 //! 出入りは NX v2.0 と同じくシャッター（`shutter`）。
@@ -20,7 +22,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use dtx::{DrumLane, KindSet, SoundKind};
-use egui::{Color32, Rect};
+use egui::{Color32, Pos2, Rect};
 use engine::input::{Preset, Target};
 use engine::practice::{
     LoopStyle, PassRule, SPEED_MAX, SPEED_MIN, SPEED_STEP, STEP_LAPS_CHOICES, STEP_SPEED,
@@ -32,7 +34,8 @@ use winit::keyboard::KeyCode;
 use crate::config::{
     Config, MASTER_VOLUME_STEP, PLAYER_NAME_MAX, SCROLL_STEPS, scroll_step, scroll_text,
 };
-use crate::gfx::{Canvas, Gfx, Opt};
+use crate::gfx::{Canvas, Gfx, Opt, Press};
+use crate::input_gate::LEVEL_SETTLE;
 use crate::inputs::{LaneSource, keyboard, lane_label, target_label};
 use crate::model_check::{self, Check, Outcome};
 use crate::settings::{self, Group, Kind};
@@ -3645,6 +3648,8 @@ pub struct ConfigView {
     focused: Option<ItemId>,
     /// カーソルのある項目は、中の一覧を開く行（◀▶ で変える値が無い）
     opens: bool,
+    /// マウスで最後に押した行（一覧の何行目か、その項目、押した時刻）
+    pressed: Option<(usize, Option<ItemId>, Instant)>,
 }
 
 impl Default for ConfigView {
@@ -3675,6 +3680,7 @@ impl ConfigView {
             single: false,
             focused: None,
             opens: false,
+            pressed: None,
         }
     }
 
@@ -3811,6 +3817,11 @@ impl ConfigView {
         self.wait.is_some() || self.flow.is_some()
     }
 
+    /// 叩くのか、文字を打つのを待っている（ホイールで一覧を送らない）
+    pub fn waiting(&self) -> bool {
+        self.wants_raw() || self.name.is_some()
+    }
+
     /// 画面の下に短い知らせを出す
     pub fn toast(&mut self, text: String) {
         self.toast = Some((text, Instant::now()));
@@ -3908,6 +3919,100 @@ impl ConfigView {
         }
         self.sync(rows);
         self.list_input(input, rows)
+    }
+
+    /// マウスで押した。行は、選ぶのと決めるのを 1 回で済ませる
+    pub fn press(&mut self, press: Press, rows: &[Row]) -> Response {
+        if self.leaving || self.flow.is_some() {
+            return Response::default();
+        }
+        // 叩くのを待つ窓と名前の欄は、外を押すとやめる
+        if self.wait.is_some() || self.name.is_some() {
+            return match press {
+                Press::Outside => self.input(ConfigInput::Cancel, rows),
+                _ => Response::default(),
+            };
+        }
+        if let Some(c) = &mut self.confirm {
+            let Press::Row(i) = press else {
+                return Response::default();
+            };
+            c.yes = i == 0;
+            return self.confirm_input(ConfigInput::Decide);
+        }
+        if let Some(p) = self.picker {
+            return match press {
+                Press::Row(i) => {
+                    let row = rows.iter().find(|r| r.id == Some(p.id));
+                    let same = row.and_then(|r| r.options()?.1) == Some(i);
+                    self.picker = None;
+                    if same {
+                        Response::se(Se::Decide)
+                    } else {
+                        Response::action(Se::Decide, ConfigAction::Set(p.id, i as i64))
+                    }
+                }
+                Press::Step(_, d) if d > 0 => self.picker_input(ConfigInput::Up, rows),
+                Press::Step(..) => self.picker_input(ConfigInput::Down, rows),
+                // 外を押したら、出している値のまま閉じる
+                Press::Outside => self.picker_input(ConfigInput::Decide, rows),
+                _ => Response::default(),
+            };
+        }
+        match press {
+            Press::Side(i) if i < CATS.len() => {
+                self.cat = i;
+                self.stack = vec![Level {
+                    page: Page::Cat(CATS[i]),
+                    cursor: 0,
+                }];
+                self.focus_list = true;
+                Response::se(Se::Decide)
+            }
+            Press::Row(i) | Press::Step(i, _) if rows.get(i).is_some_and(Row::selectable) => {
+                // 押した行が消えて次の行が上がって来ても（「おすすめにする」など）、ダブルクリックの 2 回目を
+                // その行に効かせない
+                let id = rows[i].id;
+                let before = self.pressed.replace((i, id, Instant::now()));
+                if before
+                    .is_some_and(|(at, was, t)| at == i && was != id && t.elapsed() < LEVEL_SETTLE)
+                {
+                    return Response::default();
+                }
+                self.focus_list = true;
+                *self.cursor_mut() = i;
+                self.sync(rows);
+                let input = match press {
+                    // ON / OFF は、どちらの三角を押しても切り替わる
+                    Press::Step(..) if matches!(rows[i].ctl, Ctl::Toggle { .. }) => {
+                        ConfigInput::Decide
+                    }
+                    Press::Step(_, d) if d < 0 => ConfigInput::Left,
+                    Press::Step(..) => ConfigInput::Right,
+                    _ => ConfigInput::Decide,
+                };
+                self.list_input(input, rows)
+            }
+            Press::Outside => self.back(),
+            _ => Response::default(),
+        }
+    }
+
+    /// ホイールを回す前に、マウスで指している列（左の列か一覧）へ移る
+    pub fn point_at(&mut self, p: Pos2) {
+        if self.panel || self.single || self.leaving || self.covered() {
+            return;
+        }
+        let on_rail = p.x < LIST_X;
+        if on_rail && self.focus_list {
+            self.stack.truncate(1);
+        }
+        self.focus_list = !on_rail;
+    }
+
+    /// 一覧の上に何か（選ぶ窓、確かめ、叩くのを待つ窓、名前の欄）を開いている
+    fn covered(&self) -> bool {
+        self.picker.is_some() || self.confirm.is_some() || self.waiting()
     }
 
     /// プレイヤー名を打つ欄を開く
@@ -4587,6 +4692,15 @@ impl ConfigView {
         let solid = Color32::from_rgb(9, 7, 17);
         c.fill(PANEL_X, PANEL_Y, PANEL_W, h, solid);
         c.fill(PANEL_X, desc_y, PANEL_W, PANEL_DESC_H, solid);
+        // 板の外を押すと閉じる（一時停止は、うっかり押して演奏に戻らないように閉じない）
+        let paused = self.stack.len() == 1 && self.page() == Page::Pause;
+        g.block(if paused {
+            Press::Nothing
+        } else {
+            Press::Outside
+        });
+        let whole = (PANEL_X, PANEL_Y, PANEL_W, h + 10.0 + PANEL_DESC_H);
+        g.clickable(whole, Press::Nothing);
         let cursor = Some(self.level().cursor);
         self.draw_list(c, g, rows, cursor, info, (PANEL_X, PANEL_Y, PANEL_W, h));
         let row = cursor.and_then(|i| rows.get(i));
@@ -4656,6 +4770,9 @@ impl ConfigView {
                     1.0,
                     Color32::from_rgba_unmultiplied(110, 205, 240, 90),
                 );
+            }
+            if !self.single {
+                g.clickable((32.0, y, 232.0, RAIL_BOX), Press::Side(i));
             }
             let on = i == self.cat;
             if on {
@@ -4733,11 +4850,16 @@ impl ConfigView {
         let top = first_visible(rows, cursor, avail);
         let clip = c.with_clip(c.rect(x, y + HEAD_H - 2.0, w, avail + 4.0));
         let mut ry = y + HEAD_H;
+        let bottom = y + HEAD_H + avail;
         for (i, r) in rows.iter().enumerate().skip(top) {
-            if ry >= y + HEAD_H + avail {
+            if ry >= bottom {
                 break;
             }
-            draw_row(&clip, g, r, x, ry, w, cursor == Some(i));
+            if r.selectable() {
+                let h = ROW_H.min(bottom - ry);
+                g.clickable((x + 8.0, ry, w - 22.0, h), Press::Row(i));
+            }
+            draw_row(&clip, g, r, i, (x, ry, w), cursor == Some(i));
             ry += row_height(r);
         }
         // スクロールの位置
@@ -4914,8 +5036,8 @@ fn draw_panel_desc(c: &Canvas, g: &mut Gfx, row: Option<&Row>, y: f32) {
     );
 }
 
-/// 一覧の 1 行
-fn draw_row(c: &Canvas, g: &mut Gfx, r: &Row, x: f32, y: f32, w: f32, sel: bool) {
+/// 一覧の `i` 番目の行
+fn draw_row(c: &Canvas, g: &mut Gfx, r: &Row, i: usize, (x, y, w): (f32, f32, f32), sel: bool) {
     if let Ctl::Heading = r.ctl {
         let name = r.name.trim();
         if !name.is_empty() {
@@ -4995,6 +5117,8 @@ fn draw_row(c: &Canvas, g: &mut Gfx, r: &Row, x: f32, y: f32, w: f32, sel: bool)
             ui::triangle(c, right - 4.0, y + ROW_H / 2.0 + dy, 9.0, 1, tri);
             ui::text_right(c, g, &r.value, right - 16.0, y + 10.0 + dy, &style, 170.0);
             ui::triangle(c, right - 28.0 - vw, y + ROW_H / 2.0 + dy, 9.0, -1, tri);
+            g.clickable((right - 15.0, y, 30.0, ROW_H), Press::Step(i, 1));
+            g.clickable((right - 46.0 - vw, y, 28.0, ROW_H), Press::Step(i, -1));
             if let Some((o, at)) = options
                 && o.len() > 1
             {
@@ -5981,10 +6105,20 @@ fn draw_picker(c: &Canvas, g: &mut Gfx, r: &Row, x: f32) {
     const Y: f32 = 200.0;
     const W: f32 = 330.0;
     c.cover(Color32::from_black_alpha(90));
+    g.block(Press::Outside);
     let title = ui::bold(20.0, Color32::WHITE);
     let note = ui::plain(14.0, ui::DIM);
     if let Ctl::Number { fmt, default, .. } = &r.ctl {
         ui::pick_panel(c, x, Y, W, 210.0);
+        g.clickable((x, Y, W, 210.0), Press::Nothing);
+        g.clickable(
+            (x + W / 2.0 - 60.0, Y + 48.0, 120.0, 36.0),
+            Press::Step(0, 1),
+        );
+        g.clickable(
+            (x + W / 2.0 - 60.0, Y + 132.0, 120.0, 36.0),
+            Press::Step(0, -1),
+        );
         ui::text(
             c,
             g,
@@ -6034,6 +6168,7 @@ fn draw_picker(c: &Canvas, g: &mut Gfx, r: &Row, x: f32) {
     let y0 = if long { 60.0 } else { Y };
     let h = 64.0 + shown as f32 * 38.0 + if long { 30.0 } else { 0.0 };
     ui::pick_panel(c, x, y0, W, h);
+    g.clickable((x, y0, W, h), Press::Nothing);
     ui::text(
         c,
         g,
@@ -6069,6 +6204,7 @@ fn draw_picker(c: &Canvas, g: &mut Gfx, r: &Row, x: f32) {
     }
     for (i, label) in labels.iter().enumerate().skip(top).take(shown) {
         let ly = y0 + 54.0 + (i - top) as f32 * 38.0;
+        g.clickable((x + 10.0, ly - 2.0, W - 20.0, 38.0), Press::Row(i));
         let sel = Some(i) == at;
         if sel {
             ui::selection(c, x + 10.0, ly, W - 20.0, 34.0, 1.0);
@@ -6096,6 +6232,7 @@ fn draw_picker(c: &Canvas, g: &mut Gfx, r: &Row, x: f32) {
 /// 取り消せない操作の確かめ
 fn draw_confirm(c: &Canvas, g: &mut Gfx, cf: &Confirm) {
     c.cover(Color32::from_black_alpha(128));
+    g.block(Press::Nothing);
     ui::pick_panel(c, 390.0, 250.0, 500.0, 190.0);
     ui::paragraph(
         c,
@@ -6113,6 +6250,7 @@ fn draw_confirm(c: &Canvas, g: &mut Gfx, cf: &Confirm) {
         .enumerate()
     {
         let bx = 440.0 + i as f32 * 210.0;
+        g.clickable((bx, 372.0, 180.0, 44.0), Press::Row(i));
         let sel = (i == 0) == cf.yes;
         if sel {
             ui::selection(c, bx, 372.0, 180.0, 44.0, 1.0);
@@ -6144,6 +6282,8 @@ fn draw_name(c: &Canvas, g: &mut Gfx, f: &TextField) -> (Rect, Rect) {
     const W: f32 = 460.0;
     c.cover(Color32::from_black_alpha(140));
     ui::pick_panel(c, X - 20.0, Y, W + 40.0, 158.0);
+    g.block(Press::Outside);
+    g.clickable((X - 20.0, Y, W + 40.0, 158.0), Press::Nothing);
     ui::text(
         c,
         g,
@@ -6190,6 +6330,8 @@ fn countdown(c: &Canvas, x: f32, y: f32, w: f32, h: f32, left: f32) {
 fn draw_wait(c: &Canvas, g: &mut Gfx, target: Target, since: Instant, info: &ConfigInfo<'_>) {
     c.cover(Color32::from_black_alpha(140));
     ui::pick_panel(c, 390.0, 230.0, 500.0, 230.0);
+    g.block(Press::Outside);
+    g.clickable((390.0, 230.0, 500.0, 230.0), Press::Nothing);
     ui::text_center(
         c,
         g,
@@ -6270,6 +6412,7 @@ fn draw_wait(c: &Canvas, g: &mut Gfx, target: Target, since: Instant, info: &Con
 fn draw_flow(c: &Canvas, g: &mut Gfx, f: &Flow, info: &ConfigInfo<'_>) {
     // 下の画面は見せない（色を混ぜるのが線形なので、少しでも透かすと思ったより透ける）
     c.cover(Color32::from_rgb(6, 4, 14));
+    g.block(Press::Nothing);
     let lane = PADS[f.at.min(PADS.len() - 1)];
     ui::text_center(
         c,
@@ -6358,6 +6501,7 @@ fn check_hints() -> Vec<ui::Hint<'static>> {
 /// 叩いて確かめているところ（叩いてもらう所、ドラムの配置図、直前の結果、待つ時間）
 fn draw_check(c: &Canvas, g: &mut Gfx, ch: &Check) {
     c.cover(Color32::from_rgb(6, 4, 14));
+    g.block(Press::Nothing);
     let Some(step) = ch.step() else {
         return;
     };
@@ -7649,6 +7793,173 @@ mod tests {
         v.wait = Some((Target::Lane(DrumLane::SD), Instant::now() - WAIT_FOR));
         assert_eq!(v.tick(), Some(Response::se(Se::Cancel)));
         assert!(!v.wants_raw());
+    }
+
+    /// 行は 1 回のクリックで選んで決め、◀▶ はその場で変える
+    #[test]
+    fn a_click_picks_the_row_and_decides() {
+        let c = Config::default();
+        // 左の列の分類を押すと、その一覧に入る
+        let mut v = ConfigView::new();
+        v.focus_list = false;
+        let app = CATS.iter().position(|&c| c == Cat::App).unwrap();
+        let r = v.press(Press::Side(app), &[]);
+        assert_eq!(r, Response::se(Se::Decide));
+        assert!(v.focus_list);
+        assert_eq!(v.page(), Page::Cat(Cat::App));
+        // ON / OFF は、行でも三角でも切り替わる
+        let list = rows(Page::Cat(Cat::Fav), &info(&c));
+        let hit = ItemId::Value(Setting::HitSound);
+        let i = find(&list, hit);
+        for press in [Press::Row(i), Press::Step(i, -1), Press::Step(i, 1)] {
+            let mut v = at(
+                Page::Cat(Cat::Fav),
+                &list,
+                ItemId::Value(Setting::ShowLagTime),
+            );
+            assert_eq!(
+                v.press(press, &list).action,
+                Some(ConfigAction::Set(hit, 0))
+            );
+            assert_eq!(*v.cursor_mut(), i);
+        }
+        // 数は三角で 1 つずつ。行を押すと選ぶ窓
+        let list = rows(Page::Mixer, &info(&c));
+        let vol = ItemId::Value(Setting::MasterVolume);
+        let i = find(&list, vol);
+        let mut v = at(Page::Mixer, &list, vol);
+        assert_eq!(
+            v.press(Press::Step(i, 1), &list).action,
+            Some(ConfigAction::Set(vol, 55))
+        );
+        assert_eq!(
+            v.press(Press::Step(i, -1), &list).action,
+            Some(ConfigAction::Set(vol, 45))
+        );
+        assert_eq!(v.press(Press::Row(i), &list).action, None);
+        assert!(v.picker.is_some());
+        // 選ぶ窓の三角でも変わり、外を押すとその値のまま閉じる
+        assert_eq!(
+            v.press(Press::Step(0, 1), &list).action,
+            Some(ConfigAction::Set(vol, 55))
+        );
+        assert_eq!(v.press(Press::Outside, &list).action, None);
+        assert!(v.picker.is_none() && v.focus_list);
+        // 見出しの行と、一覧に無い行は動かさない
+        if let Some(h) = list.iter().position(|r| !r.selectable()) {
+            assert_eq!(v.press(Press::Row(h), &list), Response::default());
+        }
+        assert_eq!(v.press(Press::Row(999), &list), Response::default());
+        assert_eq!(*v.cursor_mut(), i);
+    }
+
+    /// 押した行が消えて次の行が詰めて来ても、ダブルクリックの 2 回目はその行に効かない
+    #[test]
+    fn a_double_click_does_not_reach_the_row_that_moved_up() {
+        let c = Config::default();
+        let list = rows(Page::Cat(Cat::Fav), &info(&c));
+        let hit = ItemId::Value(Setting::HitSound);
+        let i = find(&list, hit);
+        let mut v = at(Page::Cat(Cat::Fav), &list, hit);
+        // 1 回目で、その場所にあった別の行が消えた
+        v.pressed = Some((i, Some(ItemId::Rescan), Instant::now()));
+        assert_eq!(v.press(Press::Row(i), &list), Response::default());
+        // 同じ行なら、続けて押せる
+        for _ in 0..2 {
+            assert_eq!(
+                v.press(Press::Row(i), &list).action,
+                Some(ConfigAction::Set(hit, 0))
+            );
+        }
+        // 少したてば、詰めて来た行も押せる
+        let long_ago = Instant::now().checked_sub(LEVEL_SETTLE).unwrap();
+        v.pressed = Some((i, Some(ItemId::Rescan), long_ago));
+        assert_eq!(
+            v.press(Press::Row(i), &list).action,
+            Some(ConfigAction::Set(hit, 0))
+        );
+    }
+
+    /// 選ぶ窓では、選択肢を押すとそれに決めて閉じる
+    #[test]
+    fn a_click_in_the_picker_chooses_and_closes() {
+        let c = Config::default();
+        let list = rows(Page::Cat(Cat::Fav), &info(&c));
+        let lag = ItemId::Value(Setting::ShowLagTime);
+        let i = find(&list, lag);
+        let mut v = at(Page::Cat(Cat::Fav), &list, lag);
+        v.press(Press::Row(i), &list);
+        assert!(v.picker.is_some());
+        assert_eq!(
+            v.press(Press::Row(2), &list),
+            Response::action(Se::Decide, ConfigAction::Set(lag, 2))
+        );
+        assert!(v.picker.is_none());
+        // 今の値を押したら、変えずに閉じる
+        let now = list[i].options().and_then(|(_, at)| at).unwrap();
+        v.press(Press::Row(i), &list);
+        assert_eq!(v.press(Press::Row(now), &list), Response::se(Se::Decide));
+        assert!(v.picker.is_none());
+    }
+
+    /// 確かめの窓は「はい」「いいえ」のどちらかを押す。外を押しても消えない
+    #[test]
+    fn a_click_answers_the_question() {
+        let config = Config::default();
+        let lanes = rows(Page::Lanes, &info(&config));
+        let i = find(&lanes, ItemId::ResetPads);
+        let mut v = at(Page::Lanes, &lanes, ItemId::ResetPads);
+        assert_eq!(v.press(Press::Row(i), &lanes).action, None);
+        assert!(v.confirm.is_some());
+        assert_eq!(v.press(Press::Outside, &lanes), Response::default());
+        assert!(v.confirm.is_some());
+        assert_eq!(v.press(Press::Row(1), &lanes).action, None);
+        assert!(v.confirm.is_none());
+        v.press(Press::Row(i), &lanes);
+        assert_eq!(
+            v.press(Press::Row(0), &lanes).action,
+            Some(ConfigAction::Run(ItemId::ResetPads))
+        );
+        assert!(v.confirm.is_none());
+    }
+
+    /// 叩くのを待つ窓と名前の欄は、外を押すとやめる。ホイールは、指している列を送る
+    #[test]
+    fn a_click_outside_closes_what_is_waiting() {
+        let config = Config::default();
+        let lanes = rows(Page::Lanes, &info(&config));
+        let sd = ItemId::Lane(DrumLane::SD);
+        let mut v = at(Page::Lanes, &lanes, sd);
+        v.press(Press::Row(find(&lanes, sd)), &lanes);
+        assert!(v.waiting());
+        assert_eq!(v.press(Press::Row(0), &lanes), Response::default());
+        assert!(v.waiting());
+        v.press(Press::Outside, &lanes);
+        assert!(!v.waiting());
+        v.open_name("Tester");
+        assert!(v.waiting());
+        assert_eq!(v.press(Press::Row(0), &lanes), Response::default());
+        v.press(Press::Outside, &lanes);
+        assert!(!v.waiting());
+        // 左の列を指すと分類へ、一覧を指すと一覧へ
+        v.point_at(egui::pos2(LIST_X - 10.0, 300.0));
+        assert!(!v.focus_list);
+        assert_eq!(v.page(), Page::Cat(Cat::Input));
+        v.point_at(egui::pos2(LIST_X + 10.0, 300.0));
+        assert!(v.focus_list);
+        // 窓を開いているあいだは移らない
+        let list = rows(Page::Cat(Cat::Fav), &info(&config));
+        let mut v = at(
+            Page::Cat(Cat::Fav),
+            &list,
+            ItemId::Value(Setting::ShowLagTime),
+        );
+        v.press(
+            Press::Row(find(&list, ItemId::Value(Setting::ShowLagTime))),
+            &list,
+        );
+        v.point_at(egui::pos2(LIST_X - 10.0, 300.0));
+        assert!(v.focus_list && v.picker.is_some());
     }
 
     #[test]

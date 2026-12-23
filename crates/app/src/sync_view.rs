@@ -18,7 +18,7 @@ use i18n::{t, tf};
 
 use crate::audio::{self, AudioOut, Bus, Sound, click_gain};
 use crate::config_view::OFFSET_RANGE;
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::lag_view::lean_title;
 use crate::settings_ui::{self as ui, Pad, bold, plain};
 use crate::sfx::Se;
@@ -56,6 +56,8 @@ pub enum Input {
     Down,
     Decide,
     Cancel,
+    /// マウスで押した行に決める
+    Pick(usize),
 }
 
 /// 画面を出るとき、どうするか
@@ -355,6 +357,10 @@ impl SyncView {
         let row = match input {
             Input::Up => self.row.saturating_sub(1),
             Input::Down => (self.row + 1).min(choices.len() - 1),
+            Input::Pick(i) => {
+                self.row = i.min(choices.len() - 1);
+                return self.input(Input::Decide);
+            }
             Input::Decide => {
                 return match choices[self.row] {
                     Choice::Set | Choice::Keep => Response {
@@ -779,6 +785,7 @@ impl SyncView {
         }
         for (i, choice) in found.choices(self.now).iter().enumerate() {
             let ry = y + 316.0 + i as f32 * 62.0;
+            g.clickable((left, ry, inner, 50.0), Press::Row(i));
             let sel = i == self.row;
             if sel {
                 ui::selection(c, left, ry, inner, 50.0, 1.0);

@@ -108,6 +108,7 @@ fn draw_pill(c: &Canvas, g: &mut Gfx, lane: DrumLane, text: &str) {
 /// `note` は問いの下に小さく出す説明（無ければ空）
 pub fn draw_confirm(c: &Canvas, g: &mut Gfx, question: &str, note: &str) {
     c.cover(Color32::from_black_alpha(150));
+    g.block(Press::Nothing);
     let (w, h) = (600.0, if note.is_empty() { 196.0 } else { 226.0 });
     let (x, y) = (640.0 - w / 2.0, 360.0 - h / 2.0);
     ui::panel(c, x, y, w, h);

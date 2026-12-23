@@ -580,15 +580,83 @@ pub struct Gfx {
     presses: Vec<(Rect, Press)>,
 }
 
-/// 操作の説明の印を押したときに、押したことにするもの
+/// マウスで押せる所を押したときにすること。行の番号などの意味は、それを描いた画面が決める
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
+    /// このパッドを叩いたことにする（画面の下の操作の説明）
     Pad(crate::settings_ui::Pad),
+    /// このキーを押したことにする
     Key(winit::keyboard::KeyCode),
     /// 開いている確かめの「はい」（true）と「いいえ」
     Answer(bool),
-    /// 今の画面の、上から何番目かの行（押すと、選んで決める）
+    /// 一覧の、上から何番目かの行
     Row(usize),
+    /// 一覧の行の値を、◀（-1）か ▶（1）の向きへ
+    Step(usize, i8),
+    /// 左の列の、上から何番目かの行
+    Side(usize),
+    /// 並んだ札から直に選ぶ（何番目の並びの、何個目か）
+    Chip(usize, usize),
+    /// 「始める」のボタン
+    Start,
+    /// 開いている板や窓の外
+    Outside,
+    /// 押したことは、その画面が自分で見る（ここでは、押せると分かるように矢印の形を変えるだけ）
+    Own,
+    /// 何も起こさない（上に重ねた板の下にある物を、押せないようにする）
+    Nothing,
+}
+
+impl Press {
+    /// 押すと何かが起きる（マウスの矢印を指の形にする）
+    pub fn acts(self) -> bool {
+        !matches!(self, Press::Outside | Press::Nothing)
+    }
+}
+
+/// この描画のあいだの、マウスのようす（場所は NX の座標）
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pointer {
+    /// ボタンを押し込んだ所
+    pub pressed: Option<Pos2>,
+    /// クリックした（押して、動かさずに離した）所
+    pub clicked: Option<Pos2>,
+    /// 押したまま
+    pub down: bool,
+    /// 指している所
+    pub hover: Option<Pos2>,
+    /// ホイールを回した行数（上が正）
+    pub wheel: f32,
+}
+
+impl Pointer {
+    pub fn read(ctx: &egui::Context, c: &Canvas) -> Self {
+        ctx.input(|i| {
+            let at = |on: bool| {
+                let p = on.then(|| i.pointer.interact_pos()).flatten()?;
+                Some(c.to_nx(p))
+            };
+            Self {
+                pressed: at(i.pointer.primary_pressed()),
+                clicked: at(i.pointer.primary_clicked()),
+                down: i.pointer.primary_down(),
+                hover: i.pointer.hover_pos().map(|p| c.to_nx(p)),
+                wheel: i.events.iter().map(wheel_lines).sum(),
+            }
+        })
+    }
+}
+
+/// ホイールを回した行数（上が正）
+fn wheel_lines(e: &egui::Event) -> f32 {
+    match e {
+        egui::Event::MouseWheel { unit, delta, .. } => match unit {
+            egui::MouseWheelUnit::Line => delta.y,
+            egui::MouseWheelUnit::Page => delta.y * 10.0,
+            egui::MouseWheelUnit::Point => delta.y / 40.0,
+        },
+        _ => 0.0,
+    }
 }
 
 impl Gfx {
@@ -611,6 +679,16 @@ impl Gfx {
     /// マウスで `rect`（NX の座標）を押すと、`press` を押したことにする
     pub fn pressable(&mut self, rect: Rect, press: Press) {
         self.presses.push((rect, press));
+    }
+
+    /// [`Self::pressable`] を、左上と大きさ（NX の座標）で
+    pub fn clickable(&mut self, (x, y, w, h): (f32, f32, f32, f32), press: Press) {
+        self.pressable(Rect::from_min_size(pos2(x, y), vec2(w, h)), press);
+    }
+
+    /// 画面いっぱいに置く。ここまでに描いた物は、もう押せない（重ねる板や窓を描く前に呼ぶ）
+    pub fn block(&mut self, press: Press) {
+        self.pressable(Rect::EVERYTHING, press);
     }
 
     /// 点（NX の座標）にある、押せるもの（重なっていれば、後から描いたほう）

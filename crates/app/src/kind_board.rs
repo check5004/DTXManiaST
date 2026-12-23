@@ -15,7 +15,7 @@
 use egui::Color32;
 use i18n::t;
 
-use crate::gfx::{Canvas, Gfx, Opt, src};
+use crate::gfx::{Canvas, Gfx, Opt, Press, src};
 use crate::kind_look::{self, KindLook};
 use crate::settings_ui::{
     self as ui, DIM, MAGENTA, MUTED, ORANGE, PANEL_LINE, STRONG, TEXT, bold, glow, plain,
@@ -171,6 +171,19 @@ impl KindBoard {
         }
     }
 
+    /// マウスで押した。行は、選んで次の値にする
+    pub fn press(&mut self, press: Press) -> Option<BoardResult> {
+        let (row, input) = match press {
+            Press::Row(i) => (i, BoardInput::Decide),
+            Press::Step(i, d) if d < 0 => (i, BoardInput::Left),
+            Press::Step(i, _) => (i, BoardInput::Right),
+            Press::Start => (self.start_row(), BoardInput::Decide),
+            _ => return None,
+        };
+        self.cursor = row.min(self.rows() - 1);
+        self.input(input)
+    }
+
     /// 種類の行の高さ（3 つまでは扱いの説明も行に出し、それより多ければ詰める）
     fn kind_row_h(&self) -> f32 {
         if self.counts.len() <= 3 { 58.0 } else { 40.0 }
@@ -220,8 +233,10 @@ impl KindBoard {
         let mut y = TOP + 70.0;
         for (i, (count, &place)) in self.counts.iter().zip(&self.places).enumerate() {
             let sel = self.cursor == i;
+            let area = (inner - 8.0, y, right - inner + 16.0, row_h - 6.0);
+            g.clickable(area, Press::Row(i));
             if sel {
-                ui::selection(c, inner - 8.0, y, right - inner + 16.0, row_h - 6.0, 1.0);
+                ui::selection(c, area.0, area.1, area.2, area.3, 1.0);
             }
             note_icon(c, g, self.look, count, place, inner, y + 16.0);
             let name_x = inner + ICON_W + 8.0;
@@ -244,7 +259,7 @@ impl KindBoard {
                 right - VALUE_W - 30.0 - (name_x + 8.0 + name_w),
             );
             let strong = place != KindPlace::Auto;
-            value(c, g, right, y + 5.0, place.label(), strong, sel);
+            value(c, g, right, y + 5.0, i, place.label(), strong, sel);
             if row_h > 50.0 {
                 ui::text(
                     c,
@@ -260,10 +275,12 @@ impl KindBoard {
         }
         c.fill(inner, y + 4.0, right - inner, 1.0, PANEL_LINE);
         y += 14.0;
-        if let Some(dont_ask) = self.dont_ask {
-            let sel = Some(self.cursor) == self.dont_ask_row();
+        if let (Some(dont_ask), Some(row)) = (self.dont_ask, self.dont_ask_row()) {
+            let sel = self.cursor == row;
+            let area = (inner - 8.0, y, right - inner + 16.0, 36.0);
+            g.clickable(area, Press::Row(row));
             if sel {
-                ui::selection(c, inner - 8.0, y, right - inner + 16.0, 36.0, 1.0);
+                ui::selection(c, area.0, area.1, area.2, area.3, 1.0);
             }
             ui::text(
                 c,
@@ -275,11 +292,12 @@ impl KindBoard {
                 right - inner - 110.0,
             );
             let on_off = if dont_ask { "ON" } else { "OFF" };
-            value(c, g, right, y + 8.0, on_off, false, sel);
+            value(c, g, right, y + 8.0, row, on_off, false, sel);
             y += 42.0;
         }
         // 「この設定で始める」（選んでいなくても押せる形に見せる）
         let (bx, bw, bh) = (inner - 8.0, right - inner + 16.0, 44.0);
+        g.clickable((bx, y + 4.0, bw, bh), Press::Start);
         if self.cursor == self.start_row() {
             ui::selection(c, bx, y + 4.0, bw, bh, 1.0);
             ui::text_center(
@@ -378,8 +396,18 @@ pub fn dont_ask_desc() -> &'static str {
 /// 行の右の値の一番広い幅（「追加レーン 1」が入る）
 const VALUE_W: f32 = 104.0;
 
-/// 行の右の値（◂ 叩く ▸）。`strong` は叩くの緑
-fn value(c: &Canvas, g: &mut Gfx, right: f32, y: f32, s: &str, strong: bool, sel: bool) {
+/// `row` 番目の行の右の値（◂ 叩く ▸）。`strong` は叩くの緑
+#[allow(clippy::too_many_arguments)]
+fn value(
+    c: &Canvas,
+    g: &mut Gfx,
+    right: f32,
+    y: f32,
+    row: usize,
+    s: &str,
+    strong: bool,
+    sel: bool,
+) {
     let style = if sel {
         glow(16.0)
     } else if strong {
@@ -392,6 +420,11 @@ fn value(c: &Canvas, g: &mut Gfx, right: f32, y: f32, s: &str, strong: bool, sel
     ui::triangle(c, right - 4.0, y + 10.0, 8.0, 1, arrow);
     ui::text_right(c, g, s, right - 14.0, y, &style, VALUE_W);
     ui::triangle(c, right - 24.0 - w, y + 10.0, 8.0, -1, arrow);
+    g.clickable((right - 13.0, y - 5.0, 22.0, 30.0), Press::Step(row, 1));
+    g.clickable(
+        (right - 38.0 - w, y - 5.0, 24.0, 30.0),
+        Press::Step(row, -1),
+    );
 }
 
 /// 行の中に出す、扱いの短い説明
@@ -523,6 +556,30 @@ mod tests {
             dont_ask: Some(false),
             lanes: 2,
         }
+    }
+
+    /// 行を押すと次の扱いに、三角で前後に、ボタンで始める
+    #[test]
+    fn clicking_changes_a_kind_and_starts() {
+        let s = start(&[(SoundKind::Clap, KindPlace::Auto)]);
+        let mut b = KindBoard::new(counts(), s, KindLook::Both);
+        assert_eq!(b.press(Press::Row(0)), Some(BoardResult::Changed));
+        assert_eq!(b.cursor, 0);
+        assert_ne!(b.places[0], KindPlace::Play);
+        let next = b.places[0];
+        assert_eq!(b.press(Press::Step(0, 1)), Some(BoardResult::Changed));
+        assert_ne!(b.places[0], next);
+        assert_eq!(b.press(Press::Step(0, -1)), Some(BoardResult::Changed));
+        assert_eq!(b.places[0], next);
+        // 板の外や何も無い所では何もしない
+        assert_eq!(b.press(Press::Outside), None);
+        let Some(BoardResult::Start(choice)) = b.press(Press::Start) else {
+            panic!("did not start");
+        };
+        assert_eq!(
+            choice.kinds,
+            [(SoundKind::China, next), (SoundKind::Clap, KindPlace::Auto)]
+        );
     }
 
     #[test]

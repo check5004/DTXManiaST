@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use egui::Color32;
 use i18n::{t, tf};
 
-use crate::gfx::{Canvas, Gfx, Opt, src};
+use crate::gfx::{Canvas, Gfx, Opt, Press, src};
 use crate::settings_ui::{self as ui, Pad};
 use crate::text::Style;
 use crate::update::Status;
@@ -186,6 +186,16 @@ impl TitleView {
         true
     }
 
+    /// マウスで押した行を選ぶ。選べたら true（続けて決める）
+    pub fn pick(&mut self, i: usize) -> bool {
+        if !self.ready() || i >= self.len() {
+            return false;
+        }
+        self.cursor = i;
+        self.moving = None;
+        true
+    }
+
     /// 選んでいる項目
     pub fn selected(&self) -> TitleItem {
         TitleItem::MENU
@@ -257,8 +267,13 @@ impl TitleView {
             t.draw(c, 0.0, 0.0, 1.0, 1.0);
         }
         draw_plate(c, g);
+        for i in 0..TitleItem::MENU.len() {
+            g.clickable((MENU_X, row_y(i), MENU_W, MENU_H), Press::Row(i));
+        }
         if self.len() > TitleItem::MENU.len() {
             self.draw_update_row(c);
+            let row = (UPDATE_X, UPDATE_Y, UPDATE_W, UPDATE_H);
+            g.clickable(row, Press::Row(TitleItem::MENU.len()));
         }
         if let Some(t) = g.skin.tex("Graphics/2_menu.png") {
             let mut y = row_y(self.cursor);
@@ -602,6 +617,21 @@ mod tests {
         to_last_row(&mut v);
         assert_eq!(v.selected(), TitleItem::Exit);
         assert!(!v.move_by(1));
+    }
+
+    #[test]
+    fn a_click_picks_only_rows_that_are_there() {
+        let mut v = TitleView::new();
+        // 出てくる途中は選べない
+        assert!(!v.pick(1));
+        v.entered -= FADE;
+        assert!(v.pick(TitleItem::MENU.len() - 1));
+        assert_eq!(v.selected(), TitleItem::Exit);
+        // 「更新」の行は、新しいバージョンがあるときだけ
+        assert!(!v.pick(TitleItem::MENU.len()));
+        v.set_update(&Status::Available("9.9.9".to_owned()));
+        assert!(v.pick(TitleItem::MENU.len()));
+        assert_eq!(v.selected(), TitleItem::Update);
     }
 
     #[test]
