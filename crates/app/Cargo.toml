@@ -16,6 +16,7 @@ records = { path = "../records" }
 nx = { path = "../nx" }
 video = { path = "../video" }
 drum_module = { path = "../drum_module" }
+os_crash = { path = "../os_crash" }
 anyhow = "1"
 cpal = "0.18"
 egui = "0.37"
@@ -31,6 +32,8 @@ wgpu = "30"
 winit = "0.30"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+# Discord に渡す中身
+serde_json = "1"
 dirs = "7"
 # 画面を残すファイルの名前に、この PC の日時を使う
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

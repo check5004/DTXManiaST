@@ -26,5 +26,6 @@ pub mod practice;
 pub mod practice_way;
 pub mod ride_bell;
 pub mod stroke;
+pub mod tap;
 
 pub use dtx::DrumLane;

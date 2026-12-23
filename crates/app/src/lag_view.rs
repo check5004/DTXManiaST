@@ -38,6 +38,15 @@ const BAR_HALF: f32 = 84.0;
 const BAR_Y: f32 = 126.0;
 const PRACTICE_BAR_Y: f32 = 699.0;
 
+/// 画面に出す判定の名前。演奏中の判定の文字と成績の板（スキンの絵）に合わせて、Poor は「OK」と書く
+/// （記録に書く名前は [`Judgement::name`]）
+pub fn judgement_name(j: Judgement) -> &'static str {
+    match j {
+        Judgement::Poor => "OK",
+        other => other.name(),
+    }
+}
+
 /// 判定の色（結果の分析と同じ）
 pub fn judgement_color(j: Judgement) -> Color32 {
     match j {
@@ -387,8 +396,8 @@ fn next(a: &Advice) -> Next {
     }
 }
 
-/// 今回のずれの向き（見出しの大きさの言い方）
-fn lean_title(l: Lean) -> String {
+/// ずれの向き（見出しの大きさの言い方）
+pub fn lean_title(l: Lean) -> String {
     match l {
         Lean::OnTime => t("On Time", "ちょうど").to_owned(),
         Lean::Early(ms) => tf!("{ms} ms Early", "{ms} ms 早め"),

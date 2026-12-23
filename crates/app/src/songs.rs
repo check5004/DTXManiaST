@@ -82,13 +82,25 @@ pub struct SongList {
     pub cursor: usize,
     /// 選んでいる難易度（0〜4）。曲にその難易度が無ければ近いものを使う
     pub level: usize,
+    /// 前にアプリを閉じたときに選んでいた譜面。最初に曲が見つかったら、それを選ぶ
+    last_time: Option<PathBuf>,
     scanning: Option<Scanning>,
 }
 
+/// 選んでいた曲と、いた BOX。一覧を作り直しても同じ曲を選んでいるように使う
+struct Bookmark {
+    /// いた BOX の名前の並び（外から）
+    boxes: Vec<String>,
+    chart: PathBuf,
+}
+
 impl SongList {
-    pub fn new(level: usize) -> Self {
+    /// `sort` と `last_time` は、前にアプリを閉じたときの並べ替えと、選んでいた譜面
+    pub fn new(level: usize, sort: SortKind, last_time: Option<PathBuf>) -> Self {
         Self {
             level: level.min(LEVELS - 1),
+            sort,
+            last_time,
             ..Default::default()
         }
     }
@@ -164,9 +176,62 @@ impl SongList {
         if lib.stopped {
             return false;
         }
+        let mark = self.bookmark();
         self.library = lib;
         self.rebuild();
+        self.restore(mark);
+        // 起動して最初に曲が見つかったら、前に選んでいた曲から始める
+        if self.library.songs > 0
+            && let Some(chart) = self.last_time.take()
+            && let Some((path, i)) = self.locate_in(Vec::new(), &chart)
+        {
+            self.go(path, i);
+        }
         true
+    }
+
+    /// 選んでいる曲と、いる BOX を覚える（曲を選んでいなければ None）
+    fn bookmark(&self) -> Option<Bookmark> {
+        Some(Bookmark {
+            boxes: self.breadcrumbs().into_iter().map(str::to_owned).collect(),
+            chart: self.selected_chart()?,
+        })
+    }
+
+    /// 一覧を作り直したあと、覚えた曲を選び直す（遊んだ記録で分ける並べ替えでは、遊ぶと曲の場所が変わる）。
+    /// いた BOX、その外の BOX、…、一覧の全部の順に探す。どこにも無ければ場所はそのまま
+    fn restore(&mut self, mark: Option<Bookmark>) {
+        let Some(mark) = mark else {
+            return;
+        };
+        let found = (0..=mark.boxes.len()).rev().find_map(|n| {
+            let path = self.box_path(&mark.boxes[..n])?;
+            self.locate_in(path, &mark.chart)
+        });
+        if let Some((path, i)) = found {
+            self.go(path, i);
+        }
+    }
+
+    /// BOX の中（`path`）の `i` 番目の曲か BOX を選ぶ
+    fn go(&mut self, path: Vec<usize>, i: usize) {
+        self.path = path;
+        self.cursor = self.back_rows() + i;
+    }
+
+    /// 名前の並び `boxes` の BOX までの道
+    fn box_path(&self, boxes: &[String]) -> Option<Vec<usize>> {
+        let mut nodes = self.root();
+        let mut path = Vec::new();
+        for name in boxes {
+            let (i, inner) = nodes.iter().enumerate().find_map(|(i, n)| match n {
+                Node::Box(b) if b.title == *name => Some((i, &b.nodes)),
+                _ => None,
+            })?;
+            path.push(i);
+            nodes = inner;
+        }
+        Some(path)
     }
 
     /// 並べ替えの木を作り直し、前の場所がまだあればそこに、無ければ一番上にする
@@ -213,7 +278,9 @@ impl SongList {
     pub fn set_stats(&mut self, stats: Stats) {
         self.stats = stats;
         if self.sort.uses_records() {
+            let mark = self.bookmark();
             self.rebuild();
+            self.restore(mark);
         } else {
             self.skill_charts = library::sort::skill_charts(&self.library, &self.stats);
         }
@@ -369,6 +436,13 @@ impl SongList {
             .unwrap_or_default()
     }
 
+    /// 譜面 `path` の難易度の名前の絵の段（[`crate::play_view::difficulty_row`]）。一覧に無ければ DTXMANIA
+    pub fn difficulty_row(&self, path: &Path) -> usize {
+        self.find_chart(path).map_or(0, |(slot, c)| {
+            crate::play_view::difficulty_row(&c.label, slot)
+        })
+    }
+
     /// 譜面 `path` の難易度の番号（0〜4）と、その譜面。一覧に無ければ None
     pub fn find_chart(&self, path: &Path) -> Option<(usize, &library::SongChart)> {
         self.library.all_songs().into_iter().find_map(|s| {
@@ -417,16 +491,13 @@ impl SongList {
         song.charts[level].as_ref().map(|c| c.path.clone())
     }
 
-    /// `target`（譜面のパスか、曲のフォルダかその上のフォルダ）の曲を選ぶ。BOX の中ならその BOX に入る。
-    /// 見つかれば true（ドロップして追加した曲へ移るとき）
-    pub fn reveal(&mut self, target: &Path) -> bool {
+    /// `target`（譜面のパスか、曲のフォルダかその上のフォルダ）の曲を、`path` の BOX の中（下の BOX も）から探す。
+    /// 返すのは曲のある BOX までの道と、その中の何番目か
+    fn locate_in(&self, mut path: Vec<usize>, target: &Path) -> Option<(Vec<usize>, usize)> {
         fn find(nodes: &[Node], target: &Path, path: &mut Vec<usize>) -> Option<usize> {
             for (i, n) in nodes.iter().enumerate() {
                 match n {
-                    Node::Song(s)
-                        if s.dir.starts_with(target)
-                            || s.charts.iter().flatten().any(|c| c.path == target) =>
-                    {
+                    Node::Song(s) if s.dir.starts_with(target) || holds(n, target) => {
                         return Some(i);
                     }
                     Node::Song(_) => {}
@@ -441,12 +512,18 @@ impl SongList {
             }
             None
         }
-        let mut path = Vec::new();
-        let Some(i) = find(self.root(), target, &mut path) else {
+        let nodes = self.try_nodes(&path)?;
+        let i = find(nodes, target, &mut path)?;
+        Some((path, i))
+    }
+
+    /// `target`（譜面のパスか、曲のフォルダかその上のフォルダ）の曲を選ぶ。BOX の中ならその BOX に入る。
+    /// 見つかれば true（ドロップして追加した曲へ移るとき）
+    pub fn reveal(&mut self, target: &Path) -> bool {
+        let Some((path, i)) = self.locate_in(Vec::new(), target) else {
             return false;
         };
-        self.path = path;
-        self.cursor = self.back_rows() + i;
+        self.go(path, i);
         // 譜面を指したなら、その難易度に
         if let Some(level) = self.selected_song().and_then(|s| {
             s.charts
@@ -489,6 +566,14 @@ impl SongList {
     }
 }
 
+/// 譜面 `chart` のある曲か（BOX の中は見ない）
+fn holds(n: &Node, chart: &Path) -> bool {
+    match n {
+        Node::Song(s) => s.charts.iter().flatten().any(|c| c.path == chart),
+        Node::Box(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,7 +599,7 @@ mod tests {
     }
 
     fn list() -> SongList {
-        let mut l = SongList::new(2);
+        let mut l = SongList::new(2, SortKind::Default, None);
         l.library.nodes = vec![
             Node::Box(SongBox {
                 title: "BOX".into(),
@@ -619,6 +704,89 @@ mod tests {
         // 記録が変わっても場所はそのまま
         l.set_stats(Stats::new());
         assert_eq!(l.breadcrumbs(), vec!["B"]);
+    }
+
+    /// 遊んだ記録で並べているとき、遊んで曲の場所が変わっても、その曲を選んだままにする
+    #[test]
+    fn playing_a_song_keeps_it_selected() {
+        let played = |ago_days: i64, rank: u8| ChartStats {
+            best_rate: Some(80.0),
+            best_rank: Some(rank),
+            last_played: Some(unix_now() - ago_days * 86_400),
+        };
+        let chart = |p: &str| PathBuf::from(p);
+        let mut l = list();
+        let mut stats = Stats::from([
+            (chart("a3.dtx"), played(400, 2)),
+            (chart("b1.dtx"), played(400, 2)),
+            (chart("c2.dtx"), played(0, 2)),
+        ]);
+        l.set_stats(stats.clone());
+        l.set_sort(SortKind::Player);
+        assert!(l.reveal(Path::new("b1.dtx")));
+        let (old_box, level) = (l.breadcrumbs().join("/"), l.level);
+        // 今日遊んだので、いた BOX から今日の BOX へ移る
+        stats.insert(chart("b1.dtx"), played(0, 2));
+        l.set_stats(stats.clone());
+        assert_eq!(l.selected_chart(), Some(chart("b1.dtx")));
+        assert_ne!(l.breadcrumbs().join("/"), old_box);
+        assert_eq!(l.level, level);
+        // 同じ BOX の中で並びが変わっただけなら、その BOX の中で
+        let here = l.breadcrumbs().join("/");
+        stats.insert(chart("a3.dtx"), played(0, 2));
+        l.set_stats(stats.clone());
+        assert_eq!(l.selected_chart(), Some(chart("b1.dtx")));
+        assert_eq!(l.breadcrumbs().join("/"), here);
+        // ランクの BOX から遊んでランクが上がったら、上がったランクの BOX で（最後に遊んだ日の BOX へは移らない）
+        l.cursor = 0;
+        l.path = vec![1, 0];
+        l.cursor = 1;
+        let song = l.selected_chart().unwrap();
+        let rank_box = l.breadcrumbs().join("/");
+        stats.insert(song.clone(), played(0, 0));
+        l.set_stats(stats);
+        assert_eq!(l.selected_chart(), Some(song));
+        assert_eq!(l.breadcrumbs()[0], rank_box.split('/').next().unwrap());
+        assert_eq!(l.breadcrumbs()[1], "SS");
+    }
+
+    /// 前に閉じたときの並べ替えと曲から始める
+    #[test]
+    fn starts_from_the_last_song() {
+        let mut l = SongList::new(1, SortKind::Title, Some(PathBuf::from("b1.dtx")));
+        let (tx, rx) = channel();
+        l.scanning = Some(Scanning {
+            rx,
+            stop: Arc::new(AtomicBool::new(false)),
+            progress: Progress::default(),
+        });
+        let mut lib = list().library;
+        lib.songs = 3;
+        tx.send(ScanMsg::Done(lib)).unwrap();
+        assert!(l.poll());
+        assert_eq!(l.breadcrumbs(), vec!["B"]);
+        assert_eq!(l.selected_chart(), Some(PathBuf::from("b1.dtx")));
+        assert_eq!(l.last_time, None);
+    }
+
+    /// 探し直して前に曲が増えても、同じ曲を選んだまま
+    #[test]
+    fn rebuilding_the_library_keeps_the_song() {
+        let mut l = list();
+        assert!(l.reveal(Path::new("c2.dtx")));
+        let mark = l.bookmark();
+        l.library.nodes.insert(0, song("0", &[2]));
+        l.rebuild();
+        assert_ne!(l.selected_chart(), Some(PathBuf::from("c2.dtx")));
+        l.restore(mark);
+        assert_eq!(l.selected_chart(), Some(PathBuf::from("c2.dtx")));
+        // 無くなっていれば場所はそのまま
+        let mark = l.bookmark();
+        l.library.nodes.pop();
+        l.rebuild();
+        let at = l.cursor;
+        l.restore(mark);
+        assert_eq!(l.cursor, at);
     }
 
     #[test]

@@ -1,0 +1,27 @@
+[package]
+name = "os_crash"
+description = "Writes down what went wrong when Windows is about to end DTXManiaST"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+] }
+
+# ワークスペースは unsafe を禁じているが、OS に落とされる前に呼んでもらう登録（src/seh.rs）だけは要る。
+# ほかは今までどおり禁じたまま（deny なので、seh.rs と、わざと落とすテストだけ allow で外す）
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

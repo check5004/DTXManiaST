@@ -48,6 +48,12 @@ pub struct Config {
     pub master_volume: u8,
     /// 最後に選んだ難易度（0〜4）
     pub level: usize,
+    /// 最後に使っていた選曲の並べ替え（[`library::SortKind::key`]。空ならフォルダのまま）
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub select_sort: String,
+    /// 最後に選曲で選んでいた譜面のファイル。次に起動したら、選曲をこの曲から始める
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub select_chart: String,
     /// 練習の周のつなぎ方（"connect" か "restart"）
     pub practice_style: String,
     /// 練習の段の越え方（"easy"、"normal"、"strict"。同じ拍を 3・2・1 回落としたら「もう一度」）
@@ -148,6 +154,13 @@ pub struct Config {
     /// 音を出す機器（`None` なら OS の既定の機器で、既定が変わったらついていく）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_device: Option<AudioDevicePick>,
+    /// 遅れを合わせる画面で補正を決めた時刻（UNIX 秒）。補正のおすすめは、これより後のプレイだけから出す
+    /// （前の機材で遊んだ記録から、決めたばかりの補正を戻すようすすめないように）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibrated_at: Option<i64>,
+    /// 初めての案内を出す（初めて起動したときから、最後まで進むまで）
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub welcome: bool,
     /// 設定の表（[`crate::settings`]）の項目の値（config.toml の `[settings]`）。書いていないものは既定
     #[serde(skip_serializing_if = "Values::is_empty")]
     pub settings: Values,
@@ -233,6 +246,8 @@ impl Default for Config {
             drum_sounds: true,
             master_volume: crate::audio::DEFAULT_MASTER_VOLUME,
             level: 2,
+            select_sort: String::new(),
+            select_chart: String::new(),
             practice_style: LoopStyle::default().name().to_owned(),
             practice_rule: PassRule::default().name().to_owned(),
             practice_ladder: true,
@@ -271,6 +286,8 @@ impl Default for Config {
             import_offered: false,
             developer: false,
             drum_mix: BTreeMap::new(),
+            calibrated_at: None,
+            welcome: false,
             settings: Values::default(),
         }
     }
@@ -451,10 +468,11 @@ impl Config {
         }
     }
 
-    /// 設定のファイルが無いとき（初めての起動）。英語で始め、次に書くときに言語も残す
+    /// 設定のファイルが無いとき（初めての起動）。英語で始め、次に書くときに言語も残す。初めての案内を出す
     fn first_run() -> Self {
         Self {
             language: Lang::En.code().to_owned(),
+            welcome: true,
             ..Self::default()
         }
     }
@@ -495,7 +513,7 @@ impl Config {
     }
 
     /// 設定を入れたばかりの状態に戻したもの（設定の画面の「設定をすべて初めに戻す」）。
-    /// 曲のフォルダ、言語、パッドとキーの割り当て（MIDI の機器ごとの設定も）、選んでいた難易度、
+    /// 曲のフォルダ、言語、パッドとキーの割り当て（MIDI の機器ごとの設定も）、選んでいた曲と難易度、
     /// 基礎練習の進み具合と、アプリが覚えておくこと（前のバージョン、引き継ぎを勧めたか、開発者モード、ウィンドウの位置）は残す
     pub fn reset_settings(&self) -> Self {
         Self {
@@ -506,6 +524,8 @@ impl Config {
             midi_devices: self.midi_devices.clone(),
             keys: self.keys.clone(),
             level: self.level,
+            select_sort: self.select_sort.clone(),
+            select_chart: self.select_chart.clone(),
             drill: self.drill.clone(),
             drill_bpm: self.drill_bpm.clone(),
             drill_today_done: self.drill_today_done.clone(),
@@ -775,6 +795,22 @@ mod tests {
                 .unwrap()
                 .contains("language = \"ja\"")
         );
+    }
+
+    #[test]
+    fn the_guide_shows_until_it_is_finished_and_only_on_a_new_install() {
+        let mut first = Config::first_run();
+        assert!(first.welcome);
+        // 途中で閉じても、次の起動でまた出す
+        let text = toml::to_string_pretty(&first).unwrap();
+        assert!(toml::from_str::<Config>(&text).unwrap().welcome);
+        // 終えたら書かない。前から使っている人（項目が無い）にも出さない
+        first.welcome = false;
+        let text = toml::to_string_pretty(&first).unwrap();
+        assert!(!text.contains("welcome"));
+        assert!(!toml::from_str::<Config>(&text).unwrap().welcome);
+        // 設定を初めに戻しても、もう一度は出さない
+        assert!(!Config::first_run().reset_settings().welcome);
     }
 
     #[test]

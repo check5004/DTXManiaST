@@ -2841,6 +2841,22 @@ impl Play {
         self.judge.has_auto()
     }
 
+    /// 音符を 1 つでも自分で叩いた
+    fn touched(&self) -> bool {
+        self.note_hits
+            .iter()
+            .flatten()
+            .any(|h| h.offset_ms.is_some())
+    }
+
+    /// 練習か基礎練習を今やめたら、結果に出すものが無い（練習は最後まで叩いた周が、基礎練習は叩いた音符が無い）
+    pub fn nothing_to_show(&self) -> bool {
+        match &self.practice {
+            Some(p) => p.summaries(self.now_ms()).iter().all(|l| !l.completed),
+            None => !self.touched(),
+        }
+    }
+
     /// 叩いていた時間（ミリ秒）。曲の時刻 `end_ms` でやめたとして、始めから数える。
     /// 一時停止のあいだは曲の時刻が止まるので入らない。練習で叩かずに休んだ周も入れない。
     /// 全部自動のときと、音符を 1 つも叩かなかったときは None（練習した時間に数えない）
@@ -2848,12 +2864,7 @@ impl Play {
         if self.discarded {
             return None;
         }
-        let touched = self
-            .note_hits
-            .iter()
-            .flatten()
-            .any(|h| h.offset_ms.is_some());
-        if self.all_auto() || !touched {
+        if self.all_auto() || !self.touched() {
             return None;
         }
         let ms = match &self.practice {
@@ -3046,7 +3057,8 @@ impl Play {
         }
     }
 
-    /// 記録に残す形にする。何も叩かず何も過ぎていなければ None（すぐやめたときは残さない）。
+    /// 記録に残す形にする。音符を 1 つも叩いていなければ None（始めてすぐやめた、試しに流したなど。
+    /// 0 点の記録がランキングに並ばないように）。
     /// 音符をすべて自動で叩いたときと、早送りか巻き戻しをしたときも残さない（上流と同じ）
     pub fn session(&self) -> Option<Session> {
         // 待ちモードは点を付けない（どの音符もずれ 0 で取るので、苦手やくせの記録に入れない。叩いた時間は残す）
@@ -3055,6 +3067,7 @@ impl Play {
             || self.discarded
             || self.replay.is_some()
             || self.wait.is_some()
+            || !self.touched()
         {
             return None;
         }
@@ -3671,6 +3684,33 @@ mod tests {
             ..Rules::default()
         };
         assert!(!load_text("back-out-auto", text, &auto).before_first_note());
+    }
+
+    /// 音符を 1 つも叩いていない演奏は、最後まで流しても途中でやめても記録に残さない
+    #[test]
+    fn a_play_without_hits_is_not_recorded() {
+        let text = "#BPM 120\n#WAV01 sd.ogg\n#00112: 01010101\n";
+        let mut p = load_text("no-hits", text, &Rules::default());
+        let first = p.judge.notes()[0].ms;
+        p.advance_to(f64::INFINITY);
+        assert_eq!(p.judge.tally().miss, 4);
+        assert!(p.session().is_none());
+        // 1 つでも叩けば残す
+        let mut p = load_text("one-hit", text, &Rules::default());
+        let hit = Take {
+            ms: first + 5.0,
+            lane: DrumLane::SD,
+            kinds: KindSet::EMPTY,
+            velocity: 90,
+            articulation: None,
+            hh_pedal: None,
+            target: None,
+        };
+        p.advance_to(hit.ms);
+        p.strike(hit, None, false);
+        p.advance_to(f64::INFINITY);
+        assert_eq!((p.judge.tally().perfect, p.judge.tally().miss), (1, 3));
+        assert!(p.session().is_some());
     }
 
     #[test]
@@ -4427,8 +4467,9 @@ mod tests {
         // 記録ではテンポが違っても同じ譜面
         let faster = Play::load_drill(Run::new(run.drill, 120, 10), 0.0, false, &rules).unwrap();
         assert_eq!(faster.chart_hash, play.chart_hash);
-        // 何も叩いていなければ残さない
+        // 何も叩いていなければ残さず、結果に出すものも無い
         assert!(play.session().is_none());
+        assert!(play.nothing_to_show());
         // 最初の段（70）をミスなしで叩き、最後まで時間を進める
         let first: Vec<(f64, DrumLane)> = play
             .judge
@@ -4448,6 +4489,7 @@ mod tests {
         play.fallback_origin_us = host_us() - 120_000_000;
         play.update();
         assert!(play.finished());
+        assert!(!play.nothing_to_show());
         let o = play.drill_outcome().unwrap();
         assert_eq!(o.best_now(), Some(70));
         let session = play.session().unwrap();
@@ -4686,6 +4728,44 @@ mod tests {
         assert!(play.metronome());
         let p = play.practice.as_ref().unwrap();
         assert!(p.options.metronome && p.restart_options().metronome);
+    }
+
+    /// 1 周も叩き終えていない練習には、結果に出すものが無い（途中の周は結果に入らない）
+    #[test]
+    fn practice_has_something_to_show_after_one_loop() {
+        let text = "#BPM 120\n#00111: 01010101\n";
+        let path = std::env::temp_dir().join(format!("nxt-first-loop-{}.dtx", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let options = PracticeOptions {
+            section: engine::practice::Section::new(1, 1),
+            style: Default::default(),
+            rule: Default::default(),
+            speed: SpeedPlan::Fixed(100),
+            pitch: Default::default(),
+            metronome: false,
+            step_laps: 2,
+            time_box_s: None,
+            way: Default::default(),
+            part: Default::default(),
+            build: Default::default(),
+            hide: Default::default(),
+            stops: Default::default(),
+        };
+        let play = Play::load_practice(&path, 0.0, false, &Rules::default(), options);
+        std::fs::remove_file(&path).unwrap();
+        let mut play = play.unwrap();
+        play.audio = None;
+        assert!(play.nothing_to_show());
+        // 1 周目の途中
+        let first = play.judge.notes()[0].ms;
+        set_clock(&mut play, first);
+        play.update();
+        play.on_key(DrumLane::HH, host_us());
+        assert!(play.nothing_to_show());
+        // 1 小節（2000ms）を叩き終えた
+        set_clock(&mut play, first + 3000.0);
+        play.update();
+        assert!(!play.nothing_to_show());
     }
 
     #[test]

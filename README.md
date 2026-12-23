@@ -75,8 +75,9 @@ With DTX Web Editor, a free chart editor in your browser by the same author.
 
 1. **Install.** Download [DTXManiaST-Setup.exe](https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe) and run it. It installs for your Windows user only (no admin rights) and starts right away.
    The installer isn't code-signed yet, so Windows may say “Windows protected your PC”. Click **More info**, then **Run anyway**.
-2. **Add your songs.** On the title screen choose **Config** and add your song folder, or simply drop the folder onto the window. Any folder with DTX charts works. If you also play DTXManiaNX, you can add its `Songs` folder and play the same songs in both. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
-3. **Plug in and play.** Connect your electronic drum kit by USB-MIDI before starting. It is found automatically. No kit? Use the keyboard or a gamepad (beta).
+   The first time you start the game, a short guide takes you through the language, your e-drums, your songs and the timing, one screen at a time. You can skip any step, and open the guide again from **Config** → **General** → **Getting Started Guide**.
+2. **Add your songs.** Choose your song folder in the guide (or later in **Config** → **Songs**), or simply drop the folder onto the window. Any folder with DTX charts works. If you also play DTXManiaNX, you can add its `Songs` folder and play the same songs in both. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
+3. **Plug in and play.** Connect your electronic drum kit by USB-MIDI and hit any pad when the guide asks. The game finds the kit and maps the pads for that model. No kit? Use the keyboard or a gamepad (beta).
 
 <details>
 <summary><b>Controls</b></summary>
@@ -139,6 +140,7 @@ Your drum hits are timestamped the moment they arrive and compared with where th
 <p align="center"><img src="docs/readme/hit-error.svg" width="960" alt="A hit error bar: early on the left, late on the right, coloured bands for the judgement windows, a tick for each hit and a marker for the average of the last 20 hits."></p>
 
 - **Hit error bar.** While you play, a small bar under the score shows each hit as early or late. It never covers the lanes.
+- **Calibrate Timing.** Go to Config → Timing → Calibrate Timing and hit along with a click, then with a light, 16 times each. In about a minute you get the right offsets for your speakers, display and drums.
 - **Offsets.** One offset for your whole setup (for audio and MIDI latency), plus one per song for charts whose music is a little off.
 - **Suggested offset.** The result screen works out an offset from your recent plays. Hit FT twice and confirm with CY (or press <kbd>O</kbd>) to use it.
 - **Low Latency sound (Windows).** Config → Sound → Audio Output → Low Latency lets the game take over your speakers or headphones so hit sounds come out sooner. Other apps can't play sound while the game is open. You can also choose the Output Device, and if it's unplugged the game switches to another and comes back when it's reconnected.
@@ -235,6 +237,7 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
 - **Quick Settings** (<kbd>F2</kbd> or RD) has the settings you change most, the metronome, and **This Song's Records**: your practice time over the last four weeks and how far you've come on each song.
 - **Results** show your rank, judgements and timing, with a suggested offset. Page 2 shows your weak bars and phrases, one press away from practice.
 - **Replays.** The top-left of song select shows your five best scores for the chart, and plays marked ▶ can be watched again (click one, or press <kbd>V</kbd>). On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Pause a replay to see your timing on the notes and practice those bars from there.
+- **Discord.** Turn on Show Song on Discord (Config > General) and your Discord profile shows the song, difficulty and time left while you play. It's off by default, and scores are never shared.
 
 <table>
 <tr>
@@ -325,6 +328,8 @@ With [DTX Web Editor](https://dtxeditor.tates.app/), a free chart editor in your
 <summary><b>Something is wrong.</b></summary>
 
 Please open an [issue](https://github.com/check5004/DTXManiaST/issues). Attaching `dtxmaniast.log` from the folder above helps a lot.
+
+If the game quits because of an error, it asks whether you want to report it the next time you start. Choose **See the Report** and your browser opens a draft issue with the details filled in. Nothing is sent until you submit it yourself.
 </details>
 
 **The full guide** (every setting, practice rules and the files the app writes) is in Japanese: [docs/guide.ja.md](docs/guide.ja.md).

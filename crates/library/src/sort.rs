@@ -57,6 +57,26 @@ impl SortKind {
         Self::ALL[(self.index() as isize + delta).rem_euclid(n) as usize]
     }
 
+    /// 設定に残す名前
+    pub fn key(self) -> &'static str {
+        match self {
+            SortKind::Default => "default",
+            SortKind::Box => "box",
+            SortKind::Title => "title",
+            SortKind::Artist => "artist",
+            SortKind::Difficulty => "difficulty",
+            SortKind::Level => "level",
+            SortKind::Player => "player",
+            SortKind::AllSongs => "all_songs",
+            SortKind::Skill => "skill",
+        }
+    }
+
+    /// [`SortKind::key`] の逆
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.key() == key)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             SortKind::Default => "Default",

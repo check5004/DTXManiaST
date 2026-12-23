@@ -450,6 +450,17 @@ impl Skin {
         tex
     }
 
+    /// スキンの外の、アプリに入れた画像（`name` で見分けて、一度読んだら覚えておく）
+    pub fn tex_built_in(&self, name: &str, bytes: &[u8]) -> Option<Tex> {
+        let key = (format!("built-in/{name}"), false);
+        if let Some(t) = self.cache.borrow().get(&key) {
+            return t.clone();
+        }
+        let tex = decode_skin_image(name, bytes, false).map(|img| Tex::new(&self.ctx, name, img));
+        self.cache.borrow_mut().insert(key, tex.clone());
+        tex
+    }
+
     fn tex_with(&self, rel: &str, black_key: bool) -> Option<Tex> {
         let key = (rel.to_owned(), black_key);
         if let Some(t) = self.cache.borrow().get(&key) {

@@ -88,7 +88,7 @@ exe・窓・タスクバー・ショートカット・インストーラー（Se
 
 - `dtxmaniast.ico`: 16〜256 の 10 の大きさ。Windows の exe に埋め込み（`crates/app/build.rs`）、窓とタスクバーにも付けます（`crates/app/src/app_icon.rs`）。インストーラーは `.github/release/velopack.sh` の `--icon` で使います。
 - `dtxmaniast.png`: 同じ絵の 256×256。Windows 以外の窓のアイコンです。
-- 紹介サイトのタブのアイコン（`site/favicon.png`、64×64）も同じ絵です。
+- 紹介サイトのタブのアイコン（`site/favicon.png`、64×64）と、Discord のアクティビティに出す絵（`site/icon.png`、256×256。Discord が紹介サイトから読みます）も同じ絵です。
 
 ## 出どころ
 

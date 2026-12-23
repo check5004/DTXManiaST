@@ -1227,13 +1227,28 @@ impl DrillMenu {
                     260.0,
                 );
             }
+            // 叩いたことはある（右の回数と重ならないよう、ベストがあるときの説明と同じ所に書く）
+            None if rec.is_some_and(|r| r.runs > 0) => {
+                ui::text(
+                    c,
+                    g,
+                    t("No clean step yet", "ミスなしで叩けた段はまだありません"),
+                    x + 20.0,
+                    by + 28.0,
+                    &plain(12.0, ui::MUTED),
+                    260.0,
+                );
+            }
             None => {
-                let text = if rec.is_some_and(|r| r.runs > 0) {
-                    t("No clean step yet", "ミスなしで叩けた段はまだありません")
-                } else {
-                    t("Not played yet", "まだ叩いていません")
-                };
-                ui::text(c, g, text, x + 100.0, by, &plain(15.0, ui::MUTED), 300.0);
+                ui::text(
+                    c,
+                    g,
+                    t("Not played yet", "まだ叩いていません"),
+                    x + 100.0,
+                    by,
+                    &plain(15.0, ui::MUTED),
+                    300.0,
+                );
             }
         }
         if let Some(r) = rec.filter(|r| r.runs > 0) {

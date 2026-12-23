@@ -150,6 +150,10 @@ pub const MONITOR: &str = "monitor";
 pub const AUTO_SAVE_RESULT: &str = "auto_save_result";
 /// 小さな更新（版の最後の数だけが上がるもの）も知らせる（[`crate::update`]）
 pub const SMALL_UPDATES: &str = "small_updates";
+/// Discord に遊んでいる曲を出す（[`crate::discord`]）
+pub const DISCORD: &str = "discord";
+/// エラーで終了したら、次に起動したときに報告するかを聞く（[`crate::crash`]）
+pub const CRASH_ASK: &str = "crash_ask";
 
 /// ゲージの減り方（MISS の減りにかける数を選ぶ）
 pub const DAMAGE_LEVEL: &str = "damage_level";
@@ -160,7 +164,7 @@ pub const HAZARD: &str = "hazard";
 /// 空打ちをミスにする
 pub const TIGHT: &str = "tight";
 
-/// 判定の幅（PERFECT・GREAT・GOOD・POOR）のキー。ペダル以外とペダル
+/// 判定の幅（PERFECT・GREAT・GOOD・OK）のキー。ペダル以外とペダル
 pub const HIT_KEYS: [&str; 4] = ["hit_perfect", "hit_great", "hit_good", "hit_poor"];
 pub const PEDAL_HIT_KEYS: [&str; 4] = [
     "pedal_hit_perfect",
@@ -895,12 +899,12 @@ const fn hit_window(key: &'static str, section: Tr, name: Tr, default: i64, desc
 }
 
 const HIT_DESC: Tr = tr(
-    "A hit within this many ms before or after a note gets this judgment (defaults: PERFECT 34, GREAT 67, GOOD 84, POOR 117).\nHits outside the POOR window are stray hits. Keep the windows widening from PERFECT to POOR; if one is set wider than the next, the next is widened to match.",
-    "音符の時刻から前後この幅までに叩くと、この判定になります（既定は PERFECT 34、GREAT 67、GOOD 84、POOR 117）。\nPOOR の幅より外は空打ちです。PERFECT から POOR の順に広くしてください。前の判定の幅が後の判定より広いときは、後の判定もそこまで広げて使います。",
+    "A hit within this many ms before or after a note gets this judgment (defaults: PERFECT 34, GREAT 67, GOOD 84, OK 117).\nHits outside the OK window are stray hits. Keep the windows widening from PERFECT to OK; if one is set wider than the next, the next is widened to match.",
+    "音符の時刻から前後この幅までに叩くと、この判定になります（既定は PERFECT 34、GREAT 67、GOOD 84、OK 117）。\nOK の幅より外は空打ちです。PERFECT から OK の順に広くしてください。前の判定の幅が後の判定より広いときは、後の判定もそこまで広げて使います。",
 );
 const PEDAL_HIT_DESC: Tr = tr(
-    "Judgment windows for the bass drum, left pedal and left bass drum only (defaults match the other lanes: PERFECT 34, GREAT 67, GOOD 84, POOR 117).\nAs with the other lanes, if one window is set wider than the next, the next is widened to match.",
-    "バスドラム・左ペダル・左バスドラムだけの判定の幅です（既定はほかのレーンと同じ PERFECT 34、GREAT 67、GOOD 84、POOR 117）。\nほかのレーンと同じく、前の判定の幅が後の判定より広いときは、後の判定もそこまで広げて使います。",
+    "Judgment windows for the bass drum, left pedal and left bass drum only (defaults match the other lanes: PERFECT 34, GREAT 67, GOOD 84, OK 117).\nAs with the other lanes, if one window is set wider than the next, the next is widened to match.",
+    "バスドラム・左ペダル・左バスドラムだけの判定の幅です（既定はほかのレーンと同じ PERFECT 34、GREAT 67、GOOD 84、OK 117）。\nほかのレーンと同じく、前の判定の幅が後の判定より広いときは、後の判定もそこまで広げて使います。",
 );
 
 /// オートのまとめての切り替え
@@ -993,8 +997,8 @@ pub const ALL: &[Def] = &[
             zero: Some(tr("OFF", "OFF")),
         },
         desc: tr(
-            "Once your POORs and MISSes reach this count, the gauge runs out and you get STAGE FAILED (when Fail on Empty Gauge is ON).\nThe gauge starts full and drops by the same amount on every miss. OFF uses the normal gauge.",
-            "POOR と MISS がこの回数になると、ゲージが尽きて STAGE FAILED になります（「ゲージ切れで中断」が ON のとき）。\nゲージは満タンから始まり、ミスのたびに同じだけ減ります。OFF ならふつうのゲージです。",
+            "Once your OKs and MISSes reach this count, the gauge runs out and you get STAGE FAILED (when Fail on Empty Gauge is ON).\nThe gauge starts full and drops by the same amount on every miss. OFF uses the normal gauge.",
+            "OK と MISS がこの回数になると、ゲージが尽きて STAGE FAILED になります（「ゲージ切れで中断」が ON のとき）。\nゲージは満タンから始まり、ミスのたびに同じだけ減ります。OFF ならふつうのゲージです。",
         ),
         in_play: false,
     },
@@ -1924,7 +1928,7 @@ pub const ALL: &[Def] = &[
     hit_window(
         HIT_KEYS[3],
         tr("Judgment Windows", "判定の幅"),
-        tr("POOR Window", "POOR の幅"),
+        tr("OK Window", "OK の幅"),
         117,
         HIT_DESC,
     ),
@@ -1952,7 +1956,7 @@ pub const ALL: &[Def] = &[
     hit_window(
         PEDAL_HIT_KEYS[3],
         tr("Judgment Windows (Pedals)", "判定の幅（ペダル）"),
-        tr("POOR Window", "POOR の幅"),
+        tr("OK Window", "OK の幅"),
         117,
         PEDAL_HIT_DESC,
     ),
@@ -1965,6 +1969,31 @@ pub const ALL: &[Def] = &[
         desc: tr(
             "When ON, you're also told about small updates that only change the last number (like 0.15.3 → 0.15.4). With Automatic, they're downloaded.\nWhen OFF, only bigger ones (like 0.15 → 0.16).\nCheck for Updates always includes small updates.",
             "ON にすると、最後の数だけが上がる小さなアップデート（0.15.3 → 0.15.4 など）も知らせます（「自動」ならダウンロードします）。\nOFF なら、1 つ目か 2 つ目の数が上がる大きなアップデート（0.15 → 0.16 など）だけを知らせます。\n「アップデートを確認」では、いつも小さなものも探します。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: DISCORD,
+        group: Group::App,
+        section: tr("Discord", "Discord"),
+        name: tr("Show Song on Discord", "Discord に遊んでいる曲を出す"),
+        kind: Kind::Toggle { default: false },
+        desc: tr(
+            "When ON, your Discord profile shows the song and difficulty you're playing and the time left. Scores and records are never shared.\nIt works while the Discord app is open on this PC (not Discord in a browser).",
+            "ON にすると、Discord のプロフィールやフレンドの一覧に、遊んでいる曲名と難易度、残り時間が出ます。スコアや記録は出しません。\nこの PC で Discord のアプリを開いているときに出ます（ブラウザの Discord では出ません）。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: CRASH_ASK,
+        group: Group::App,
+        // Discord の見出しの下に入らないように、間を空けて置く
+        section: tr(" ", " "),
+        name: tr("Ask to Report Errors", "エラーで終了したら報告するか聞く"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "If the game quits because of an error, it asks on the next start whether you want to report it to the developer.\nNothing is sent on its own. You read the report on GitHub and submit it yourself.",
+            "エラーで終了したとき、次に起動したときに、開発者に知らせるかどうかを聞きます。\n勝手に送ることはありません。GitHub の画面で内容を確かめて、自分で送ります。",
         ),
         in_play: false,
     },

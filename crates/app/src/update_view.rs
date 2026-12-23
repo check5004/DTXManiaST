@@ -149,27 +149,43 @@ pub fn applying(c: &Canvas, g: &mut Gfx, from: &str, to: &str, since: Instant) {
     }
 }
 
-/// 更新して起動し直したときの知らせ（左下、操作の案内の帯の上）。`previous` は前の版（分からなければ空）
-pub fn updated(c: &Canvas, g: &mut Gfx, current: &str, previous: &str, alpha: f32) {
+/// 左下の知らせの左と、右の端の上限（タイトルの「更新」の行にかからない）
+const NOTICE_X: f32 = 16.0;
+const NOTICE_RIGHT: f32 = 455.0;
+/// 知らせどうしの間
+const NOTICE_GAP: f32 = 8.0;
+/// 左下の知らせの下の端（操作の案内の帯の上）
+pub const NOTICE_BOTTOM: f32 = ui::LEGEND_Y - 12.0;
+
+/// 更新して起動し直したときの知らせ（左下）。`previous` は前の版（分からなければ空）。
+/// `bottom` を下の端にして描き、その上に次の知らせを置くときの下の端を返す
+pub fn updated(
+    c: &Canvas,
+    g: &mut Gfx,
+    current: &str,
+    previous: &str,
+    alpha: f32,
+    bottom: f32,
+) -> f32 {
     let current = version::label(current);
     let main = tf!("Updated to v{current}", "v{current} になりました");
     let previous = version::label(previous);
     let sub =
         (!previous.is_empty()).then(|| tf!("from v{previous}", "前のバージョンは v{previous}"));
-    notice(c, g, &main, sub.as_deref(), OK, alpha, 0);
+    notice(c, g, &main, sub.as_deref(), OK, alpha, bottom)
 }
 
-/// ほかの DTXMania を見つけたときの知らせ（「更新しました」の知らせがあれば、その上）
-pub fn found(c: &Canvas, g: &mut Gfx, title: &str, above: bool) {
+/// ほかの DTXMania を見つけたときの知らせ（[`updated`] と同じく積む）
+pub fn found(c: &Canvas, g: &mut Gfx, title: &str, bottom: f32) -> f32 {
     let main = tf!("Found {title}", "{title} が見つかりました");
     let sub = t(
         "Import its pad mapping and settings from Settings > General",
         "パッドの割り当てや設定は、設定の「全般」から引き継げます",
     );
-    notice(c, g, &main, Some(sub), ACCENT, 1.0, usize::from(above));
+    notice(c, g, &main, Some(sub), ACCENT, 1.0, bottom)
 }
 
-/// 左下の知らせ 1 つ（`row` は下から何段目か）
+/// 左下の知らせ 1 つ。1 行に収まらなければ、添える文を 2 行目に置く
 fn notice(
     c: &Canvas,
     g: &mut Gfx,
@@ -177,18 +193,24 @@ fn notice(
     sub: Option<&str>,
     bar: Color32,
     alpha: f32,
-    row: usize,
-) {
+    bottom: f32,
+) -> f32 {
     if alpha <= 0.0 {
-        return;
+        return bottom;
     }
     let a = |col: Color32| col.gamma_multiply(alpha);
     let main_style = ui::bold(17.0, Color32::WHITE);
     let sub_style = ui::plain(14.0, SUB);
     let mw = ui::text_width(g, main, &main_style);
-    let sw = sub.map_or(0.0, |s| 10.0 + ui::text_width(g, s, &sub_style));
-    let (w, h) = (18.0 + mw + sw + 14.0, 38.0);
-    let (x, y) = (16.0, ui::LEGEND_Y - 12.0 - h - row as f32 * (h + 8.0));
+    let sw = sub.map_or(0.0, |s| ui::text_width(g, s, &sub_style));
+    let (pad, gap) = (18.0 + 14.0, if sub.is_some() { 10.0 } else { 0.0 });
+    let one_line = NOTICE_X + pad + mw + gap + sw <= NOTICE_RIGHT;
+    let (w, h) = if one_line {
+        (pad + mw + gap + sw, 38.0)
+    } else {
+        ((pad + mw.max(sw)).min(NOTICE_RIGHT - NOTICE_X), 60.0)
+    };
+    let (x, y) = (NOTICE_X, bottom - h);
     ui::round_fill(c, x, y, w, h, 4.0, a(CHIP_BG));
     ui::round_frame(c, x, y, w, h, 4.0, 1.0, a(CHIP_LINE));
     c.fill(x, y, 4.0, h, a(bar));
@@ -198,6 +220,17 @@ fn notice(
     if let Some(s) = sub
         && let Some(t) = g.texts.get(s, &sub_style)
     {
-        t.draw(c, x + 18.0 + mw + 10.0, y + 11.0, 1.0, alpha);
+        let (sx, sy) = if one_line {
+            (x + 18.0 + mw + gap, y + 11.0)
+        } else {
+            (x + 18.0, y + 33.0)
+        };
+        t.draw(c, sx, sy, fit(sw, w - pad), alpha);
     }
+    y - NOTICE_GAP
+}
+
+/// 幅 `w` の文字を `max` に収める倍率
+fn fit(w: f32, max: f32) -> f32 {
+    if w > max { max / w } else { 1.0 }
 }

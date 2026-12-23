@@ -11,7 +11,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use i18n::tf;
+use i18n::{t, tf};
 
 use crate::config::Config;
 
@@ -19,6 +19,10 @@ use crate::config::Config;
 pub const LOG_FILE: &str = "dtxmaniast.log";
 /// 前回のログのファイルの名前
 pub const PREV_LOG_FILE: &str = "dtxmaniast.prev.log";
+
+/// 書くログの細かさ（環境変数 `RUST_LOG` で変えられる）。音のファイルを読むクレートは、1 つ読むたびに
+/// 何行も書いて肝心の行が埋もれるので、警告からにする
+const FILTER: &str = "info,symphonia=warn";
 
 /// 主のスレッドで起きた panic の中身（落ちたことを知らせるダイアログに出す）
 static MAIN_PANIC: Mutex<Option<String>> = Mutex::new(None);
@@ -33,7 +37,7 @@ pub fn init() -> Option<PathBuf> {
         None => (None, None),
     };
     let written = file.is_some();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(FILTER))
         .target(env_logger::Target::Pipe(Box::new(Tee { file })))
         .init();
     install_panic_hook();
@@ -97,6 +101,8 @@ fn install_panic_hook() {
         let name = thread.name().unwrap_or("<unnamed>");
         let backtrace = std::backtrace::Backtrace::force_capture();
         log::error!("thread '{name}' {info}\n{backtrace}");
+        // 次に起動したとき、知らせるかを聞けるように
+        crate::crash::note_panic(name, info, &backtrace.to_string());
         if name == "main"
             && let Ok(mut p) = MAIN_PANIC.lock()
         {
@@ -116,20 +122,28 @@ pub fn tell_user(error: &str, log: Option<&Path>) {
     if !cfg!(all(windows, not(debug_assertions))) {
         return;
     }
+    // 次に起動したとき、報告するかを聞くか（設定で OFF にできる）
+    let asks = Config::load().settings.flag(crate::settings::CRASH_ASK);
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title("DTXManiaST")
-        .set_description(message(error, log))
+        .set_description(message(error, log, asks))
         .set_buttons(rfd::MessageButtons::Ok)
         .show();
 }
 
 /// ダイアログの文
-fn message(error: &str, log: Option<&Path>) -> String {
+fn message(error: &str, log: Option<&Path>, asks: bool) -> String {
     let mut text = tf!(
         "The game quit because of an error.\n\n{error}",
         "エラーで終了しました。\n\n{error}"
     );
+    if asks {
+        text.push_str(t(
+            "\n\nThe next time you start the game, it asks whether you want to report this.",
+            "\n\n次に起動したとき、開発者に知らせるかどうかを聞きます。",
+        ));
+    }
     if let Some(p) = log {
         text.push_str(&tf!(
             "\n\nSee the log for details. If you report this bug, please attach this file.\n{}",
@@ -205,12 +219,14 @@ mod tests {
     #[test]
     fn message_names_the_log() {
         let log = Path::new("C:/Users/a/AppData/Roaming/DTXManiaST/dtxmaniast.log");
-        let text = message("cannot start the GPU", Some(log));
+        let text = message("cannot start the GPU", Some(log), true);
         assert!(text.contains("cannot start the GPU"));
         assert!(text.contains(&log.display().to_string()));
         for lang in i18n::Lang::ALL {
             let _l = i18n::scoped(lang);
-            assert!(!message("x", None).contains(&log.display().to_string()));
+            assert!(!message("x", None, true).contains(&log.display().to_string()));
+            // 聞かない設定なら、聞くとは書かない
+            assert!(message("x", None, true).len() > message("x", None, false).len());
         }
     }
 }

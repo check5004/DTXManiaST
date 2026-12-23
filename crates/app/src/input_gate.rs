@@ -14,7 +14,8 @@ pub const RESULT_SETTLE: Duration = Duration::from_millis(1000);
 pub const KEEP_QUIET: Duration = Duration::from_millis(400);
 
 /// 今の場面。`screen` は画面の種類、`menu` は選曲に重ねる練習メニュー、`quick` は簡易設定・一時停止の板、
-/// `confirm` は「もう一度遊びますか？」などの確かめ（`pad_guard`）、`check` は設定の「叩いて確かめる」
+/// `confirm` は「もう一度遊びますか？」などの確かめ（`pad_guard`）、`check` は設定の「叩いて確かめる」、
+/// `step` は初めての案内の区切り
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scene<K> {
     pub screen: K,
@@ -25,6 +26,8 @@ pub struct Scene<K> {
     pub result: bool,
     /// 機種の表のとおりか叩いて確かめている（終わって結果の一覧を開いた直後に、叩いた続きで「結果を送る」を決めない）
     pub check: bool,
+    /// 同じ画面の中の区切り（初めての案内の、段と、叩いて見つけた機器）
+    pub step: usize,
 }
 
 #[derive(Debug)]
@@ -94,6 +97,7 @@ mod tests {
             confirm: false,
             result: false,
             check: false,
+            step: 0,
         }
     }
 

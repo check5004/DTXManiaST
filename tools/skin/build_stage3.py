@@ -543,7 +543,7 @@ text_on(sk, (12, 386), "SKILL", SPRAY, 24, LIME, stroke=3, anchor="lm", shadow=(
 sp_img.alpha_composite(sk)
 save(sp_img, "7_SkillPanel.png")
 
-# ---- 難易度の札 7_Difficulty.png（60×720 に 60 角が 12。今は 1 つめの DTX だけを使う）
+# ---- 難易度の札 7_Difficulty.png（60×720 に 60 角が 12。譜面の難易度の名前で段を選ぶ。play_view.rs の DIFFICULTY_ROWS と同じ順）
 DIFF7 = ["DTX", "DTX", "NOVICE", "REGULAR", "EXPERT", "MASTER", "BASIC", "ADVANCED", "EXTREME", "RAW", "RWS", "REAL"]
 sheet = Image.new("RGBA", (60, 720), (0, 0, 0, 0))
 for i, name in enumerate(DIFF7):
@@ -894,7 +894,7 @@ save(pp, "8_progress_bar_panel.png")
 # =====================================================================
 # 読み込みの画面
 # =====================================================================
-# ---- 難易度の帯 6_Difficulty.png（262×600 に 262×50 が 12 段。今は 1 段目の DTXMANIA だけを使う）
+# ---- 難易度の帯 6_Difficulty.png（262×600 に 262×50 が 12 段。譜面の難易度の名前で段を選ぶ。play_view.rs の DIFFICULTY_ROWS と同じ順）
 DIFF6 = ["DTXMANIA", "DTXMANIA", "NOVICE", "REGULAR", "EXPERT", "MASTER", "BASIC", "ADVANCED", "EXTREME", "RAW", "RWS", "REAL"]
 sheet = Image.new("RGBA", (262, 600), (0, 0, 0, 0))
 for i, name in enumerate(DIFF6):

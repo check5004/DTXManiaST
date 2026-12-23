@@ -28,9 +28,11 @@ mod choke_pick;
 mod choke_review;
 mod config;
 mod config_view;
+mod crash;
 mod credits;
 mod dev_report;
 mod dev_view;
+mod discord;
 mod drill;
 mod drill_hud;
 mod drill_menu;
@@ -98,6 +100,7 @@ mod song_level;
 mod songs;
 mod sound_kinds;
 mod stretch;
+mod sync_view;
 mod takeover;
 mod tempo_hud;
 mod text;
@@ -109,6 +112,7 @@ mod ui;
 mod update;
 mod update_view;
 mod version;
+mod welcome;
 mod window_mode;
 mod xa;
 
@@ -120,10 +124,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use dtx::DrumLane;
-use engine::input::{InputEvent, MidiMessage, MidiProfile, Normalizer, PedalHold};
+use engine::input::{InputEvent, MidiMessage, MidiProfile, Normalizer, PedalHold, Target};
 use engine::stroke::SnareRule;
 use i18n::{t, tf};
 use inputs::MidiMonitor;
+use library::SortKind;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -161,6 +166,7 @@ use crate::songs::SongList;
 use crate::time::host_us;
 use crate::title_view::{Ending, TitleItem, TitleView};
 use crate::update_view::Corner;
+use crate::welcome::WelcomeView;
 use crate::window_mode::MonitorPick;
 
 struct Gpu {
@@ -475,6 +481,19 @@ enum Screen {
     Records(Box<RecordsView>),
     /// 開発者メニュー。`true` なら設定へ戻ったあと、出たら選曲へ
     Dev(Box<dev_view::DevView>, bool),
+    /// 遅れを合わせる画面。`true` なら設定へ戻ったあと、出たら選曲へ
+    Sync(Box<sync_view::SyncView>, bool),
+    /// 初めての案内と、開いた所
+    Welcome(Box<WelcomeView>, GuideFrom),
+}
+
+/// 初めての案内を開いた所
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuideFrom {
+    /// 初めて起動したとき（終えたらタイトルへ）
+    Start,
+    /// 設定の「全般」（終えたらそこへ戻る。`true` なら、設定を出たら選曲へ）
+    Config(bool),
 }
 
 /// パッドでは 2 回叩いて確かめてから動く操作（`pad_guard`）。キーボードの近道はすぐ動く
@@ -531,6 +550,14 @@ struct App {
     egui_state: Option<egui_winit::State>,
     midi: Option<MidiIn>,
     screen: Screen,
+    /// 初めての案内の途中でほかの画面（遅れを合わせる、引き継ぎ）を開いているあいだの、案内
+    guide: Option<(Box<WelcomeView>, GuideFrom)>,
+    /// 案内の行をマウスで押した（描き終えてから決定する）
+    guide_clicked: bool,
+    /// 前回エラーで終わっていて、知らせるかをまだ聞いていない（タイトルに板を出して聞く）
+    crash: Option<(crash::Crash, crash::CrashView)>,
+    /// その板の行をマウスで押した（描き終えてから答える）
+    crash_clicked: bool,
     songs: SongList,
     config: Config,
     /// プレイの記録
@@ -682,6 +709,10 @@ struct App {
     model_check: Option<model_check::Check>,
     /// 設定の「バージョン」を続けて決定した回数（7 回で開発者モード）
     dev_taps: dev_report::Taps,
+    /// Discord に遊んでいる曲を出す（設定で ON のときだけ）
+    discord: discord::Discord,
+    /// 最後に Discord に出すことを調べた時刻
+    discord_at: Instant,
 }
 
 /// 窓に当てる設定
@@ -742,6 +773,14 @@ const ADD_TOAST_FOR: Duration = Duration::from_secs(5);
 /// 譜面の音を切っているときに、演奏の始めに知らせを出しておく時間
 const HIT_SOUND_NOTICE_FOR: Duration = Duration::from_secs(4);
 
+/// 遊んでいるあいだ、マウスをこれだけ（秒）動かさなければ矢印を隠す
+const POINTER_HIDE_S: f32 = 2.0;
+
+/// 詳しい結果を 1 回で動かす量（見えている高さに対する割合）。パッド、矢印キー、PageUp と PageDown
+const SCROLL_HIT: f32 = 0.4;
+const SCROLL_KEY: f32 = 0.12;
+const SCROLL_PAGE: f32 = 0.85;
+
 /// 演奏中に譜面の音（叩いた音）を切り替えるキー。キーボードで叩くキー（A〜L、Q、Z）から離しておく
 /// （前の M は J・K のすぐ下で、叩くつもりで押すと気づかないうちに切れてしまう）
 const HIT_SOUND_KEY: KeyCode = KeyCode::F2;
@@ -797,9 +836,22 @@ enum AfterClose {
     Records(Option<PathBuf>),
     /// 開発者メニューへ。`true` なら設定を選曲から開いていた
     Dev(bool),
-    /// 開発者メニューから設定の「アプリ」へ戻る
-    DevBack(bool),
+    /// 設定の「全般」の、この項目の行へ戻る（開発者メニュー、初めての案内から。`true` なら、設定を出たら選曲へ）
+    AppRow(bool, ItemId),
+    /// 遅れを合わせる画面へ。`true` なら設定を選曲から開いていた
+    Sync(bool),
+    /// 遅れを合わせる画面から設定の「タイミング」へ戻る（案内から開いていれば案内へ）。`Some` なら、その補正にする
+    SyncBack(bool, Option<engine::tap::Offsets>),
+    /// 初めての案内を開く
+    Guide(GuideFrom),
+    /// 案内の途中で開いた画面から、案内へ戻る
+    GuideBack,
+    /// 案内の途中で、他の DTXMania から引き継ぐ画面を開く
+    GuideImport,
 }
+
+/// Discord に出すことを調べる間（変わっていなければ送らない）
+const DISCORD_EVERY: Duration = Duration::from_millis(500);
 
 /// 選曲のランキングに読む記録の数
 const RANKING_LIMIT: usize = 50;
@@ -844,11 +896,25 @@ const APPLY_SHOW: Duration = Duration::from_millis(1500);
 
 /// MIDI の機器がつながったか外れたかを調べる間
 const PORT_CHECK_EVERY: Duration = Duration::from_secs(2);
+/// 初めての案内を終えたとき・戻ったときの知らせを出しておく時間（シャッターが開くまでを含む）
+const GUIDE_TOAST_FOR: Duration = Duration::from_secs(6);
+/// 前回のエラーの板に答えたあとの知らせを出しておく時間
+const CRASH_TOAST_FOR: Duration = Duration::from_secs(6);
 /// 今日のメニューの曲を選ぶのに見る、最近遊んだ曲の数
 const TODAY_SONG_CANDIDATES: usize = 4;
 
 /// 設定の画面にいるあいだ、モニターがつながったか外れたかを調べる間
 const MONITOR_CHECK_EVERY: Duration = Duration::from_secs(2);
+
+/// 届いた MIDI の最初のノートオン（ポートとノート番号）
+fn first_note(received: &[(midi::RawMidi, Vec<MidiMessage>)]) -> Option<(usize, u8)> {
+    received.iter().find_map(|(raw, msgs)| {
+        msgs.iter().find_map(|m| match *m {
+            MidiMessage::NoteOn { note, .. } => Some((raw.port, note)),
+            _ => None,
+        })
+    })
+}
 
 /// 設定の音量（全体と、ミキサーの系統ごと）を出力に渡す。鳴っている音にもすぐ効く
 fn apply_volumes(config: &Config) {
@@ -894,7 +960,11 @@ impl App {
                 pending = Some(p);
             }
         }
-        let mut songs = SongList::new(config.level);
+        let mut songs = SongList::new(
+            config.level,
+            SortKind::from_key(&config.select_sort).unwrap_or_default(),
+            Some(PathBuf::from(&config.select_chart)).filter(|p| !p.as_os_str().is_empty()),
+        );
         if !config.song_dirs.is_empty() {
             songs.rescan(config.song_dirs.clone());
         }
@@ -921,13 +991,30 @@ impl App {
             config.save_unless_broken();
             title.set_updated(version::CURRENT, previous);
         }
+        // 前回エラーで終わっていたら、タイトルで知らせるかを聞く
+        let crash = if config.settings.flag(settings::CRASH_ASK) {
+            crash::last().map(|c| (c, crash::CrashView::default()))
+        } else {
+            crash::forget_last();
+            None
+        };
+        // 初めて起動したら、案内から（譜面を開いて起動したときは、先にその曲を。案内は次の起動で出す）
+        let screen = if config.welcome && pending.is_none() {
+            Screen::Welcome(Box::new(WelcomeView::new(false)), GuideFrom::Start)
+        } else {
+            Screen::Title
+        };
         Self {
             window: None,
             gpu: None,
             egui_ctx,
             egui_state: None,
             midi,
-            screen: Screen::Title,
+            screen,
+            guide: None,
+            guide_clicked: false,
+            crash,
+            crash_clicked: false,
             songs,
             config,
             history,
@@ -1007,6 +1094,8 @@ impl App {
             import: takeover::Import::start(),
             model_check: None,
             dev_taps: dev_report::Taps::default(),
+            discord: discord::Discord::new(),
+            discord_at: Instant::now(),
         }
     }
 
@@ -1190,6 +1279,7 @@ impl App {
 
     /// タイトルへ（白からのフェードから）
     fn go_to_title(&mut self) {
+        self.remember_place();
         self.message = None;
         self.screen = Screen::Title;
         self.title.enter();
@@ -1306,16 +1396,23 @@ impl App {
             self.songs.rescan(self.config.song_dirs.clone());
         }
         self.import.backup = takeover::backup_time();
-        let cursor = self.app_row(ItemId::ImportUndo);
-        if let Screen::Config(view, _) = &mut self.screen {
-            view.back_to_category(cursor);
-        }
-        self.config_toast(tf!(
+        let text = tf!(
             "Imported {} items from {}",
             "{1} から {0} 項目を引き継ぎました",
             applied.count,
             plan.product
-        ));
+        );
+        // 初めての案内から開いていたら、案内に戻って知らせる
+        if self.guide.is_some() {
+            self.toast_for(text, GUIDE_TOAST_FOR);
+            self.close_then(AfterClose::GuideBack, Duration::ZERO);
+            return;
+        }
+        let cursor = self.app_row(ItemId::ImportUndo);
+        if let Screen::Config(view, _) = &mut self.screen {
+            view.back_to_category(cursor);
+        }
+        self.config_toast(text);
     }
 
     /// 引き継ぐ前の設定に戻す
@@ -1521,15 +1618,29 @@ impl App {
             AfterClose::LeaveReplay => self.leave_replay(),
             AfterClose::Records(focus) => self.open_records(focus.as_deref()),
             AfterClose::Dev(from_select) => self.open_dev(from_select),
-            AfterClose::DevBack(from_select) => {
+            AfterClose::AppRow(from_select, id) => {
                 self.open_config(from_select);
-                let cursor = self.app_row(ItemId::DevMenu);
+                let cursor = self.app_row(id);
                 let mut view = ConfigView::starting_at(
                     config_view::Cat::App,
                     cursor,
                     config_view::Page::Cat(config_view::Cat::App),
                 );
                 view.back_to_category(cursor);
+                if let Screen::Config(v, _) = &mut self.screen {
+                    **v = view;
+                }
+            }
+            AfterClose::Sync(from_select) => self.open_sync(from_select),
+            AfterClose::SyncBack(from_select, offsets) => self.leave_sync(from_select, offsets),
+            AfterClose::Guide(from) => self.open_guide(from),
+            AfterClose::GuideBack => self.resume_guide(),
+            AfterClose::GuideImport => {
+                self.keep_guide();
+                self.open_config(false);
+                let cursor = self.app_row(ItemId::Import);
+                let view =
+                    ConfigView::single(config_view::Cat::App, cursor, config_view::Page::Import);
                 if let Screen::Config(v, _) = &mut self.screen {
                     **v = view;
                 }
@@ -1553,6 +1664,322 @@ impl App {
         let view = dev_view::DevView::new(self.dev_environment(), ports, Config::dir());
         self.screen = Screen::Dev(Box::new(view), from_select);
         self.shutter.open(CONFIG_OPEN_DELAY);
+    }
+
+    /// 初めての案内を開く
+    fn open_guide(&mut self, from: GuideFrom) {
+        self.sfx.stop_title();
+        self.sfx.preview(None);
+        let view = WelcomeView::new(from != GuideFrom::Start);
+        self.screen = Screen::Welcome(Box::new(view), from);
+        self.shutter.open(CONFIG_OPEN_DELAY);
+    }
+
+    /// 案内からほかの画面へ移るとき、戻ってくるまで案内を取っておく
+    fn keep_guide(&mut self) {
+        if matches!(self.screen, Screen::Welcome(..))
+            && let Screen::Welcome(view, from) = std::mem::replace(&mut self.screen, Screen::Title)
+        {
+            self.guide = Some((view, from));
+        }
+    }
+
+    /// 案内の途中で開いた画面（遅れを合わせる、引き継ぎ）から、案内へ戻る
+    fn resume_guide(&mut self) {
+        let Some((mut view, from)) = self.guide.take() else {
+            return self.go_to_title();
+        };
+        view.refreshed();
+        self.screen = Screen::Welcome(view, from);
+        self.shutter.open(CONFIG_OPEN_DELAY);
+    }
+
+    /// 案内に出す、今のようす
+    fn guide_info(&self) -> welcome::Info {
+        let ports = self.ports();
+        let devices = ports
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let device = inputs::device(&self.config, ports, i);
+                let preset = inputs::preset_for(device, &p.name);
+                welcome::Device {
+                    name: midi::base_name(&p.name).to_owned(),
+                    model: preset.label(),
+                    known: preset.model().is_some(),
+                    beta: preset.beta(),
+                    custom: !device
+                        .map_or(&self.config.pad_notes, |d| &d.notes)
+                        .is_empty(),
+                    open: p.error.is_none(),
+                }
+            })
+            .collect();
+        let mut keys: Vec<(DrumLane, String)> = Vec::new();
+        for (code, lane) in &self.keys {
+            let key = inputs::key_label(*code);
+            match keys.iter_mut().find(|(l, _)| l == lane) {
+                Some((_, names)) => {
+                    names.push(' ');
+                    names.push_str(&key);
+                }
+                None => keys.push((*lane, key)),
+            }
+        }
+        // 一度引き継いだら、もうすすめない
+        let import = match &self.import.backup {
+            None => self.import.sources().first().map(nx::Source::title),
+            Some(_) => None,
+        };
+        welcome::Info {
+            devices,
+            keys,
+            songs: self.songs.library.songs,
+            scanning: self.songs.scanning().map(|p| p.songs),
+            folders: self
+                .config
+                .song_dirs
+                .iter()
+                .map(|d| d.display().to_string())
+                .collect(),
+            import,
+            offsets: (self.config.input_offset_ms, self.config.visual_offset_ms),
+            calibrated: self.config.calibrated_at.is_some(),
+        }
+    }
+
+    /// 案内の操作（シャッターが開ききるまでは受け付けない）
+    fn guide_input(&mut self, input: welcome::Input) {
+        if self.shutter.animating() {
+            return;
+        }
+        let info = self.guide_info();
+        let Screen::Welcome(view, from) = &mut self.screen else {
+            return;
+        };
+        let from = *from;
+        let r = view.input(input, &info);
+        if let Some(se) = r.se {
+            self.sfx.play(se);
+        }
+        let Some(act) = r.act else {
+            return;
+        };
+        match act {
+            welcome::Act::SetLang(lang) => {
+                let at = i18n::Lang::ALL.iter().position(|&l| l == lang);
+                self.config_set(ItemId::Value(Setting::Language), at.unwrap_or(0) as i64);
+            }
+            welcome::Act::OtherModel(port) => {
+                let page = config_view::Page::DeviceModel(port);
+                self.quick = Some(Box::new(ConfigView::panel(page)));
+            }
+            welcome::Act::AssignPads => {
+                self.quick = Some(Box::new(ConfigView::assign_panel()));
+            }
+            welcome::Act::AddFolder => self.config_run(ItemId::AddSongDir),
+            welcome::Act::Import => self.close_then(AfterClose::GuideImport, Duration::ZERO),
+            welcome::Act::Measure => self.close_then(AfterClose::Sync(false), Duration::ZERO),
+            welcome::Act::Finish => self.finish_guide(from),
+            welcome::Act::Leave => self.leave_guide(from),
+        }
+    }
+
+    /// 案内を最後まで進んだ（次の起動からは出さない）
+    fn finish_guide(&mut self, from: GuideFrom) {
+        if std::mem::take(&mut self.config.welcome) {
+            self.config.save();
+        }
+        if from == GuideFrom::Start {
+            let text = if self.songs.library.songs > 0 {
+                t(
+                    "You're all set. Choose Start to pick a song",
+                    "準備ができました。Start で曲を選べます",
+                )
+            } else {
+                t(
+                    "You're all set. Drills is ready to play without any songs",
+                    "準備ができました。曲が無くても、Drills（基礎練習）はすぐに遊べます",
+                )
+            };
+            self.toast_for(text.to_owned(), GUIDE_TOAST_FOR);
+        }
+        self.leave_guide(from);
+    }
+
+    /// 案内を出る。初めて起動したときは、案内のあいだにドロップした曲があれば選曲でその曲を選び、無ければタイトルへ
+    fn leave_guide(&mut self, from: GuideFrom) {
+        let next = match from {
+            GuideFrom::Config(from_select) => AfterClose::AppRow(from_select, ItemId::Guide),
+            GuideFrom::Start if self.jump_to.is_some() => AfterClose::Select,
+            GuideFrom::Start => AfterClose::Title,
+        };
+        self.close_then(next, Duration::ZERO);
+    }
+
+    /// 案内の電子ドラムの段で、叩かれた機器を見つける。見つけたら true（その打撃では行を選ばない）
+    fn hear_guide(&mut self, received: &[(midi::RawMidi, Vec<MidiMessage>)]) -> bool {
+        if self.quick.is_some() {
+            return false;
+        }
+        let Screen::Welcome(view, _) = &mut self.screen else {
+            return false;
+        };
+        let mut found = false;
+        for (raw, msgs) in received {
+            for m in msgs {
+                let MidiMessage::NoteOn { note, velocity, .. } = *m else {
+                    continue;
+                };
+                if velocity == 0 {
+                    continue;
+                }
+                let target = self
+                    .menu_inputs
+                    .get(raw.port)
+                    .and_then(|n| n.profile().note_target(note));
+                let (lane, pad) = match target {
+                    Some(Target::Lane(l)) => (Some(l), l.name().to_owned()),
+                    Some(other) => (None, inputs::target_label(other)),
+                    None => (
+                        None,
+                        tf!(
+                            "a pad with no mapping (note {note})",
+                            "割り当ての無いパッド（ノート {note}）"
+                        ),
+                    ),
+                };
+                found |= view.struck(raw.port, lane, pad);
+            }
+        }
+        if found {
+            self.sfx.play(Se::Decide);
+        }
+        found
+    }
+
+    /// 案内に重ねた、機種の一覧と順に叩く割り当てのキー
+    fn guide_panel_key(&mut self, code: KeyCode) {
+        if let Some(r) = self.quick.as_mut().and_then(|q| q.key_hit(code)) {
+            self.config_response(r);
+            return;
+        }
+        let input = match code {
+            KeyCode::ArrowUp => ConfigInput::Up,
+            KeyCode::ArrowDown => ConfigInput::Down,
+            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => ConfigInput::Decide,
+            KeyCode::Escape | KeyCode::Backspace => ConfigInput::Cancel,
+            _ => return,
+        };
+        self.quick_input(input);
+    }
+
+    /// 順に叩く割り当てが終わったら、板を閉じて案内に戻る
+    fn settle_guide_panel(&mut self) {
+        let Screen::Welcome(view, _) = &mut self.screen else {
+            return;
+        };
+        if let Some(q) = self.quick.as_mut()
+            && q.page() == config_view::Page::Lanes
+            && !q.wants_raw()
+        {
+            let done = q.take_toast();
+            view.refreshed();
+            self.quick = None;
+            if let Some(text) = done {
+                self.toast(text);
+            }
+        }
+    }
+
+    /// 遅れを合わせる画面を開く
+    fn open_sync(&mut self, from_select: bool) {
+        self.keep_guide();
+        self.sfx.stop_title();
+        self.sfx.preview(None);
+        let now = engine::tap::Offsets {
+            input: self.config.input_offset_ms.round() as i64,
+            visual: self.config.visual_offset_ms.round() as i64,
+        };
+        let silent = self.config.master_volume() == 0
+            || self.config.settings.number(settings::METRONOME_VOLUME) == 0;
+        match sync_view::SyncView::open(now, silent) {
+            Ok(view) => {
+                self.screen = Screen::Sync(Box::new(view), from_select);
+                self.shutter.open(CONFIG_OPEN_DELAY);
+            }
+            Err(e) => {
+                log::error!("calibration: {e:#}");
+                self.leave_sync(from_select, None);
+                let text = tf!(
+                    "Could not play sound: {e:#}",
+                    "音を鳴らせませんでした: {e:#}"
+                );
+                if matches!(self.screen, Screen::Welcome(..)) {
+                    self.toast(text);
+                } else {
+                    self.config_toast(text);
+                }
+            }
+        }
+    }
+
+    /// 遅れを合わせる画面から、設定の「タイミング」の一番上へ戻る（案内から開いていれば、案内へ）。
+    /// `offsets` があれば、その補正にする
+    fn leave_sync(&mut self, from_select: bool, offsets: Option<engine::tap::Offsets>) {
+        // 測っていた音を止めてから
+        if self.guide.is_some() {
+            self.resume_guide();
+        } else {
+            self.open_config(from_select);
+        }
+        if let Screen::Config(v, _) = &mut self.screen {
+            **v = ConfigView::starting_at(
+                config_view::Cat::Timing,
+                0,
+                config_view::Page::Cat(config_view::Cat::Timing),
+            );
+            v.back_to_category(0);
+        }
+        let Some(o) = offsets else {
+            return;
+        };
+        let (input, visual) = (o.input as f64, o.visual as f64);
+        let same = self.config.input_offset_ms == input && self.config.visual_offset_ms == visual;
+        self.config.visual_offset_ms = visual;
+        self.config.calibrated_at = Some(history::unix_now());
+        self.config.save();
+        let song = self.timing.as_ref().map_or(0.0, |t| t.offset_ms);
+        self.set_offsets(input, song);
+        if !same {
+            self.config_toast(tf!(
+                "Input Offset {:+} ms, Visual Offset {:+} ms",
+                "入力の補正を {:+} ms、表示の補正を {:+} ms にしました",
+                o.input,
+                o.visual
+            ));
+        }
+    }
+
+    /// 遅れを合わせる画面の操作（シャッターが開ききるまでは受け付けない）
+    fn sync_input(&mut self, input: sync_view::Input) {
+        if self.shutter.animating() {
+            return;
+        }
+        let Screen::Sync(view, from_select) = &mut self.screen else {
+            return;
+        };
+        let from_select = *from_select;
+        let r = view.input(input);
+        if let Some(se) = r.se {
+            self.sfx.play(se);
+        }
+        let offsets = match r.done {
+            Some(sync_view::Done::Set(o)) => Some(o),
+            Some(sync_view::Done::Leave) => None,
+            None => return,
+        };
+        self.close_then(AfterClose::SyncBack(from_select, offsets), Duration::ZERO);
     }
 
     /// 開発者メニューの報告に付ける環境の情報
@@ -1634,9 +2061,9 @@ impl App {
             rows.push((
                 format!("MIDI {}", i + 1),
                 format!(
-                    "{} ({state}, {:?}, {channel}, {} {})",
+                    "{} ({state}, {}, {channel}, {} {})",
                     d.name,
-                    d.preset,
+                    d.preset.label(),
                     t("min velocity", "最小ベロシティ"),
                     d.min_velocity
                 ),
@@ -1659,7 +2086,10 @@ impl App {
             self.sfx.play(se);
         }
         if r.back {
-            self.close_then(AfterClose::DevBack(from_select), Duration::ZERO);
+            self.close_then(
+                AfterClose::AppRow(from_select, ItemId::DevMenu),
+                Duration::ZERO,
+            );
         }
     }
 
@@ -1920,8 +2350,14 @@ impl App {
         self.refresh_pads();
         // 機器の番号が変わるので、確かめていたものは捨てる
         self.model_check = None;
-        if let Screen::Config(view, _) = &mut self.screen {
-            view.devices_changed();
+        match &mut self.screen {
+            Screen::Config(view, _) => view.devices_changed(),
+            // 重ねている機種の一覧や割り当ても閉じる
+            Screen::Welcome(view, _) => {
+                view.devices_changed();
+                self.quick = None;
+            }
+            _ => {}
         }
     }
 
@@ -1937,6 +2373,7 @@ impl App {
                     | Screen::Select
                     | Screen::Result(..)
                     | Screen::Drills(_)
+                    | Screen::Welcome(..)
             )
         {
             return;
@@ -1975,6 +2412,7 @@ impl App {
     /// 練習でなければ特殊な音を数え、`ask_kinds` で、全体の設定が聞き、この曲を「次から聞かずに」にしていなければ、
     /// 扱いを選ぶ板を出す（もう一度では聞かない）
     fn open_loading(&mut self, path: PathBuf, practice: Option<PracticeOptions>, ask_kinds: bool) {
+        self.remember_place();
         // やり直しなどで途中の曲を捨てるときも、そこまでの記録は残す
         self.save_unfinished();
         // 選曲で HH を叩いていた続きで、特殊な音の板を開き直さないように
@@ -1994,7 +2432,7 @@ impl App {
                 lanes: self.config.settings.extra_lane_count(),
             }
         });
-        let label = self.songs.chart_label(&path);
+        let difficulty = self.songs.difficulty_row(&path);
         // 音が無いときも、読み込みの画面が一瞬で消えないように少しは出す
         let wait = self.sfx.play_loading().max(MIN_LOADING);
         // 曲は別のスレッドで読む（画面のスレッドを止めない。読み込み中も Esc がすぐ効く）
@@ -2003,7 +2441,7 @@ impl App {
             let path = path.clone();
             Job::spawn("chart loader", move || settings.load(&path, practice))
         };
-        let mut loading = Loading::new(&path, &label, wait, job, kinds);
+        let mut loading = Loading::new(&path, difficulty, wait, job, kinds);
         loading.kit = self.switch_kit_for(&path);
         self.screen = Screen::Loading(Box::new(loading));
     }
@@ -2146,13 +2584,13 @@ impl App {
 
     /// 読み込んだ曲を鳴らし始め、演奏の画面にする
     fn enter_play(&mut self, mut play: Play) {
-        let label = self.songs.chart_label(&play.path);
+        let difficulty = self.songs.difficulty_row(&play.path);
         play.set_chart_kinds(self.config.settings.chart_sound_kinds());
         self.prepare_pads(&play);
         play.begin();
         let lag = play_view::LagDigits::from_config(&self.config);
         let looks = play_view::Looks::from_settings(&self.config.settings);
-        let view = PlayView::new(&play, &label, lag, looks);
+        let view = PlayView::new(&play, difficulty, lag, looks);
         self.message = None;
         self.quick = None;
         // 譜面の音を切ったままだと、叩いても音が出ないわけが分からない。始めにしばらく知らせる
@@ -2518,14 +2956,26 @@ impl App {
         Some((model.name, label))
     }
 
-    /// ランキングで選んだ記録の音を鳴らし、リプレイを開く
-    fn ranking_done(&mut self, se: Option<Se>, session: Option<i64>) {
+    /// ランキングで選んだ記録の音を鳴らし、リプレイを開く（リプレイの無い記録なら、わけを知らせる）
+    fn ranking_done(&mut self, se: Option<Se>, picked: Option<ranking_view::Picked>) {
+        use ranking_view::Picked;
         if let Some(se) = se {
             self.sfx.play(se);
         }
-        if let Some(session) = session {
-            self.sfx.preview(None);
-            self.close_then(AfterClose::Replay(session), Duration::ZERO);
+        match picked {
+            Some(Picked::Replay(session)) => {
+                self.sfx.preview(None);
+                self.close_then(AfterClose::Replay(session), Duration::ZERO);
+            }
+            Some(Picked::ScoreOnly) => self.toast_for(
+                t(
+                    "Imported records are scores only, so there's no replay to watch",
+                    "引き継いだ記録はスコアだけなので、リプレイはありません",
+                )
+                .to_owned(),
+                Duration::from_secs(3),
+            ),
+            None => {}
         }
     }
 
@@ -2545,11 +2995,11 @@ impl App {
         };
         match self.load_replay(session) {
             Ok((mut play, when)) => {
-                let label = self.songs.chart_label(&play.path);
+                let difficulty = self.songs.difficulty_row(&play.path);
                 play.begin();
                 let lag = play_view::LagDigits::from_config(&self.config);
                 let looks = play_view::Looks::from_settings(&self.config.settings);
-                let view = PlayView::new(&play, &label, lag, looks);
+                let view = PlayView::new(&play, difficulty, lag, looks);
                 self.quick = None;
                 let run = ReplayRun::new(Box::new(play), Box::new(view), back, &when);
                 self.screen = Screen::Replay(Box::new(run));
@@ -2735,9 +3185,11 @@ impl App {
             outcome.tendencies = self.history.tendencies();
             // 今回のプレイも入れて、補正のおすすめを出す
             let charts = self.songs.song_charts(&outcome.path);
-            let advice =
-                self.history
-                    .lag_advice(&charts, self.config.input_offset_ms, p.song_offset_ms);
+            let advice = self.history.lag_advice(
+                &charts,
+                (self.config.input_offset_ms, p.song_offset_ms),
+                self.config.calibrated_at,
+            );
             outcome.lag = Some(LagResult {
                 charts,
                 advice,
@@ -2785,8 +3237,71 @@ impl App {
         self.songs.rescan(self.config.song_dirs.clone());
     }
 
+    /// 設定で ON なら、いましていることを Discord に出す
+    fn tell_discord(&mut self) {
+        if self.discord_at.elapsed() < DISCORD_EVERY {
+            return;
+        }
+        self.discord_at = Instant::now();
+        let on = self.config.settings.flag(settings::DISCORD);
+        let activity = on.then(|| self.activity());
+        self.discord.set(activity);
+    }
+
+    /// Discord に出す、いましていること（出すのは曲名と難易度まで）
+    fn activity(&self) -> discord::Activity {
+        let line = |(title, row, level): (&str, usize, Option<f64>)| {
+            discord::song_line(title, play_view::difficulty_name(row), level)
+        };
+        let of = |play: &Play, view: &PlayView| line((&play.title, view.difficulty, play.level));
+        let playing = t("Playing", "演奏中");
+        let drills = t("Practicing drills", "基礎練習中");
+        let (details, state, end_ms) = match &self.screen {
+            Screen::Play(play, view) => {
+                if let Some(d) = &play.drill {
+                    (drill::name(d.run.drill).to_owned(), drills, None)
+                } else if play.practice.is_some() {
+                    let state = t("Practicing a section", "区間練習中");
+                    (of(play, view), state, None)
+                } else if play.paused() {
+                    (of(play, view), t("Paused", "一時停止中"), None)
+                } else {
+                    let left = (play.end_ms - play.now_ms()).max(0.0) as i64;
+                    let end = discord::unix_ms() + left;
+                    (of(play, view), playing, Some(end))
+                }
+            }
+            Screen::Loading(l) => (line(l.song()), playing, None),
+            Screen::Result(_, view) => match view.song() {
+                Some(song) => (
+                    line(song),
+                    t("Checking the results", "結果を見ています"),
+                    None,
+                ),
+                None => (String::new(), drills, None),
+            },
+            Screen::Replay(r) => {
+                let state = t("Watching a replay", "リプレイを見ています");
+                (of(&r.play, &r.view), state, None)
+            }
+            Screen::Drills(_) => (String::new(), drills, None),
+            Screen::Select => {
+                let state = t("Choosing a song", "曲を選んでいます");
+                (String::new(), state, None)
+            }
+            // タイトルや設定では、遊んでいる時間だけ
+            _ => (String::new(), "", None),
+        };
+        discord::Activity {
+            details,
+            state: state.to_owned(),
+            end_ms,
+        }
+    }
+
     /// 届いた MIDI をすべて処理し、時間を進める
     fn pump(&mut self) {
+        self.tell_discord();
         // ほかの DTXMania を探し終えたら、まだ引き継ぐ画面を見せていなければタイトルで知らせる
         if self.import.poll() {
             let first = self.import.sources().first().map(nx::Source::title);
@@ -2893,11 +3408,20 @@ impl App {
             self.feed_check(&received);
         }
         let mut early_lc: Vec<i64> = Vec::new();
+        let found = !closing && self.hear_guide(&received);
         match &mut self.screen {
             // シャッターを閉じているあいだは叩いても何もしない（演奏をやめたあとの音符も数えない）
             _ if closing => {}
             // 機種の表のとおりか叩いて確かめているあいだは、パッドで設定の画面を動かさない
             _ if checking => {}
+            // 初めての案内で、叩かれた機器を見つけたところ
+            _ if found => {}
+            // 案内に重ねて、パッドを順に叩いて割り当てているところ
+            Screen::Welcome(..) if self.quick.as_ref().is_some_and(|q| q.wants_raw()) => {
+                if let (Some((port, note)), Some(q)) = (first_note(&received), &mut self.quick) {
+                    assigned = Some(q.pad_hit(port, note));
+                }
+            }
             // 一時停止の板を開いているあいだは、パッドで板を操作する
             Screen::Play(play, _) if !paused_panel => {
                 // 最初の叩く音符の少し前までは、LC を 2 回で間違えて始めた曲から戻れる（back_out）
@@ -2927,13 +3451,7 @@ impl App {
             }
             Screen::Config(view, _) if view.wants_raw() => {
                 // パッドの割り当て：叩いたノートを、叩いた機器の割り当てにする
-                let hit = received.iter().find_map(|(raw, msgs)| {
-                    msgs.iter().find_map(|m| match *m {
-                        MidiMessage::NoteOn { note, .. } => Some((raw.port, note)),
-                        _ => None,
-                    })
-                });
-                if let Some((port, note)) = hit {
+                if let Some((port, note)) = first_note(&received) {
                     assigned = Some(view.pad_hit(port, note));
                 }
             }
@@ -2979,10 +3497,22 @@ impl App {
         {
             assigned.get_or_insert(r);
         }
+        if matches!(self.screen, Screen::Welcome(..))
+            && let Some(r) = self.quick.as_mut().and_then(|q| q.tick())
+        {
+            assigned.get_or_insert(r);
+        }
         if let Some(r) = assigned {
             self.config_response(r);
         }
+        self.settle_guide_panel();
         if let Screen::Dev(view, _) = &mut self.screen
+            && let Some(se) = view.tick()
+        {
+            self.sfx.play(se);
+        }
+        if let Screen::Sync(view, _) = &mut self.screen
+            && !closing
             && let Some(se) = view.tick()
         {
             self.sfx.play(se);
@@ -3127,6 +3657,59 @@ impl App {
         }
     }
 
+    /// 前回のエラーを聞く板で、行を選ぶ
+    fn crash_step(&mut self, by: i32) {
+        if let Some((_, view)) = &mut self.crash
+            && view.step(by)
+        {
+            self.sfx.play(Se::Move);
+        }
+    }
+
+    fn crash_decide(&mut self) {
+        if let Some((_, view)) = &self.crash {
+            self.answer_crash(view.answer());
+        }
+    }
+
+    fn crash_cancel(&mut self) {
+        if let Some((_, view)) = &self.crash {
+            self.answer_crash(view.cancel());
+        }
+    }
+
+    /// 前回のエラーの板で決めた
+    fn answer_crash(&mut self, answer: crash::Answer) {
+        match answer {
+            // 板は出したままにして、もう一度開けるようにする
+            crash::Answer::See | crash::Answer::Again => {
+                self.sfx.play(Se::Decide);
+                let env = self.dev_environment();
+                let names = dev_report::Names::current();
+                if let Some((crash, view)) = &mut self.crash {
+                    let save = answer == crash::Answer::See;
+                    view.set_opened(crash.open(&env, &names, save));
+                }
+            }
+            crash::Answer::NotNow | crash::Answer::Close => {
+                self.sfx.play(Se::Cancel);
+                self.crash = None;
+            }
+            crash::Answer::Never => {
+                self.sfx.play(Se::Decide);
+                self.crash = None;
+                self.config.settings.set_raw(settings::CRASH_ASK, 0);
+                self.config.save();
+                let text = t(
+                    "The game won't ask again. You can turn it back on under General in Settings.",
+                    "次からは聞きません。設定 ＞ 全般 で元に戻せます",
+                );
+                self.toast_for(text.to_owned(), CRASH_TOAST_FOR);
+            }
+        }
+        crash::forget_last();
+    }
+
     fn title_move(&mut self, delta: i32) {
         if self.title.move_by(delta) {
             self.sfx.play(Se::Move);
@@ -3251,6 +3834,16 @@ impl App {
     }
 
     fn on_title_key(&mut self, code: KeyCode) {
+        if self.crash.is_some() {
+            match code {
+                KeyCode::ArrowUp => self.crash_step(-1),
+                KeyCode::ArrowDown => self.crash_step(1),
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => self.crash_decide(),
+                KeyCode::Escape | KeyCode::Backspace => self.crash_cancel(),
+                _ => {}
+            }
+            return;
+        }
         match code {
             KeyCode::ArrowUp => self.title_move(-1),
             KeyCode::ArrowDown => self.title_move(1),
@@ -3379,7 +3972,9 @@ impl App {
             }
             ConfigAction::Leave => {
                 self.message = None;
-                let next = if matches!(self.screen, Screen::Config(_, true)) {
+                let next = if self.guide.is_some() {
+                    AfterClose::GuideBack
+                } else if matches!(self.screen, Screen::Config(_, true)) {
                     AfterClose::Select
                 } else {
                     AfterClose::Title
@@ -3728,9 +4323,11 @@ impl App {
             ),
             None => (Vec::new(), 0.0, None),
         };
-        let advice = self
-            .history
-            .lag_advice(&charts, self.config.input_offset_ms, offset_ms);
+        let advice = self.history.lag_advice(
+            &charts,
+            (self.config.input_offset_ms, offset_ms),
+            self.config.calibrated_at,
+        );
         self.timing = Some(SongTiming {
             charts,
             offset_ms,
@@ -3743,9 +4340,11 @@ impl App {
     /// 補正を変えたので、おすすめを出し直す
     fn refresh_timing(&mut self) {
         if let Some(t) = &mut self.timing {
-            t.advice = self
-                .history
-                .lag_advice(&t.charts, self.config.input_offset_ms, t.offset_ms);
+            t.advice = self.history.lag_advice(
+                &t.charts,
+                (self.config.input_offset_ms, t.offset_ms),
+                self.config.calibrated_at,
+            );
         }
     }
 
@@ -3801,9 +4400,10 @@ impl App {
         if !play.paused() {
             play.toggle_pause();
         }
-        let path = play.path.clone();
+        // 基礎練習には曲が無いので、補正は全体のものだけを出す
+        let path = play.drill.is_none().then(|| play.path.clone());
         self.sfx.play(Se::Decide);
-        self.load_timing(Some(&path));
+        self.load_timing(path.as_deref());
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Pause)));
     }
 
@@ -3890,9 +4490,18 @@ impl App {
             ConfigAction::Run(ItemId::Quit) => {
                 if let Screen::Play(play, _) = &self.screen {
                     // 普通の演奏は、途中でやめたら結果を出さずに選曲へ（ここまでの記録は STAGE FAILED と同じく残す）。
-                    // 練習と基礎練習は、ここまでの周や段の結果へ（結果を出さずに戻る行は別にある）
+                    // 練習と基礎練習は、ここまでの周や段の結果へ（結果を出さずに戻る行は別にある）。
+                    // まだ何も叩き終えていなければ、中身の無い結果を出さずに始めた画面へ戻る
                     let next = if play.practice.is_none() && play.drill.is_none() {
                         AfterClose::Select
+                    } else if play.nothing_to_show() {
+                        if self.today.as_ref().is_some_and(|t| t.current.is_some()) {
+                            AfterClose::TodayMenu
+                        } else if let Some(p) = &play.practice {
+                            AfterClose::Setup(play.path.clone(), Some(p.restart_options()), None)
+                        } else {
+                            AfterClose::Drills
+                        }
                     } else {
                         AfterClose::Result {
                             at_ms: play.now_ms(),
@@ -3931,6 +4540,14 @@ impl App {
                 self.quick = None;
                 self.sfx.preview(None);
                 self.close_then(AfterClose::Config(true), Duration::ZERO);
+            }
+            // 初めての案内で機種を選んだら、案内に戻る
+            ConfigAction::Run(id @ ItemId::ModelChoice(..)) => {
+                self.config_run(id);
+                self.quick = None;
+                if let Screen::Welcome(view, _) = &mut self.screen {
+                    view.refreshed();
+                }
             }
             ConfigAction::Run(id) => self.config_run(id),
             // 簡易設定の板には割り当ての行が無い
@@ -4326,6 +4943,15 @@ impl App {
                     ));
                 }
             }
+            ItemId::Sync => {
+                let from_select = matches!(self.screen, Screen::Config(_, true));
+                self.close_then(AfterClose::Sync(from_select), Duration::ZERO);
+            }
+            ItemId::Guide => {
+                let from_select = matches!(self.screen, Screen::Config(_, true));
+                let from = GuideFrom::Config(from_select);
+                self.close_then(AfterClose::Guide(from), Duration::ZERO);
+            }
             ItemId::DevMenu => {
                 let from_select = matches!(self.screen, Screen::Config(_, true));
                 self.close_then(AfterClose::Dev(from_select), Duration::ZERO);
@@ -4472,6 +5098,31 @@ impl App {
         }
     }
 
+    /// 押し続けたときの繰り返しも受けるキー。行や値を続けて動かす矢印と PageUp・PageDown だけで、
+    /// 決定や戻るは 1 回押すごとに 1 回
+    fn key_repeats(&self, code: KeyCode) -> bool {
+        use KeyCode as K;
+        let up_down = matches!(code, K::ArrowUp | K::ArrowDown | K::PageUp | K::PageDown);
+        if !up_down && !matches!(code, K::ArrowLeft | K::ArrowRight) {
+            return false;
+        }
+        // 簡易設定・一時停止・ドラムの音のバランスは、設定の画面と同じ。
+        // キットの行の ← → は、変えるたびに音源で試し打ちが鳴るので 1 つずつ
+        if self.mixer.is_some() {
+            return true;
+        }
+        if let Some(q) = &self.quick {
+            return up_down || q.focused() != Some(ItemId::SongKit);
+        }
+        match &self.screen {
+            Screen::Config(..) | Screen::Drills(_) | Screen::Records(_) => true,
+            // 選曲の ← → は並べ替え（変えるたびに名前を読み上げる）なので 1 つずつ
+            Screen::Select => self.menu.is_some() || up_down,
+            Screen::Result(_, view) => up_down && (view.review.is_some() || view.scrolls()),
+            _ => false,
+        }
+    }
+
     fn on_key(&mut self, code: KeyCode) {
         if self.after_close.is_some() || self.applying.is_some() {
             return;
@@ -4608,6 +5259,39 @@ impl App {
                 };
                 self.dev_input(input);
             }
+            Screen::Sync(view, _) => {
+                // 測っているあいだは、Space とパッドに割り当てたキーで叩ける
+                if view.tapping() && (code == KeyCode::Space || lane.is_some()) {
+                    view.hit(at);
+                    return;
+                }
+                let input = match code {
+                    KeyCode::ArrowUp => sync_view::Input::Up,
+                    KeyCode::ArrowDown => sync_view::Input::Down,
+                    // Space は叩くキーなので、測り終えたあと叩き続けても決めない
+                    KeyCode::Enter | KeyCode::NumpadEnter => sync_view::Input::Decide,
+                    KeyCode::Escape | KeyCode::Backspace => sync_view::Input::Cancel,
+                    _ => return,
+                };
+                self.sync_input(input);
+            }
+            Screen::Welcome(..) => {
+                if self.quick.is_some() {
+                    self.guide_panel_key(code);
+                    return;
+                }
+                let input = match code {
+                    KeyCode::ArrowUp => welcome::Input::Up,
+                    KeyCode::ArrowDown => welcome::Input::Down,
+                    KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                        welcome::Input::Decide
+                    }
+                    KeyCode::Escape | KeyCode::Backspace => welcome::Input::Cancel,
+                    KeyCode::KeyS => welcome::Input::Skip,
+                    _ => return,
+                };
+                self.guide_input(input);
+            }
             // 拾ったチョークを確かめる画面
             Screen::Result(_, view) if view.review.is_some() => {
                 use choke_review::Input as R;
@@ -4642,6 +5326,10 @@ impl App {
                     view.turn();
                     self.sfx.play(Se::Change);
                 }
+                KeyCode::ArrowUp => self.scroll_result(-SCROLL_KEY),
+                KeyCode::ArrowDown => self.scroll_result(SCROLL_KEY),
+                KeyCode::PageUp => self.scroll_result(-SCROLL_PAGE),
+                KeyCode::PageDown => self.scroll_result(SCROLL_PAGE),
                 KeyCode::KeyR => self.result_action(ui::ResultAction::Retry),
                 KeyCode::KeyP => self.result_action(ui::ResultAction::Practice(None)),
                 KeyCode::KeyO => self.toggle_result_advice(),
@@ -4806,9 +5494,9 @@ impl App {
         // 左上のランキング：行を押すと再生し、上でホイールを回すと順位を送る
         let hover = mouse.menu.hover;
         let over_ranking = hover.is_some_and(|p| self.ranking.contains(p));
-        let (se, session) = self.ranking.mouse(hover, mouse.clicked_at);
-        if se.is_some() || session.is_some() {
-            self.ranking_done(se, session);
+        let (se, picked) = self.ranking.mouse(hover, mouse.clicked_at);
+        if se.is_some() || picked.is_some() {
+            self.ranking_done(se, picked);
             return;
         }
         if mouse.clicked_at.is_some() {
@@ -4851,8 +5539,8 @@ impl App {
                 KeyCode::Escape | KeyCode::Backspace | KeyCode::KeyV => RankInput::Cancel,
                 _ => return,
             };
-            let (se, session) = self.ranking.input(input);
-            self.ranking_done(se, session);
+            let (se, picked) = self.ranking.input(input);
+            self.ranking_done(se, picked);
             return;
         }
         if self.menu.is_some() {
@@ -4956,10 +5644,20 @@ impl App {
             quick: self.quick.is_some()
                 || matches!(&self.screen, Screen::Loading(l) if l.board_open())
                 // 拾ったチョークを確かめる画面も、開け閉めで少し止める（開いた FT の続きでずらさない）
-                || matches!(&self.screen, Screen::Result(_, v) if v.review.is_some()),
+                || matches!(&self.screen, Screen::Result(_, v) if v.review.is_some())
+                // 遅れを測り終えて結果を出した直後も（叩いた続きで選ばないように）
+                || matches!(&self.screen, Screen::Sync(v, _) if !v.tapping()),
             confirm: self.confirm.is_some(),
             result: matches!(self.screen, Screen::Result(..)),
             check: self.checking(),
+            step: match &self.screen {
+                Screen::Welcome(v, _) => v.scene(),
+                Screen::Title => match &self.crash {
+                    None => 0,
+                    Some((_, view)) => 1 + usize::from(view.opened()),
+                },
+                _ => 0,
+            },
         };
         self.gate.observe(scene, Instant::now());
     }
@@ -5258,6 +5956,16 @@ impl App {
             self.loading_pad(lane, at_us);
             return;
         }
+        // 遅れを合わせる画面で測っているあいだは、叩いた時刻をそのまま渡す（LC だけは「やめる」）
+        if let Screen::Sync(view, _) = &mut self.screen
+            && view.tapping()
+            && lane != DrumLane::LC
+        {
+            if !matches!(lane, DrumLane::BD | DrumLane::LP | DrumLane::LBD) {
+                view.hit(at_us);
+            }
+            return;
+        }
         // 場面が変わった直後と、そのあと叩き続けているあいだは何もしない（前の画面で叩いた続きが効かないように）
         if !self.gate.pad(Instant::now()) {
             return;
@@ -5291,7 +5999,12 @@ impl App {
             self.mixer_input(input);
             return;
         }
-        if self.quick.is_some() && matches!(self.screen, Screen::Select | Screen::Play(..)) {
+        if self.quick.is_some()
+            && matches!(
+                self.screen,
+                Screen::Select | Screen::Play(..) | Screen::Welcome(..)
+            )
+        {
             // 設定の画面と同じパッドの役目
             let input = match lane {
                 DrumLane::HT => ConfigInput::Up,
@@ -5306,6 +6019,13 @@ impl App {
             return;
         }
         match &self.screen {
+            Screen::Title if self.crash.is_some() => match lane {
+                DrumLane::HT => self.crash_step(-1),
+                DrumLane::LT => self.crash_step(1),
+                DrumLane::CY | DrumLane::RD => self.crash_decide(),
+                DrumLane::LC => self.crash_cancel(),
+                _ => {}
+            },
             Screen::Title => match lane {
                 DrumLane::HT => self.title_move(-1),
                 DrumLane::LT => self.title_move(1),
@@ -5351,6 +6071,27 @@ impl App {
                     _ => return,
                 };
                 self.dev_input(input);
+            }
+            // 画面の下の帯に出す役目。測っているあいだの打撃は、ここまで来ない
+            Screen::Sync(..) => {
+                let input = match lane {
+                    DrumLane::HT => sync_view::Input::Up,
+                    DrumLane::LT => sync_view::Input::Down,
+                    DrumLane::CY | DrumLane::RD => sync_view::Input::Decide,
+                    DrumLane::LC => sync_view::Input::Cancel,
+                    _ => return,
+                };
+                self.sync_input(input);
+            }
+            Screen::Welcome(..) => {
+                let input = match lane {
+                    DrumLane::HT => welcome::Input::Up,
+                    DrumLane::LT => welcome::Input::Down,
+                    DrumLane::CY | DrumLane::RD => welcome::Input::Decide,
+                    DrumLane::LC => welcome::Input::Cancel,
+                    _ => return,
+                };
+                self.guide_input(input);
             }
             Screen::Select => {
                 // ランキングはキーボードとマウスだけ。パッドを叩いたら板から出て、いつもの選曲の操作にする
@@ -5418,7 +6159,8 @@ impl App {
                 // もう一度の SD、区間練習の RD、リプレイの HH、補正の FT は 2 回叩いて確かめる（`guarded_for`）
                 DrumLane::RD => self.result_action(ui::ResultAction::Practice(None)),
                 // 選曲と同じく HT と LT で動かす
-                DrumLane::HT | DrumLane::LT => self.turn_result_page(),
+                DrumLane::HT => self.result_up_down(false),
+                DrumLane::LT => self.result_up_down(true),
                 _ => {}
             },
             Screen::Replay(_) => self.replay_input(lane),
@@ -5674,11 +6416,26 @@ impl App {
         }
     }
 
-    /// 結果の画面のページを切り替える
-    fn turn_result_page(&mut self) {
-        if let Screen::Result(_, view) = &mut self.screen {
+    /// 結果の画面の HT（`down` が false）と LT。ページを切り替える。詳しい結果が 1 画面に入らないときは
+    /// 上下に動かし、一番上で HT を叩くと 1 ページ目に戻る（一番下の LT では何もしない）
+    fn result_up_down(&mut self, down: bool) {
+        let Screen::Result(_, view) = &mut self.screen else {
+            return;
+        };
+        if view.scroll_by(if down { SCROLL_HIT } else { -SCROLL_HIT }) {
+            self.sfx.play(Se::Move);
+        } else if !(down && view.scrolls()) {
             view.turn();
             self.sfx.play(Se::Change);
+        }
+    }
+
+    /// 詳しい結果をキーボードで上下に動かす（端では何もしない）
+    fn scroll_result(&mut self, share: f32) {
+        if let Screen::Result(_, view) = &mut self.screen
+            && view.scroll_by(share)
+        {
+            self.sfx.play(Se::Move);
         }
     }
 
@@ -5712,6 +6469,30 @@ impl App {
         self.songs.pick_random();
         self.view.jumped();
         self.sfx.play(Se::Move);
+    }
+
+    /// 選曲の並べ替えと選んでいる曲を、次に起動したときのために残す（曲を選んでいなければ、前に残した曲のまま）
+    fn remember_place(&mut self) {
+        let sort = match self.songs.sort() {
+            SortKind::Default => "",
+            kind => kind.key(),
+        };
+        let mut changed = false;
+        if self.config.select_sort != sort {
+            sort.clone_into(&mut self.config.select_sort);
+            changed = true;
+        }
+        // 設定のファイルに書けない名前（UTF-8 でない）のファイルは残さない
+        if let Some(chart) = self.songs.selected_chart()
+            && let Some(chart) = chart.to_str()
+            && self.config.select_chart != chart
+        {
+            chart.clone_into(&mut self.config.select_chart);
+            changed = true;
+        }
+        if changed {
+            self.config.save();
+        }
     }
 
     fn remember_level(&mut self) {
@@ -5974,10 +6755,23 @@ impl App {
             .toast
             .as_ref()
             .filter(|(_, until)| Instant::now() < *until)
-            .map(|(t, _)| t.clone());
+            .map(|(t, _)| t.clone())
+            // 読み込めなかったなど、次に何かするまで出しておく知らせ
+            .or_else(|| {
+                let shown = matches!(
+                    self.screen,
+                    Screen::Title | Screen::Select | Screen::Drills(_) | Screen::Config(..)
+                );
+                self.message.clone().filter(|_| shown)
+            });
         let scanning = self.songs.scanning().is_some();
         self.feed_perf();
         let paused_panel = self.quick.is_some() && matches!(self.screen, Screen::Play(..));
+        let lanes_shown = matches!(
+            self.screen,
+            Screen::Play(..) | Screen::Loading(_) | Screen::Replay(_)
+        );
+        let on_title = matches!(self.screen, Screen::Title);
         self.poll_update();
         self.poll_rollback();
         self.title.set_update(self.updater.status());
@@ -5991,9 +6785,20 @@ impl App {
         }
         self.shutter.update(Instant::now());
         let egui_ctx = self.egui_ctx.clone();
+        let hide_pointer = self.quick.is_none()
+            && self.confirm.is_none()
+            && matches!(
+                self.screen,
+                Screen::Play(..) | Screen::Loading(_) | Screen::Replay(_)
+            );
         let output = egui_ctx.run_ui(input, |ui| {
             self.draw_screen(ui, &ports, scanning, &mut mouse, &mut result_actions);
             let ctx = ui.ctx().clone();
+            // 遊んでいるあいだは、しばらく動かしていないマウスの矢印を隠す（動かすか一時停止すると出る）
+            if hide_pointer && ctx.input(|i| i.pointer.time_since_last_movement()) > POINTER_HIDE_S
+            {
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            }
             // 2 回叩いて確かめる操作の「続けて叩くと」と、確かめ
             self.draw_guard(&Canvas::overlay(
                 &ctx.layer_painter(egui::LayerId::new(
@@ -6004,12 +6809,19 @@ impl App {
             ));
             // 短い知らせはどの画面でも（F12 で画面を残したときなど）
             if let Some(t) = &toast {
-                // 一時停止の板を開いているときは、板と下の帯にかからないよう、レーンの見えている所に
-                let at = if paused_panel {
-                    (468.0, 300.0)
+                let (pos, pivot, w) = if paused_panel {
+                    // 一時停止の板を開いているときは、板と下の帯にかからないよう、レーンの見えている所に
+                    ((468.0, 300.0), egui::Align2::CENTER_TOP, 600.0)
+                } else if lanes_shown {
+                    ((574.0, 676.0), egui::Align2::CENTER_TOP, 600.0)
+                } else if on_title {
+                    // タイトルの下のほうには、メニューと「更新」の行と左下の知らせがある
+                    ((640.0, 40.0), egui::Align2::CENTER_TOP, 900.0)
                 } else {
-                    (574.0, 676.0)
+                    // 操作の説明（画面の一番下）に重ねない
+                    ((640.0, 684.0), egui::Align2::CENTER_BOTTOM, 900.0)
                 };
+                let at = ui::ToastAt { pos, pivot, w };
                 ui::play_toast(
                     &ctx,
                     &Canvas::overlay(
@@ -6066,6 +6878,12 @@ impl App {
             ));
         }
         self.select_mouse(mouse);
+        if std::mem::take(&mut self.guide_clicked) {
+            self.guide_input(welcome::Input::Decide);
+        }
+        if std::mem::take(&mut self.crash_clicked) {
+            self.crash_decide();
+        }
         // 確かめを開いているあいだは、結果の画面のボタンも効かない
         if self.confirm.is_none() {
             for a in result_actions {
@@ -6112,7 +6930,9 @@ impl App {
         }
         let corner = match self.screen {
             // 設定と選曲は右下の帯の端、結果は右下に案内があるので右上
-            Screen::Config(..) | Screen::Select => Corner::BottomRight(1264.0, 717.0),
+            Screen::Config(..) | Screen::Select | Screen::Welcome(..) => {
+                Corner::BottomRight(1264.0, 717.0)
+            }
             Screen::Result(..) => Corner::TopRight(1264.0, 16.0),
             _ => return,
         };
@@ -6148,7 +6968,7 @@ impl App {
         let updating = matches!(self.updater.status(), update::Status::Downloading { .. });
         let corner = match self.screen {
             // 更新の印と同じ所。両方あれば上に重ねる
-            Screen::Config(..) | Screen::Select => {
+            Screen::Config(..) | Screen::Select | Screen::Welcome(..) => {
                 Corner::BottomRight(1264.0, if updating { 683.0 } else { 717.0 })
             }
             Screen::Result(..) => Corner::TopRight(1264.0, if updating { 50.0 } else { 16.0 }),
@@ -6157,7 +6977,8 @@ impl App {
                 Corner::BottomRight(1264.0, 717.0)
             }
             Screen::Title | Screen::End(_) => Corner::BottomRight(1264.0, 704.0),
-            Screen::Loading(_) | Screen::Play(..) | Screen::Replay(_) => return,
+            // 遅れを測っているあいだは、叩くのに集中できるよう出さない
+            Screen::Loading(_) | Screen::Play(..) | Screen::Replay(_) | Screen::Sync(..) => return,
         };
         drop_view::adding_chip(c, &mut self.gfx, &w, corner);
     }
@@ -6171,15 +6992,24 @@ impl App {
         mouse: &mut SelectMouse,
         result_actions: &mut Vec<ui::ResultAction>,
     ) {
+        let guide = matches!(self.screen, Screen::Welcome(..)).then(|| self.guide_info());
         match &mut self.screen {
             Screen::Title => {
                 let ctx = ui.ctx().clone();
                 let painter = ctx.layer_painter(egui::LayerId::background());
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
-                self.title.draw(&c, &mut self.gfx, scanning);
-                if let Some(msg) = &self.message {
-                    ui::message_overlay(&ctx, msg);
+                let covered = self.crash.is_some();
+                self.title.draw(&c, &mut self.gfx, scanning, covered);
+                if let Some((_, view)) = &mut self.crash {
+                    view.draw(&c, &mut self.gfx);
+                    let pressed = ctx.input(|i| {
+                        i.pointer
+                            .primary_pressed()
+                            .then(|| i.pointer.interact_pos())
+                            .flatten()
+                    });
+                    self.crash_clicked = pressed.is_some_and(|p| view.click(c.to_nx(p)));
                 }
             }
             Screen::Drills(m) => {
@@ -6188,9 +7018,6 @@ impl App {
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
                 m.draw(&c, &mut self.gfx);
-                if let Some(msg) = &self.message {
-                    ui::message_overlay(&ctx, msg);
-                }
             }
             Screen::Config(view, _) => {
                 let ctx = ui.ctx().clone();
@@ -6211,14 +7038,10 @@ impl App {
                 info.check = self.model_check.as_ref();
                 info.backups = &self.backups;
                 info.rollback = self.rollback.supported().then_some(&self.rollback);
-                info.rollback = self.rollback.supported().then_some(&self.rollback);
                 let rows = config_view::rows(view.page(), &info);
                 view.draw(&c, &mut self.gfx, &rows, &info);
                 if let Some(m) = &self.mixer {
                     m.draw(&c, &mut self.gfx);
-                }
-                if let Some(m) = &self.message {
-                    ui::message_overlay(&ctx, m);
                 }
             }
             Screen::End(e) => {
@@ -6241,6 +7064,42 @@ impl App {
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
                 view.draw(&c, &mut self.gfx);
+            }
+            Screen::Sync(view, _) => {
+                let ctx = ui.ctx().clone();
+                let painter = ctx.layer_painter(egui::LayerId::background());
+                let c = Canvas::new(&painter, ctx.content_rect());
+                self.gfx.begin(&c, ctx.pixels_per_point());
+                view.draw(&c, &mut self.gfx);
+            }
+            Screen::Welcome(view, _) => {
+                let ctx = ui.ctx().clone();
+                let painter = ctx.layer_painter(egui::LayerId::background());
+                let c = Canvas::new(&painter, ctx.content_rect());
+                self.gfx.begin(&c, ctx.pixels_per_point());
+                let covered = self.quick.is_some();
+                view.draw(&c, &mut self.gfx, &guide.unwrap_or_default(), covered);
+                if let Some(q) = &mut self.quick {
+                    let info = config_info(
+                        &self.config,
+                        &self.midi,
+                        &self.monitor,
+                        &self.songs,
+                        &self.monitor_list,
+                        &self.updater,
+                        &self.kits,
+                    );
+                    let rows = config_view::rows(q.page(), &info);
+                    q.draw_panel(&c, &mut self.gfx, &rows, &info);
+                } else {
+                    let pressed = ctx.input(|i| {
+                        i.pointer
+                            .primary_pressed()
+                            .then(|| i.pointer.interact_pos())
+                            .flatten()
+                    });
+                    self.guide_clicked = pressed.is_some_and(|p| view.click(c.to_nx(p)));
+                }
             }
             Screen::Select => {
                 let ctx = ui.ctx().clone();
@@ -6284,9 +7143,6 @@ impl App {
                     } else {
                         q.draw_panel(&c, &mut self.gfx, &rows, &info);
                     }
-                }
-                if let Some(m) = &self.message {
-                    ui::message_overlay(&ctx, m);
                 }
                 *mouse = SelectMouse::read(&ctx, &c, &self.view);
             }
@@ -6367,7 +7223,10 @@ impl App {
                         Page::Summary => view.draw_summary(&c, &mut self.gfx, o),
                         Page::Analysis => match &o.practice {
                             Some(p) => view.draw_practice_laps(&c, &mut self.gfx, p),
-                            None => *result_actions = ui::draw_result(ui, &mut self.gfx, o),
+                            None => {
+                                *result_actions =
+                                    ui::draw_result(ui, &mut self.gfx, o, &mut view.scroll);
+                            }
                         },
                     }
                     view.draw_legend(&c, &mut self.gfx, o);
@@ -6564,6 +7423,9 @@ impl ApplicationHandler for App {
         if let Some(path) = self.pending.take() {
             self.start(path);
         }
+        if matches!(self.screen, Screen::Welcome(..)) {
+            self.shutter.open(CONFIG_OPEN_DELAY);
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -6596,7 +7458,11 @@ impl ApplicationHandler for App {
             }
             WindowEvent::HoveredFileCancelled => self.drop_hover.clear(),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
                 // 押しているキー（LP のキーを押している間は、左ペダルの絵を沈めたままにする）
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match event.state {
@@ -6604,7 +7470,10 @@ impl ApplicationHandler for App {
                         ElementState::Released => self.held_keys.remove(&code),
                     };
                 }
+                // ウィンドウに移ってきたときに押したままのキー（起動に使った Enter や、Alt+Tab の Tab）は、
+                // winit が押したことにして送ってくる。押し直すまでは使わない
                 if event.state == ElementState::Pressed
+                    && !is_synthetic
                     && let PhysicalKey::Code(code) = event.physical_key
                 {
                     if code == MONITOR_KEY {
@@ -6626,23 +7495,7 @@ impl ApplicationHandler for App {
                         }
                         return;
                     }
-                    // 押し続けたときの繰り返しは、設定の画面の矢印（左右は値を続けて変える）と、
-                    // 選曲の画面の ↑↓ だけ（上流のキーの反復と同じ。選曲は v2 と同じく、上に何も開いていないとき）
-                    let repeat_ok = match self.screen {
-                        Screen::Config(..) => matches!(
-                            code,
-                            KeyCode::ArrowUp
-                                | KeyCode::ArrowDown
-                                | KeyCode::ArrowLeft
-                                | KeyCode::ArrowRight
-                        ),
-                        Screen::Select => {
-                            self.menu.is_none()
-                                && matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown)
-                        }
-                        _ => false,
-                    };
-                    if !event.repeat || repeat_ok {
+                    if !event.repeat || self.key_repeats(code) {
                         self.on_key(code);
                     }
                 }
@@ -6691,6 +7544,7 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.remember_place();
         self.remember_window();
     }
 }
@@ -6759,11 +7613,16 @@ fn main() -> ExitCode {
     // （ログのファイルより先に。前回の遊んだときのログを押し出さないように）
     update::run_hooks();
     let log = logging::init();
+    crash::start();
     // 主のスレッドの panic は、ログに書いたうえで（`logging`）ここで受け、終わることを知らせる
     let error = match std::panic::catch_unwind(run) {
-        Ok(Ok(())) => return ExitCode::SUCCESS,
+        Ok(Ok(())) => {
+            crash::clear();
+            return ExitCode::SUCCESS;
+        }
         Ok(Err(e)) => {
             log::error!("{e:#}");
+            crash::note_error(&e);
             format!("{e:#}")
         }
         Err(_) => logging::main_panic().unwrap_or_else(|| "panic".to_owned()),

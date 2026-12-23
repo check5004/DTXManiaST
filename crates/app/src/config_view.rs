@@ -30,7 +30,7 @@ use library::Progress;
 use winit::keyboard::KeyCode;
 
 use crate::config::{Config, MASTER_VOLUME_STEP};
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Opt};
 use crate::inputs::{LaneSource, keyboard, lane_label, target_label};
 use crate::model_check::{self, Check, Outcome};
 use crate::settings::{self, Group, Kind};
@@ -314,6 +314,10 @@ pub enum ItemId {
     Version,
     /// 開発者メニューを開く（開発者モードのときだけ）
     DevMenu,
+    /// 音と光に合わせて叩いて、入力の補正と表示の補正を測る画面を開く
+    Sync,
+    /// 初めての案内（言語・電子ドラム・曲・遅れ）をもう一度開く
+    Guide,
     /// 開発者モードを OFF にする
     DevOff,
     /// 簡易設定から、選んでいる曲の区間練習へ
@@ -731,7 +735,7 @@ fn value_row(s: Setting, c: &Config) -> Row {
             (-(OFFSET_RANGE as i64), OFFSET_RANGE as i64, 1),
             Some(def),
             Fmt::Ms,
-            t("Adjusts hit timing for every song. Raise it if you're always late, lower it if you're always early (- and = during play).", "すべての曲の、叩いた時刻の補正です。ずれがいつも遅めなら大きく、早めなら小さくします（演奏中は - と = キー）。")
+            t("Adjusts hit timing for every song. Raise it if you're always late, lower it if you're always early (- and = during play).\nNot sure? Use Calibrate Timing in Settings > Timing.", "すべての曲の、叩いた時刻の補正です。ずれがいつも遅めなら大きく、早めなら小さくします（演奏中は - と = キー）。\n分からなければ、設定 ＞ タイミング の「遅れを合わせる」で測れます。")
                 .to_owned(),
         ),
         Setting::VisualAdjust => number(
@@ -741,7 +745,7 @@ fn value_row(s: Setting, c: &Config) -> Row {
             (-(OFFSET_RANGE as i64), OFFSET_RANGE as i64, 1),
             Some(def),
             Fmt::Ms,
-            t("Shifts where notes are drawn. Use it when notes look out of sync with the music. Judgment isn't affected.\nYou can also change it with [ and ] during play.", "譜面の表示の補正です。音と見た目がずれて見えるときに直します。判定は変わりません。\n演奏中は [ と ] キーでも変えられます。")
+            t("Shifts where notes are drawn. Use it when notes look out of sync with the music. Judgment isn't affected.\nYou can also change it with [ and ] during play.\nNot sure? Use Calibrate Timing in Settings > Timing.", "譜面の表示の補正です。音と見た目がずれて見えるときに直します。判定は変わりません。\n演奏中は [ と ] キーでも変えられます。\n分からなければ、設定 ＞ タイミング の「遅れを合わせる」で測れます。")
                 .to_owned(),
         ),
         Setting::MasterVolume => number(
@@ -865,7 +869,7 @@ fn drill_row_at(d: Drill, c: &Config, at: i64) -> Row {
         Drill::Rule => pick(
             t("Pass Rule", "合格の基準"),
             &[t("Lenient", "ゆるい"), t("Normal", "ふつう"), t("Strict", "きびしい")],
-            t("How many misses on the same beat (POOR or MISS) in one step send you back to play it again. Misses on different beats don't add up.\nLenient: 3.\nNormal: 2.\nStrict: just 1.", "1 つの段で、同じ拍を何回ミス（POOR か MISS）したら、その段をもう一度やるかです。違う拍のミスは合わせて数えません。\nゆるい: 3 回。\nふつう: 2 回。\nきびしい: 1 回でも。"),
+            t("How many misses on the same beat (OK or MISS) in one step send you back to play it again. Misses on different beats don't add up.\nLenient: 3.\nNormal: 2.\nStrict: just 1.", "1 つの段で、同じ拍を何回ミス（OK か MISS）したら、その段をもう一度やるかです。違う拍のミスは合わせて数えません。\nゆるい: 3 回。\nふつう: 2 回。\nきびしい: 1 回でも。"),
         ),
         Drill::StepLaps => pick(
             t("Loops per Step", "1 段の周回数"),
@@ -1893,6 +1897,25 @@ pub fn lane_value(sources: &[LaneSource]) -> String {
         .join("　")
 }
 
+/// [`lane_value`] を、レーンの丸の中に収まるように短くしたもの（同じ番号は 1 つにまとめ、パッドがあればキーは省く）
+fn lane_brief(sources: &[LaneSource]) -> String {
+    const SHOWN: usize = 3;
+    let mut pads: Vec<&str> = Vec::new();
+    for s in sources.iter().filter(|s| s.source != keyboard()) {
+        for i in &s.inputs {
+            if !pads.contains(&i.as_str()) {
+                pads.push(i);
+            }
+        }
+    }
+    if pads.is_empty() {
+        return lane_value(sources);
+    }
+    let more = if pads.len() > SHOWN { "…" } else { "" };
+    pads.truncate(SHOWN);
+    pads.join(" ") + more
+}
+
 /// 一覧の行
 pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
     let c = info.config;
@@ -2111,6 +2134,17 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
         }
         Page::Cat(Cat::Timing) => {
             let r = s.at("");
+            r.push(action(
+                ItemId::Sync,
+                t("Calibrate Timing", "遅れを合わせる"),
+                t("Hit and Measure", "叩いて測る").to_owned(),
+                t(
+                    "Hit along with a click, then with a light on the screen, 16 times each. The game works out the input and visual offsets for you. Takes about a minute.\nDo it when you first set up, and again when you change your speakers, display or drums.",
+                    "カチッという音と画面の光に合わせて 16 回ずつ叩くと、入力の補正と表示の補正のちょうどよい値が分かります（1 分ほど）。\n初めて遊ぶときと、スピーカー・モニター・電子ドラムを替えたときに。",
+                )
+                .to_owned(),
+                None,
+            ));
             r.push(value_row(Setting::InputAdjust, c));
             r.push(value_row(Setting::VisualAdjust, c));
             s.table(Group::Timing, v);
@@ -2339,6 +2373,17 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             if let Some(rb) = info.rollback {
                 s.at("").push(versions_row(rb));
             }
+            s.at(" ").push(action(
+                ItemId::Guide,
+                t("Getting Started Guide", "はじめの案内"),
+                t("Show Again", "もう一度見る").to_owned(),
+                t(
+                    "Goes through the first setup again: language, e-drums, songs, and timing.\nNothing changes unless you choose something new.",
+                    "言語、電子ドラム、曲、遅れの合わせ方を、もう一度順に案内します。\n選び直さなければ、今の設定は変わりません。",
+                )
+                .to_owned(),
+                None,
+            ));
             s.at(" ").push(action(
                 ItemId::OpenCredits,
                 t("Credits", "クレジット"),
@@ -3469,6 +3514,8 @@ pub struct ConfigView {
     leaving: bool,
     /// 選曲や一時停止に重ねる板（左の列が無く、一番上で戻ると閉じる）
     panel: bool,
+    /// 開いた一覧だけを使う（初めての案内から開いたとき。その一覧で戻ると、画面を出る）
+    single: bool,
     /// カーソルのある項目（一覧を描いたか、操作したときのもの）
     focused: Option<ItemId>,
 }
@@ -3496,18 +3543,55 @@ impl ConfigView {
             entered: Instant::now(),
             leaving: false,
             panel: false,
+            single: false,
             focused: None,
         }
     }
 
-    /// 選曲の簡易設定や、演奏中の一時停止の板（[`Page::Quick`] か [`Page::Pause`]）
+    /// 選曲の簡易設定や、演奏中の一時停止の板（[`Page::Quick`] か [`Page::Pause`]）。
+    /// 初めての案内では、機種の一覧（[`Page::DeviceModel`]。今の機種を選んでおく）
     pub fn panel(page: Page) -> Self {
+        let cursor = match page {
+            Page::DeviceModel(_) => FRESH,
+            _ => 0,
+        };
         Self {
             focus_list: true,
-            stack: vec![Level { page, cursor: 0 }],
+            stack: vec![Level { page, cursor }],
             panel: true,
             ..Self::new()
         }
+    }
+
+    /// パッドを順に叩いて割り当てるだけの板（初めての案内から）
+    pub fn assign_panel() -> Self {
+        let mut v = Self::panel(Page::Lanes);
+        v.start_flow();
+        v
+    }
+
+    /// 初めての案内から開く、`page` だけの画面（一覧の `cursor` 行目から開いた形で、戻ると画面を出る）
+    pub fn single(cat: Cat, cursor: usize, page: Page) -> Self {
+        Self {
+            single: true,
+            ..Self::starting_at(cat, cursor, page)
+        }
+    }
+
+    /// 下に出している短い知らせを取り出す（板を閉じて、下の画面で出すとき）
+    pub fn take_toast(&mut self) -> Option<String> {
+        self.toast.take().map(|(text, _)| text)
+    }
+
+    /// パッドを順に叩いて割り当て始める
+    fn start_flow(&mut self) {
+        let now = Instant::now();
+        self.flow = Some(Flow {
+            at: 0,
+            since: now,
+            guard: now + FLOW_GUARD,
+            got: vec![None; PADS.len()],
+        });
     }
 
     /// 一番上の一覧にいて、選択肢・確認・割り当ての待ちを開いていない（板なら、戻ると閉じるところ）
@@ -3763,13 +3847,7 @@ impl ConfigView {
                 }
                 Ctl::Action { confirm: None } => {
                     if id == ItemId::AssignAll {
-                        let now = Instant::now();
-                        self.flow = Some(Flow {
-                            at: 0,
-                            since: now,
-                            guard: now + FLOW_GUARD,
-                            got: vec![None; PADS.len()],
-                        });
+                        self.start_flow();
                         return Response::se(Se::Decide);
                     }
                     // 機種を決めたら、機器の設定に戻る
@@ -3797,6 +3875,9 @@ impl ConfigView {
 
     /// 一つ上の一覧へ（分類の一覧なら左の列へ。重ねた板なら閉じる）
     fn back(&mut self) -> Response {
+        if self.single && self.stack.len() <= 2 {
+            return self.leave(Se::Cancel);
+        }
         if self.stack.len() > 1 {
             self.stack.pop();
         } else if self.panel {
@@ -3972,11 +4053,15 @@ impl ConfigView {
     fn end_flow(&mut self) {
         if let Some(f) = self.flow.take() {
             let n = f.got.iter().flatten().count();
-            self.toast(tf!(
-                "Assigned {} by hitting",
-                "{}を割り当てました",
-                count(n, "lane", "lanes", "レーン")
-            ));
+            self.toast(if n == 0 {
+                t("No pads were changed", "割り当ては変えていません").to_owned()
+            } else {
+                tf!(
+                    "Assigned {} by hitting",
+                    "{}を割り当てました",
+                    count(n, "lane", "lanes", "レーン")
+                )
+            });
         }
     }
 }
@@ -4310,6 +4395,9 @@ impl ConfigView {
         }
         if let Some(cf) = &self.confirm {
             draw_confirm(c, g, cf);
+        }
+        if let Some(f) = &self.flow {
+            draw_flow(c, g, f, info);
         }
         ui::legend(c, g, &hints_for(self, picked.or(row)));
         if self
@@ -4896,6 +4984,9 @@ fn draw_preview(
         Some(ItemId::AudioDevice) => {
             preview_output(c, g, crate::output::output_state(), (x, y, w, h));
         }
+        Some(ItemId::Table(settings::DISCORD)) => {
+            preview_discord(c, g, cfg.settings.flag(settings::DISCORD), (x, y, w, h));
+        }
         Some(
             ItemId::Device(i)
             | ItemId::DeviceState(i)
@@ -4953,6 +5044,96 @@ fn draw_preview(
             preview_auto(c, g, cfg, (x, y, w, h));
         }
         _ => ui::pad_roles(c, g, x, y, w, h),
+    }
+}
+
+/// Discord での見え方と、つながり具合
+fn preview_discord(c: &Canvas, g: &mut Gfx, on: bool, (x, y, w, h): (f32, f32, f32, f32)) {
+    use crate::discord::{Status, song_line, status};
+    let (left, inner) = (x + 14.0, w - 28.0);
+    ui::text(
+        c,
+        g,
+        t("How It Looks on Discord", "Discord での見え方"),
+        left,
+        y + 10.0,
+        &ui::plain(13.0, ui::MUTED),
+        inner,
+    );
+    let (cy, ch) = (y + 32.0, 84.0);
+    ui::round_fill(c, left, cy, inner, ch, 8.0, Color32::from_rgb(43, 45, 49));
+    const ICON: f32 = 64.0;
+    if let Some(icon) = g.skin.tex_built_in("app icon", crate::app_icon::PNG) {
+        let k = ICON / icon.w;
+        let o = Opt {
+            sx: k,
+            sy: k,
+            ..Opt::default()
+        };
+        c.draw_opt(&icon, left + 10.0, cy + 10.0, o);
+    }
+    let lx = left + ICON + 24.0;
+    let room = left + inner - lx - 10.0;
+    let white = ui::plain(15.0, Color32::from_rgb(219, 222, 225));
+    let lines = [
+        ("DTXManiaST".to_owned(), ui::bold(16.0, Color32::WHITE)),
+        (song_line("Neon Skyline", "MASTER", Some(7.45)), white),
+        (
+            t("Playing - 2:31 left", "演奏中・残り 2:31").to_owned(),
+            white,
+        ),
+    ];
+    for (i, (line, style)) in lines.iter().enumerate() {
+        let ly = cy + 9.0 + i as f32 * 22.0;
+        ui::text(c, g, line, lx, ly, style, room);
+    }
+    let (color, now) = match (on, status()) {
+        (false, _) => (
+            ui::MUTED,
+            t("OFF: nothing is shown", "OFF なので、何も出していません"),
+        ),
+        (true, Status::Connected) => (
+            ui::STRONG,
+            t("Connected to Discord", "Discord とつながっています"),
+        ),
+        (true, Status::Looking) => (
+            ui::YELLOW,
+            t(
+                "Discord isn't open on this PC",
+                "この PC で Discord のアプリが開いていません",
+            ),
+        ),
+        (true, Status::Refused) => (
+            ui::ORANGE,
+            t("Discord refused the connection", "Discord に断られました"),
+        ),
+    };
+    let sy = cy + ch + 12.0;
+    ui::round_fill(c, left + 2.0, sy + 6.0, 10.0, 10.0, 5.0, color);
+    ui::text(
+        c,
+        g,
+        now,
+        left + 20.0,
+        sy,
+        &ui::bold(15.0, Color32::WHITE),
+        inner - 20.0,
+    );
+    if on && status() == Status::Connected {
+        ui::paragraph(
+            c,
+            g,
+            t(
+                "Not showing? Make sure activity sharing is on in Discord's settings.",
+                "出ないときは、Discord の設定で、アクティビティの共有が ON か確かめてください。",
+            ),
+            left,
+            sy + 26.0,
+            inner,
+            20.0,
+            y + h - 6.0,
+            &ui::plain(13.0, ui::DIM),
+        );
     }
 }
 
@@ -5785,7 +5966,7 @@ fn draw_flow(c: &Canvas, g: &mut Gfx, f: &Flow, info: &ConfigInfo<'_>) {
         } else if i == f.at {
             t("Now", "今ここ").to_owned()
         } else {
-            lane_value(info.lanes.get(l).map_or(&[][..], Vec::as_slice))
+            lane_brief(info.lanes.get(l).map_or(&[][..], Vec::as_slice))
         };
         ui::pad_circle(
             c,
@@ -6063,6 +6244,24 @@ mod tests {
             m(r"\\.\DISPLAY1", 0, 2560, 1440, true),
             m(r"\\.\DISPLAY2", 2560, 1920, 1080, false),
         ]
+    }
+
+    #[test]
+    fn notes_inside_a_circle_are_kept_short() {
+        let source = |name: &str, inputs: &[&str]| LaneSource {
+            source: name.to_owned(),
+            inputs: inputs.iter().map(|&i| i.to_owned()).collect(),
+        };
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        let keys = source(keyboard(), &["J"]);
+        assert_eq!(lane_brief(&[]), "-");
+        assert_eq!(lane_brief(std::slice::from_ref(&keys)), "キー J");
+        // 2 台で同じ番号は 1 つに。パッドがあればキーは省く
+        let a = source("V51", &["41", "43"]);
+        let b = source("TD-17", &["43", "58"]);
+        assert_eq!(lane_brief(&[a, b, keys]), "41 43 58");
+        let many = source("V51", &["39", "41", "43", "58"]);
+        assert_eq!(lane_brief(&[many]), "39 41 43…");
     }
 
     #[test]

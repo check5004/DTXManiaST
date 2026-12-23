@@ -23,6 +23,8 @@ use i18n::{Tr, t, tf};
 
 /// issue を作るリポジトリの「新しい issue」の画面
 pub const NEW_ISSUE_URL: &str = "https://github.com/check5004/DTXManiaST/issues/new";
+/// issue の一覧（ブラウザを開けないときに、画面に出す）
+pub const ISSUES_URL: &str = "github.com/check5004/DTXManiaST/issues";
 /// ブラウザに渡す URL の長さの上限。GitHub は 8 KB ほどで 414 を返すので余裕を見る
 pub const MAX_URL: usize = 7000;
 /// 道具が返す本文の上限（文字）。issue の本文の上限は 65,536 文字で、環境の節を足す分を空けておく
@@ -314,6 +316,7 @@ pub enum Send {
 }
 
 impl Report {
+    /// 開発者メニューの報告
     pub fn new(
         key: &str,
         finding: Finding,
@@ -321,19 +324,27 @@ impl Report {
         env: &Environment,
         names: &Names,
     ) -> Self {
-        let title = format!("{TITLE_MARK} {}", finding.title.trim());
-        let compose = |body: &str| {
-            format!(
-                "{}\n\n---\n\n{}\n{}\n",
-                body.trim_end(),
-                env.markdown(),
-                tf!(
-                    "_Made in the developer menu of DTXManiaST {}._",
-                    "_DTXManiaST {} の開発者メニューで作りました。_",
-                    crate::version::current()
-                )
-            )
-        };
+        let made = tf!(
+            "_Made in the developer menu of DTXManiaST {}._",
+            "_DTXManiaST {} の開発者メニューで作りました。_",
+            crate::version::current()
+        );
+        Self::made_by(key, TITLE_MARK, &made, finding, labels, env, names)
+    }
+
+    /// 題の頭に付ける印 `mark` と、最後の行（どこで作ったか）`made` を決めて作る
+    pub fn made_by(
+        key: &str,
+        mark: &str,
+        made: &str,
+        finding: Finding,
+        labels: &[&str],
+        env: &Environment,
+        names: &Names,
+    ) -> Self {
+        let title = format!("{mark} {}", finding.title.trim());
+        let compose =
+            |body: &str| format!("{}\n\n---\n\n{}\n{made}\n", body.trim_end(), env.markdown());
         let full = redact(&compose(&finding.body), names);
         let body = redact(&compose(&clip(&finding.body, MAX_FINDING)), names);
         Self {
