@@ -77,6 +77,7 @@ mod play_view;
 mod practice;
 mod practice_hud;
 mod practice_menu;
+mod privacy;
 mod progress;
 mod ranking_view;
 mod records_view;
@@ -4901,6 +4902,27 @@ impl App {
                         "Couldn't open a browser. Please open {} yourself.",
                         "ブラウザを開けませんでした。{} を開いてください",
                         credits::url()
+                    ));
+                }
+            },
+            ItemId::OpenPrivacy => match privacy::open() {
+                Ok(editor::Opened::Opened) => {
+                    log::info!("opened the privacy policy: {}", privacy::url());
+                    self.config_toast(
+                        t(
+                            "Opened the privacy policy in your browser",
+                            "ブラウザでプライバシーポリシーを開きました",
+                        )
+                        .to_owned(),
+                    );
+                }
+                Ok(editor::Opened::Recently) => {}
+                Err(e) => {
+                    log::warn!("could not open the privacy policy: {e}");
+                    self.config_toast(tf!(
+                        "Couldn't open a browser. Please open {} yourself.",
+                        "ブラウザを開けませんでした。{} を開いてください",
+                        privacy::url()
                     ));
                 }
             },

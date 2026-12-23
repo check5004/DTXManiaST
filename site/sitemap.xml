@@ -10,4 +10,14 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://dtxmaniast.tates.app/"/>
     <xhtml:link rel="alternate" hreflang="ja" href="https://dtxmaniast.tates.app/ja/"/>
   </url>
+  <url>
+    <loc>https://dtxmaniast.tates.app/privacy/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dtxmaniast.tates.app/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dtxmaniast.tates.app/ja/privacy/"/>
+  </url>
+  <url>
+    <loc>https://dtxmaniast.tates.app/ja/privacy/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dtxmaniast.tates.app/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dtxmaniast.tates.app/ja/privacy/"/>
+  </url>
 </urlset>

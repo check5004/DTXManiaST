@@ -319,6 +319,12 @@ Windows では `%APPDATA%\DTXManiaST` に保存されます（設定の `config.
 </details>
 
 <details>
+<summary><b>個人情報や遊んだ内容を集めていますか？</b></summary>
+
+集めていません。設定と記録はお使いの PC の中に保存され、広告や利用状況の収集もありません。アプリがインターネットを使うのは、GitHub でアップデートを確認するとき（確認しない設定にもできます）と、ダウンロードするときです。不具合などの報告は、自分で送ったときだけ開発者に届きます。詳しくは[プライバシーポリシー](https://dtxmaniast.tates.app/ja/privacy/)をご覧ください。
+</details>
+
+<details>
 <summary><b>自分で譜面を作りたいときは？</b></summary>
 
 ブラウザで使える無料の譜面エディタ [DTX Web Editor](https://dtxeditor.tates.app/) で作れます。詳しくは[譜面を作る](#譜面を作る)をご覧ください。
@@ -327,7 +333,7 @@ Windows では `%APPDATA%\DTXManiaST` に保存されます（設定の `config.
 <details>
 <summary><b>うまく動かないときは？</b></summary>
 
-[Issue](https://github.com/check5004/DTXManiaST/issues) でお知らせください。上のフォルダにある `dtxmaniast.log` を添えていただけると助かります。
+[Issue](https://github.com/check5004/DTXManiaST/issues) でお知らせください。上のフォルダにある `dtxmaniast.log` を添えていただけると助かります。Issue はだれでも読めます。ログのフォルダの場所には Windows のユーザー名が入っていることがあるので、知られたくないときは消してから添えてください。
 
 ゲームがエラーで終了したときは、次に起動したときに、知らせるかどうかを聞きます。「送る内容を見る」を選ぶと、必要な情報を入れた Issue の下書きがブラウザで開きます。自分で送るまでは何も送られません。
 </details>
