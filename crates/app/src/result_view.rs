@@ -137,6 +137,8 @@ impl Clear {
 
 /// 結果の画面に出すもの
 pub struct ResultInfo {
+    /// プレイヤー名（空なら何も出さない）
+    pub player: String,
     pub title: String,
     pub artist: String,
     pub preimage: Option<PathBuf>,
@@ -408,6 +410,7 @@ impl ResultView {
             g,
             (X, Y),
             &PanelNumbers {
+                player: &self.info.player,
                 tally: &self.info.tally,
                 rate: f.rate,
                 level: self.info.level.unwrap_or(0.0),
@@ -893,6 +896,7 @@ mod tests {
 
     fn info(rate: f64, best: Option<BestScore>, practice: bool) -> ResultInfo {
         ResultInfo {
+            player: String::new(),
             title: "t".into(),
             artist: "a".into(),
             preimage: None,

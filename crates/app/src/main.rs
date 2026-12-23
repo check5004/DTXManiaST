@@ -108,6 +108,7 @@ mod sync_view;
 mod takeover;
 mod tempo_hud;
 mod text;
+mod text_field;
 mod time;
 mod title_view;
 mod today;
@@ -2721,7 +2722,8 @@ impl App {
         play.begin();
         let lag = play_view::LagDigits::from_config(&self.config);
         let looks = play_view::Looks::from_settings(&self.config.settings);
-        let view = PlayView::new(&play, difficulty, lag, looks);
+        let mut view = PlayView::new(&play, difficulty, lag, looks);
+        view.player.clone_from(&self.config.player_name);
         self.message = None;
         self.quick = None;
         // 譜面の音を切ったままだと、叩いても音が出ないわけが分からない。始めにしばらく知らせる
@@ -3201,7 +3203,8 @@ impl App {
                 play.begin();
                 let lag = play_view::LagDigits::from_config(&self.config);
                 let looks = play_view::Looks::from_settings(&self.config.settings);
-                let view = PlayView::new(&play, difficulty, lag, looks);
+                let mut view = PlayView::new(&play, difficulty, lag, looks);
+                view.player.clone_from(&self.config.player_name);
                 self.quick = None;
                 let run = ReplayRun::new(Box::new(play), Box::new(view), back, &when);
                 self.screen = Screen::Replay(Box::new(run));
@@ -3404,6 +3407,7 @@ impl App {
             .show_lag_hit_count
             .then_some(self.config.show_lag_time_color == 1);
         let view = ResultView::new(ResultInfo {
+            player: self.config.player_name.clone(),
             title: outcome.title.clone(),
             artist: outcome.artist.clone(),
             preimage: p.preimage.clone(),
@@ -4113,6 +4117,14 @@ impl App {
         match action {
             ConfigAction::Set(id, v) => self.config_set(id, v),
             ConfigAction::Run(id) => self.config_run(id),
+            ConfigAction::Name => {
+                if let Screen::Config(view, _) = &mut self.screen
+                    && let Some(name) = view.take_name()
+                {
+                    self.config.player_name = name;
+                    self.config.save();
+                }
+            }
             ConfigAction::TogglePad(target, port, note) => {
                 let ports = self.ports().to_vec();
                 let added = inputs::toggle_note(&mut self.config, &ports, port, note, target);
@@ -5068,6 +5080,11 @@ impl App {
     fn config_run(&mut self, id: ItemId) {
         match id {
             ItemId::DrumMix => self.open_mixer(),
+            ItemId::PlayerName => {
+                if let Screen::Config(view, _) = &mut self.screen {
+                    view.open_name(&self.config.player_name);
+                }
+            }
             ItemId::AddSongDir => {
                 if let Some(dir) = ui::pick_folder(t("Choose a Song Folder", "曲のフォルダを選ぶ"))
                 {
@@ -5405,6 +5422,15 @@ impl App {
                     self.config_response(r);
                     return;
                 }
+                // 名前を打っているあいだは、Space や矢印も欄のもの（字は feed_text が受け取る）
+                if view.typing()
+                    && !matches!(
+                        code,
+                        KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
+                    )
+                {
+                    return;
+                }
                 let input = match code {
                     KeyCode::ArrowUp => ConfigInput::Up,
                     KeyCode::ArrowDown => ConfigInput::Down,
@@ -5708,17 +5734,13 @@ impl App {
                 )
             }
             KeyCode::ArrowUp | KeyCode::ArrowDown => {
-                let d = if code == KeyCode::ArrowUp {
-                    0.05
-                } else {
-                    -0.05
-                };
-                self.config.scroll_px_per_ms = (self.config.scroll_px_per_ms + d).clamp(0.1, 3.0);
+                let d = if code == KeyCode::ArrowUp { 1 } else { -1 };
+                self.config.set_scroll_step(self.config.scroll_step() + d);
                 self.config.save();
                 tf!(
-                    "Scroll speed {:.2}",
-                    "譜面の速さ {:.2}",
-                    self.config.scroll_px_per_ms
+                    "Scroll speed {}",
+                    "譜面の速さ {}",
+                    config::scroll_text(self.config.scroll_step())
                 )
             }
             KeyCode::KeyI => {
@@ -7544,7 +7566,11 @@ impl App {
                 info.backups = &self.backups;
                 info.rollback = self.rollback.supported().then_some(&self.rollback);
                 let rows = config_view::rows(view.page(), &info);
+                ctx.input(|i| view.feed_text(&i.events));
                 view.draw(&c, &mut self.gfx, &rows, &info);
+                if let Some(ime) = view.ime() {
+                    ctx.output_mut(|o| o.ime = Some(ime));
+                }
                 if let Some(m) = &self.mixer {
                     m.draw(&c, &mut self.gfx);
                 }

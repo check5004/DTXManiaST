@@ -643,6 +643,8 @@ const SECTIONS: usize = 64;
 
 pub struct PlayView {
     entered: Instant,
+    /// 左のパネルに出すプレイヤー名（空なら何も出さない）
+    pub player: String,
     /// 難易度の名前の絵の段（[`difficulty_row`]）
     pub difficulty: usize,
     /// 叩いた時刻と強さ（レーンの光）
@@ -1036,6 +1038,7 @@ impl PlayView {
         }
         Self {
             entered: now,
+            player: String::new(),
             difficulty,
             flush: [None; LANES],
             pads: [PadState::new(now); LANES],
@@ -2526,6 +2529,7 @@ impl PlayView {
             g,
             (22.0, 250.0),
             &PanelNumbers {
+                player: &self.player,
                 tally: &self.tally,
                 rate: self.rate(practice),
                 level: play.level.unwrap_or(0.0),
@@ -2544,13 +2548,9 @@ impl PlayView {
             return;
         };
         c.part(&frame, X, top, src(0.0, 0.0, frame.w, 47.0));
-        // 落ちる速さのアイコン（上流の速さの段 n は 0.089375 × (n + 1) ドット/ミリ秒）
+        // 譜面の速さのアイコン（設定や ↑↓ の知らせと同じ数）
         if let Some(t) = g.skin.tex("Graphics/7_panel_icons.jpg") {
-            // 段は 21 まで。絵の段が足りなければ、絵にある一番下の段で止める
-            let rows = (t.h / 48.0).floor().max(1.0);
-            let n = (px_per_ms / 0.089375 - 1.0)
-                .round()
-                .clamp(0.0, (rows - 1.0).min(20.0));
+            let n = (crate::config::scroll_step(px_per_ms) - 1) as f32;
             c.draw_opt(
                 &t,
                 -37.0 + X + frame.w,
@@ -3096,6 +3096,8 @@ pub fn draw_mini_lanes(
 
 /// 7_SkillPanel.png に出す数字
 pub struct PanelNumbers<'a> {
+    /// プレイヤー名（空なら何も出さない）
+    pub player: &'a str,
     pub tally: &'a Tally,
     /// 達成率（0〜100）
     pub rate: f64,
@@ -3106,6 +3108,8 @@ pub struct PanelNumbers<'a> {
     pub counts_only: bool,
 }
 
+/// 7_SkillPanel.png のいちばん上の帯で、名前に使える幅
+const PANEL_NAME_W: f32 = 228.0;
 /// 7_SkillPanel.png の判定の数の欄の下の端（緑の線のすぐ下）
 const PANEL_COUNTS_H: f32 = 262.0;
 /// 7_SkillPanel.png の下の縁の高さ
@@ -3135,9 +3139,10 @@ pub fn draw_skill_panel(
             c.draw(&t, x, y);
         }
     }
-    // 名前（上流は Config.ini の名前、無ければ GUEST）
-    if let Some(t) = g.texts.get("GUEST", &Style::plain(20.0, Color32::WHITE)) {
-        t.draw(c, x - 2.0, y + 26.0, 1.0, 1.0);
+    if !n.player.is_empty()
+        && let Some(t) = g.texts.get(n.player, &Style::plain(20.0, Color32::WHITE))
+    {
+        t.draw_fit(c, x + 14.0, y + 22.0, PANEL_NAME_W);
     }
     let small = g.skin.tex("Graphics/7_Ratenumber_s.png");
     let large_tex = g.skin.tex("Graphics/7_Ratenumber_l.png");
@@ -3479,6 +3484,15 @@ mod tests {
             let rows = DIFFICULTY_ROWS.len() as u32;
             assert_eq!((img.width(), img.height()), (w, h * rows), "{file}");
         }
+    }
+
+    #[test]
+    fn every_scroll_speed_has_its_icon() {
+        let bytes = crate::skin::read("Graphics/7_panel_icons.jpg").expect("絵がある");
+        let img = image::load_from_memory(&bytes).expect("読める");
+        let (first, last) = crate::config::SCROLL_STEPS;
+        assert_eq!(first, 1);
+        assert_eq!((img.width(), img.height()), (42, 48 * last as u32));
     }
 
     #[test]

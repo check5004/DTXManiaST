@@ -728,9 +728,9 @@ fn play_info(ui: &mut egui::Ui, o: &PlayOverlay<'_>, s: f32) {
         o.config.visual_offset_ms
     )));
     ui.label(small(tf!(
-        "Scroll speed {:.2} (↑ / ↓)",
-        "譜面の速さ {:.2}（↑ / ↓）",
-        o.config.scroll_px_per_ms
+        "Scroll speed {} (↑ / ↓)",
+        "譜面の速さ {}（↑ / ↓）",
+        crate::config::scroll_text(o.config.scroll_step())
     )));
     ui.label(small(tf!(
         "Hit sounds {} ({})",

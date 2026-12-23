@@ -512,7 +512,7 @@ d.line((0, 5, 7, 5), fill=(190, 255, 130, 220))
 save(hb, "ScreenPlayDrums hit-bar.png")
 
 # ---- 左の板 7_SkillPanel.png（257×439。play_view.rs の draw_skill_panel）
-# 名前は (x-2, 26)、判定の行は y 72 + 30k、数は x 80〜160、割合は x 167〜247、
+# 名前は (14, 22)、判定の行は y 72 + 30k、数は x 80〜160、割合は x 167〜247、
 # 難易度の札は (14, 266) の 60 角、達成率は (58, 277)、スキルは (88, 363)
 W, H = 257, 439
 sp_img, sp_mask = panel(W, H, (2, 2, 254, 428), radius=8, fill=(15, 15, 19), alpha=228)
@@ -595,9 +595,10 @@ for (bx, by), col in [((0, 0), (110, 200, 255)), ((64, 0), (255, 220, 60)), ((0,
     glyphs(s, cells, BLACK, 15, xscale=0.9, fill=col, stroke=2)
 save(s, "7_lag numbers.png")
 
-# ---- 落ちる速さのアイコン 7_panel_icons.jpg（42×48 の段。0.5〜10.5 の 21 段。32×32 に縮めて描かれる。v2 は 8.0 までの 16 段だった）
-s = Image.new("RGBA", (42, 48 * 21), (0, 0, 0, 255))
-for i in range(21):
+# ---- 譜面の速さのアイコン 7_panel_icons.jpg（42×48 の段。0.5〜16.5 の 33 段で、config.rs の SCROLL_STEPS と同じ。
+#      32×32 に縮めて描かれる。v2 は 8.0 までの 16 段だった）
+s = Image.new("RGBA", (42, 48 * 33), (0, 0, 0, 255))
+for i in range(33):
     cell = Image.new("RGBA", (42 * 4, 48 * 4), (8, 8, 10, 255))
     text_on(cell, (84, 34), "SPEED", BLACK_IT, 40, LIME, anchor="mm")
     value = f"{(i + 1) * 0.5:.1f}"

@@ -20,7 +20,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use dtx::{DrumLane, KindSet, SoundKind};
-use egui::Color32;
+use egui::{Color32, Rect};
 use engine::input::{Preset, Target};
 use engine::practice::{
     LoopStyle, PassRule, SPEED_MAX, SPEED_MIN, SPEED_STEP, STEP_LAPS_CHOICES, STEP_SPEED,
@@ -29,7 +29,9 @@ use engine::practice::{
 use library::Progress;
 use winit::keyboard::KeyCode;
 
-use crate::config::{Config, MASTER_VOLUME_STEP};
+use crate::config::{
+    Config, MASTER_VOLUME_STEP, PLAYER_NAME_MAX, SCROLL_STEPS, scroll_step, scroll_text,
+};
 use crate::gfx::{Canvas, Gfx, Opt};
 use crate::inputs::{LaneSource, keyboard, lane_label, target_label};
 use crate::model_check::{self, Check, Outcome};
@@ -40,6 +42,7 @@ use crate::sound_kinds::{self, KindCount};
 use crate::stretch::Pitch;
 use crate::takeover::{self, Part};
 use crate::text::Style;
+use crate::text_field::{self, TextField};
 use crate::title_view::draw_scanning;
 use crate::update::{self, Asked, UpdateMode};
 use crate::version;
@@ -148,8 +151,8 @@ impl Cat {
                 "曲のフォルダ、曲の再読み込み、譜面エディタ。",
             ),
             Cat::App => t(
-                "Language, updates, credits, and importing from other DTXMania.",
-                "言語、アップデート、クレジット、他の DTXMania からの引き継ぎ。",
+                "Language, player name, updates, credits, and importing from other DTXMania.",
+                "言語、プレイヤー名、アップデート、クレジット、他の DTXMania からの引き継ぎ。",
             ),
             Cat::View => t(
                 "Scroll speed and direction, note hiding, lanes and notes, and screen elements.",
@@ -318,6 +321,8 @@ pub enum ItemId {
     Sync,
     /// 初めての案内（言語・電子ドラム・曲・遅れ）をもう一度開く
     Guide,
+    /// 演奏と結果の画面に出すプレイヤー名（決定で打つ欄を開く）
+    PlayerName,
     /// 開発者モードを OFF にする
     DevOff,
     /// 簡易設定から、選んでいる曲の区間練習へ
@@ -405,7 +410,7 @@ pub enum ItemId {
 /// 数の見せ方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fmt {
-    /// 20 で割って小数 2 桁（譜面の速さ）
+    /// 譜面の速さの段（[`crate::config::scroll_text`]）
     Speed,
     /// 符号つきのミリ秒
     Ms,
@@ -424,7 +429,7 @@ pub enum Fmt {
 impl Fmt {
     pub fn show(self, v: i64) -> String {
         match self {
-            Fmt::Speed => format!("{:.2}", v as f64 / 20.0),
+            Fmt::Speed => scroll_text(v),
             Fmt::Ms => format!("{v:+} ms"),
             Fmt::Channel if v == 0 => t("All", "すべて").to_owned(),
             Fmt::OffZero if v == 0 => "OFF".to_owned(),
@@ -668,13 +673,13 @@ fn action(id: ItemId, name: &str, value: String, desc: String, confirm: Option<S
     }
 }
 
-/// 設定の値を一覧の数にする（ON / OFF は 1 と 0、選択肢は何番目か、譜面の速さは 20 倍）
+/// 設定の値を一覧の数にする（ON / OFF は 1 と 0、選択肢は何番目か、譜面の速さは段）
 pub fn get(s: Setting, c: &Config) -> i64 {
     match s {
         Setting::MasterVolume => i64::from(c.master_volume()),
         Setting::InputAdjust => c.input_offset_ms.round() as i64,
         Setting::VisualAdjust => c.visual_offset_ms.round() as i64,
-        Setting::ScrollSpeed => (f64::from(c.scroll_px_per_ms) * 20.0).round() as i64,
+        Setting::ScrollSpeed => c.scroll_step(),
         Setting::StageFailed => i64::from(c.stage_failed()),
         Setting::HitSound => i64::from(c.drum_sounds),
         Setting::ShowLagTime => i64::from(c.show_lag_time.min(2)),
@@ -695,7 +700,7 @@ pub fn set(s: Setting, c: &mut Config, v: i64) {
         Setting::MasterVolume => c.set_master_volume(v),
         Setting::InputAdjust => c.input_offset_ms = v.clamp(-r, r) as f64,
         Setting::VisualAdjust => c.visual_offset_ms = v.clamp(-r, r) as f64,
-        Setting::ScrollSpeed => c.scroll_px_per_ms = (v.clamp(2, 60) as f64 / 20.0) as f32,
+        Setting::ScrollSpeed => c.set_scroll_step(v),
         Setting::StageFailed => c.stage_failed = Some(v != 0),
         Setting::HitSound => c.drum_sounds = v != 0,
         Setting::ShowLagTime => c.show_lag_time = v.clamp(0, 2) as u8,
@@ -726,7 +731,7 @@ fn value_row(s: Setting, c: &Config) -> Row {
             id,
             t("Scroll Speed", "譜面の速さ"),
             at,
-            (2, 60, 1),
+            (SCROLL_STEPS.0, SCROLL_STEPS.1, 1),
             Some(def),
             Fmt::Speed,
             t("How fast notes scroll. Higher is faster, with more space between notes.\nYou can also change it with ↑↓ during play.", "音符の流れる速さです。大きいほど速く流れ、音符の間が広がります。\n演奏中は ↑↓ キーでも変えられます。")
@@ -2388,6 +2393,21 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
         }
         Page::Cat(Cat::App) => {
             s.at("").push(value_row(Setting::Language, c));
+            s.at("").push(action(
+                ItemId::PlayerName,
+                player_name_label(),
+                if c.player_name.is_empty() {
+                    t("None", "なし").to_owned()
+                } else {
+                    c.player_name.clone()
+                },
+                t(
+                    "Your name at the top of the left panel on the play and results screens. Leave it blank to show nothing.\nIt stays on this computer and is never sent anywhere.",
+                    "演奏と結果の画面の、左のパネルのいちばん上に出す名前です。空にすると、何も出ません。\nこのパソコンの中だけで使い、どこにも送りません。",
+                )
+                .to_owned(),
+                None,
+            ));
             s.at("").push(value_row(Setting::Update, c));
             s.table(Group::App, v);
             s.at("").push(check_update_row(&info.update));
@@ -3472,6 +3492,8 @@ pub enum ConfigAction {
     Set(ItemId, i64),
     /// 動かす（曲のフォルダを足す・外す、探し直す、割り当てを戻す）
     Run(ItemId),
+    /// 打った名前（[`ConfigView::take_name`]）に決める
+    Name,
     /// MIDI のポート（何番目か）のノートを、レーンか特殊な音に足す。もう割り当ててあれば外す
     TogglePad(Target, usize, u8),
     /// キーボードのキーを、レーンに足す。もう割り当ててあれば外す
@@ -3557,6 +3579,10 @@ pub struct ConfigView {
     /// 決定してから叩くのを待っているレーンと、待ち始めた時刻
     wait: Option<(Target, Instant)>,
     flow: Option<Flow>,
+    /// プレイヤー名を打っている欄
+    name: Option<TextField>,
+    /// その欄と、カーソルを描いた場所（日本語入力の候補を出す所）
+    name_at: Option<(Rect, Rect)>,
     toast: Option<(String, Instant)>,
     entered: Instant,
     /// 出ると決めた（あとは操作を受け付けない）
@@ -3588,6 +3614,8 @@ impl ConfigView {
             confirm: None,
             wait: None,
             flow: None,
+            name: None,
+            name_at: None,
             toast: None,
             entered: Instant::now(),
             leaving: false,
@@ -3788,6 +3816,19 @@ impl ConfigView {
         if self.confirm.is_some() {
             return self.confirm_input(input);
         }
+        if let Some(f) = &self.name {
+            return match input {
+                // 変換を決める Enter では閉じない
+                ConfigInput::Decide if !f.composing() => {
+                    Response::action(Se::Decide, ConfigAction::Name)
+                }
+                ConfigInput::Cancel => {
+                    self.name = None;
+                    Response::se(Se::Cancel)
+                }
+                _ => Response::default(),
+            };
+        }
         if self.picker.is_some() {
             return self.picker_input(input, rows);
         }
@@ -3796,6 +3837,34 @@ impl ConfigView {
         }
         self.sync(rows);
         self.list_input(input, rows)
+    }
+
+    /// プレイヤー名を打つ欄を開く
+    pub fn open_name(&mut self, now: &str) {
+        self.name = Some(TextField::new(now, PLAYER_NAME_MAX));
+    }
+
+    /// 名前を打っている（字のキーを操作に使わない）
+    pub fn typing(&self) -> bool {
+        self.name.is_some()
+    }
+
+    /// 打った字を欄に渡す
+    pub fn feed_text(&mut self, events: &[egui::Event]) {
+        if let Some(f) = &mut self.name {
+            f.feed(events);
+        }
+    }
+
+    /// 欄を閉じて、打った名前を受け取る
+    pub fn take_name(&mut self) -> Option<String> {
+        Some(self.name.take()?.word().trim().to_owned())
+    }
+
+    /// 名前を打っているあいだ、日本語入力の候補を出す所
+    pub fn ime(&self) -> Option<egui::output::IMEOutput> {
+        let (field, cursor) = self.name_at.filter(|_| self.typing())?;
+        Some(text_field::ime(field, cursor))
     }
 
     fn rail_input(&mut self, input: ConfigInput) -> Response {
@@ -4285,6 +4354,12 @@ fn hints_for(view: &ConfigView, row: Option<&Row>) -> Vec<ui::Hint<'static>> {
             ),
         )];
     }
+    if view.typing() {
+        return vec![
+            (&[Pad::CY, Pad::RD], t("Confirm (Enter)", "決める（Enter）")),
+            (&[Pad::LC], t("Cancel (Esc)", "やめる（Esc）")),
+        ];
+    }
     if view.confirm.is_some() {
         return vec![
             (&[Pad::HT, Pad::LT], t("Choose", "選ぶ")),
@@ -4330,6 +4405,9 @@ fn hints_for(view: &ConfigView, row: Option<&Row>) -> Vec<ui::Hint<'static>> {
     let decide = match row.map(|r| &r.ctl) {
         _ if row.is_some_and(|r| matches!(r.id, Some(ItemId::ModelChoice(..)))) => {
             t("Use This Model (Enter)", "この機種にする（Enter）")
+        }
+        _ if row.is_some_and(|r| r.id == Some(ItemId::PlayerName)) => {
+            t("Type (Enter)", "入力する（Enter）")
         }
         Some(Ctl::Toggle { .. } | Ctl::Check { .. }) => t("Toggle (Enter)", "切り替え（Enter）"),
         Some(Ctl::Choice { .. } | Ctl::Number { .. }) => t("Choose (Enter)", "選ぶ（Enter）"),
@@ -4398,6 +4476,7 @@ impl ConfigView {
         if let Some(f) = &self.flow {
             draw_flow(c, g, f, info);
         }
+        self.name_at = self.name.as_ref().map(|f| draw_name(c, g, f));
         let checking = info.check.filter(|ch| ch.running());
         if let Some(ch) = checking {
             draw_check(c, g, ch);
@@ -5464,6 +5543,7 @@ fn preview_scroll(
     let judge = y + h - 34.0;
     // 本当の速さの 3 割（見本の窓は演奏の画面より短いので）
     let px_per_ms = speed * 0.3;
+    let shown = scroll_text(scroll_step(speed));
     let now = since.elapsed().as_secs_f32() * 1000.0;
     let beat = 250.0;
     for i in 0..lanes {
@@ -5501,7 +5581,7 @@ fn preview_scroll(
     ui::text(
         c,
         g,
-        &tf!("Speed {speed:.2}", "速さ {speed:.2}"),
+        &tf!("Speed {shown}", "速さ {shown}"),
         x + 10.0,
         y + h - 22.0,
         &ui::plain(13.0, ui::MUTED),
@@ -5888,6 +5968,47 @@ fn draw_confirm(c: &Canvas, g: &mut Gfx, cf: &Confirm) {
         };
         ui::text_center(c, g, label, bx + 90.0, 383.0, &style, 170.0);
     }
+}
+
+/// プレイヤー名を打つ欄。返すのは欄とカーソルの場所
+fn draw_name(c: &Canvas, g: &mut Gfx, f: &TextField) -> (Rect, Rect) {
+    const X: f32 = 410.0;
+    const Y: f32 = 236.0;
+    const W: f32 = 460.0;
+    c.cover(Color32::from_black_alpha(140));
+    ui::pick_panel(c, X - 20.0, Y, W + 40.0, 158.0);
+    ui::text(
+        c,
+        g,
+        player_name_label(),
+        X,
+        Y + 18.0,
+        &ui::bold(20.0, Color32::WHITE),
+        W,
+    );
+    let box_y = Y + 56.0;
+    TextField::draw_frame(c, X, box_y, W);
+    let hint = t("Type a name", "名前を入力");
+    let cursor = f.draw(c, g, (X + 16.0, box_y, W - 32.0), hint);
+    ui::paragraph(
+        c,
+        g,
+        t(
+            "Type with the keyboard. Leave it blank to show no name.",
+            "キーボードで入力します。空のまま決めると、名前を出しません。",
+        ),
+        X,
+        box_y + text_field::H + 14.0,
+        W,
+        22.0,
+        Y + 152.0,
+        &ui::plain(15.0, ui::DIM),
+    );
+    (c.rect(X, box_y, W, text_field::H), cursor)
+}
+
+fn player_name_label() -> &'static str {
+    t("Player Name", "プレイヤー名")
 }
 
 /// 残りの時間の帯
@@ -6699,7 +6820,7 @@ mod tests {
     fn values_round_trip_through_the_list_numbers() {
         let mut c = Config::default();
         for (s, v) in [
-            (Setting::ScrollSpeed, 25),
+            (Setting::ScrollSpeed, 14),
             (Setting::InputAdjust, -12),
             (Setting::VisualAdjust, 7),
             (Setting::MasterVolume, 35),
@@ -6714,12 +6835,12 @@ mod tests {
             set(s, &mut c, v);
             assert_eq!(get(s, &c), v, "{s:?}");
         }
-        assert_eq!(c.scroll_px_per_ms, 1.25);
+        assert_eq!(Fmt::Speed.show(get(Setting::ScrollSpeed, &c)), "7.0");
         // 範囲の外は端に
         set(Setting::InputAdjust, &mut c, 999);
         assert_eq!(c.input_offset_ms, OFFSET_RANGE);
         set(Setting::ScrollSpeed, &mut c, 0);
-        assert_eq!(c.scroll_px_per_ms, 0.1);
+        assert_eq!(Fmt::Speed.show(get(Setting::ScrollSpeed, &c)), "0.5");
     }
 
     #[test]
@@ -6730,11 +6851,11 @@ mod tests {
         let mut v = at(Page::Cat(Cat::Fav), &list, speed);
         assert_eq!(
             v.input(ConfigInput::Right, &list).action,
-            Some(ConfigAction::Set(speed, 13))
+            Some(ConfigAction::Set(speed, 8))
         );
         assert_eq!(
             v.input(ConfigInput::Left, &list).action,
-            Some(ConfigAction::Set(speed, 11))
+            Some(ConfigAction::Set(speed, 6))
         );
         // ON / OFF は左が ON。ON のまま左は何もしない
         let hit = ItemId::Value(Setting::HitSound);
@@ -6757,6 +6878,49 @@ mod tests {
         };
         let list2 = rows(Page::Cat(Cat::Fav), &info(&c2));
         assert_eq!(v.input(ConfigInput::Right, &list2), Response::default());
+    }
+
+    #[test]
+    fn a_name_is_typed_and_kept_only_when_decided() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let mut c = Config::default();
+        let list = rows(Page::Cat(Cat::App), &info(&c));
+        let row = list
+            .iter()
+            .find(|r| r.id == Some(ItemId::PlayerName))
+            .unwrap();
+        assert_eq!(row.value, "なし");
+        let mut v = at(Page::Cat(Cat::App), &list, ItemId::PlayerName);
+        assert_eq!(
+            v.input(ConfigInput::Decide, &list).action,
+            Some(ConfigAction::Run(ItemId::PlayerName))
+        );
+        v.open_name("");
+        assert!(v.typing());
+        // Space で開いたときの空白は入らず、打っているあいだは一覧が動かない
+        let cursor = v.level().cursor;
+        for s in [" ", "T", "a", "r", "o", " "] {
+            v.feed_text(&[egui::Event::Text(s.to_owned())]);
+        }
+        assert_eq!(v.input(ConfigInput::Down, &list), Response::default());
+        assert_eq!(v.level().cursor, cursor);
+        assert_eq!(
+            v.input(ConfigInput::Decide, &list).action,
+            Some(ConfigAction::Name)
+        );
+        c.player_name = v.take_name().unwrap();
+        assert_eq!(c.player_name, "Taro");
+        assert!(!v.typing());
+        // やめれば、打った字は使わない
+        v.open_name(&c.player_name);
+        v.feed_text(&[egui::Event::Text("x".to_owned())]);
+        assert_eq!(
+            v.input(ConfigInput::Cancel, &list),
+            Response::se(Se::Cancel)
+        );
+        assert_eq!(v.take_name(), None);
+        let list = rows(Page::Cat(Cat::App), &info(&c));
+        assert!(list.iter().any(|r| r.value == "Taro"));
     }
 
     #[test]
@@ -7839,7 +8003,7 @@ mod tests {
             v.input(ConfigInput::Right, &list),
             Response::action(
                 Se::Move,
-                ConfigAction::Set(ItemId::Value(Setting::ScrollSpeed), 13)
+                ConfigAction::Set(ItemId::Value(Setting::ScrollSpeed), 8)
             )
         );
         v.input(ConfigInput::Decide, &list);

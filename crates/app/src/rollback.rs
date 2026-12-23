@@ -36,6 +36,7 @@ pub const LATER_SETTINGS: &[(&str, i18n::Tr)] = &[
     ),
     ("0.21.0", i18n::tr("Drum Mix", "ドラムの音のバランス")),
     ("0.23.1", i18n::tr("Output Device", "出力デバイス")),
+    ("0.23.1", i18n::tr("Player Name", "プレイヤー名")),
 ];
 
 /// 記録の置き場所を変えている（`chosen`）とき、`version` に戻すと記録が見えなくなるか
@@ -447,13 +448,18 @@ mod tests {
         let _ja = i18n::scoped(i18n::Lang::Ja);
         assert_eq!(
             settings_lost("0.19.0"),
-            ["二度打ちを無視", "ドラムの音のバランス", "出力デバイス"]
+            [
+                "二度打ちを無視",
+                "ドラムの音のバランス",
+                "出力デバイス",
+                "プレイヤー名"
+            ]
         );
         assert_eq!(
             settings_lost("0.20.0"),
-            ["ドラムの音のバランス", "出力デバイス"]
+            ["ドラムの音のバランス", "出力デバイス", "プレイヤー名"]
         );
-        assert_eq!(settings_lost("0.23.0"), ["出力デバイス"]);
+        assert_eq!(settings_lost("0.23.0"), ["出力デバイス", "プレイヤー名"]);
         assert!(settings_lost("0.24.0").is_empty());
     }
 }
