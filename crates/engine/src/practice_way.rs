@@ -6,6 +6,9 @@
 //! 苦手めぐり・フィルだけ・つなぎ目は、いくつかの所（[`Stops`]）を 1 か所 [`TOUR_LAPS`] 周ずつ順にめぐる。
 //! めぐる所は、苦手めぐりは記録の苦手な所、フィルだけは [`find_fills`]、つなぎ目は [`find_seams`] が譜面から探す。
 //!
+//! 曲を通しては、区間を周回せず、曲の頭から最後までを選んだ速度で 1 回だけ流す（演奏の側が、譜面ぜんたいを
+//! その速さにして普通の演奏と同じように流す。[`crate::practice`] には乗らない）。
+//!
 //! 待ちモードは、正しいパッドを叩くまで譜面が止まる。時間は気にせず、順番と叩き分けだけを覚える。
 //! 点は付けず、[`WAIT_LAPS`] 周で終える（譜面を止めるのは演奏の側）。
 //!
@@ -44,12 +47,15 @@ pub enum Way {
     Seams,
     /// 待ちモード。正しいパッドを叩くまで譜面が止まる。点は付けない
     Wait,
+    /// 曲を通して。区間を選ばず、曲の頭から最後までを選んだ速度で 1 回演奏する
+    Through,
 }
 
 impl Way {
     /// 選ぶ順（SD・FT で順に回す）
-    pub const ALL: [Way; 10] = [
+    pub const ALL: [Way; 11] = [
         Self::Climb,
+        Self::Through,
         Self::Part,
         Self::Demo,
         Self::Wait,
@@ -74,6 +80,7 @@ impl Way {
             Self::Fills => "fills",
             Self::Seams => "seams",
             Self::Wait => "wait",
+            Self::Through => "through",
         }
     }
 
@@ -741,7 +748,8 @@ mod tests {
         }
         assert_eq!(Way::Climb.step(-1), Way::Hide);
         assert_eq!(Way::Hide.step(1), Way::Climb);
-        assert_eq!(Way::Climb.step(1), Way::Part);
+        assert_eq!(Way::Climb.step(1), Way::Through);
+        assert_eq!(Way::Through.step(1), Way::Part);
     }
 
     #[test]

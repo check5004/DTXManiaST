@@ -13,9 +13,9 @@ use std::time::UNIX_EPOCH;
 use crate::scan::{ChartHead, read_head};
 
 /// ファイルの最初の行（形を変えたら番号を上げる）
-const HEADER: &str = "DTXManiaST chart heads 1";
+const HEADER: &str = "DTXManiaST chart heads 2";
 /// 1 行の欄の数
-const FIELDS: usize = 11;
+const FIELDS: usize = 12;
 
 #[derive(Debug, Clone, PartialEq)]
 struct Entry {
@@ -94,6 +94,7 @@ impl HeadCache {
                 num(h.level),
                 escape(&h.preview),
                 escape(&h.preimage),
+                u8::from(h.no_drums).to_string(),
             ];
             out.push_str(&fields.join("\t"));
             out.push('\n');
@@ -171,6 +172,7 @@ fn parse_line(line: &str) -> Option<(PathBuf, Entry)> {
                 level: num(f[8])?,
                 preview: unescape(f[9]),
                 preimage: unescape(f[10]),
+                no_drums: f[11] == "1",
             },
         },
     ))
@@ -259,7 +261,12 @@ mod tests {
         let again = c.head(&chart).unwrap();
         assert_eq!(again.title, "新しい曲");
         assert_eq!(again.level, None);
+        assert!(again.no_drums);
         assert_eq!((c.hits, c.reads), (1, 1));
+        c.save(&file).unwrap();
+        let mut c = HeadCache::load(&file, "1.0.0");
+        assert_eq!(c.head(&chart).unwrap(), again);
+        assert_eq!((c.hits, c.reads), (1, 0));
         fs::remove_dir_all(&d).unwrap();
     }
 

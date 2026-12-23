@@ -10,6 +10,7 @@ use dtx::{DrumLane, NotePos};
 use engine::analysis::{NoteResult, TimedHit};
 use engine::input::Articulation;
 use engine::judge::{Judgement, Tally};
+use engine::practice_way::Way;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
 mod progress;
@@ -205,6 +206,15 @@ const MIGRATIONS: &[&str] = &[
         gains TEXT NOT NULL,
         -- 変えた時刻（UNIX 秒）
         updated_at INTEGER NOT NULL
+    );
+    ",
+    // 11: お気に入りの曲。同じ曲の譜面すべてに書く
+    "
+    CREATE TABLE favorites (
+        -- 譜面のパス
+        path TEXT PRIMARY KEY,
+        -- お気に入りにした時刻（UNIX 秒）
+        added_at INTEGER NOT NULL
     );
     ",
 ];
@@ -518,7 +528,7 @@ impl Records {
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
-        let score = rows.iter().map(|p| p.score).max();
+        let score = rows.iter().filter(|p| p.cleared).map(|p| p.score).max();
         // 同じ達成率なら先に出したもの
         let mut best: Option<&PlayScore> = None;
         for p in rows.iter().filter(|p| p.cleared) {
@@ -545,6 +555,61 @@ impl Records {
             score,
             progress,
         })
+    }
+
+    /// 譜面を最後まで遊んだ普通のプレイの達成率。新しい順に `limit` 件まで。
+    /// `before`（セッションの番号）があれば、それより前のプレイだけから
+    pub fn cleared_rates(
+        &self,
+        chart_path: &str,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<f64>> {
+        let mut q = self.conn.prepare(
+            "SELECT p.rate
+             FROM play_scores p
+             JOIN sessions s ON s.id = p.session_id
+             JOIN charts c ON c.id = s.chart_id
+             WHERE c.path = ?1 AND p.cleared AND (?2 IS NULL OR s.id < ?2)
+             ORDER BY s.started_at DESC, s.id DESC
+             LIMIT ?3",
+        )?;
+        q.query_map(params![chart_path, before, limit as i64], |row| row.get(0))?
+            .collect()
+    }
+
+    /// 譜面を、練習の「曲を通して」で速さ `speed`（0.8 なら 80%）にして最後まで叩いたときの、判定の数。新しい順。
+    /// 自動で叩くレーンがあったものは入れない。`before`（セッションの番号）があれば、それより前のものだけから
+    pub fn through_tallies(
+        &self,
+        chart_path: &str,
+        speed: f64,
+        before: Option<i64>,
+    ) -> Result<Vec<Tally>> {
+        let mut q = self.conn.prepare(
+            "SELECT l.perfect, l.great, l.good, l.poor, l.miss, l.max_combo
+             FROM laps l
+             JOIN sessions s ON s.id = l.session_id
+             JOIN charts c ON c.id = s.chart_id
+             WHERE c.path = ?1 AND s.kind = 'practice' AND l.completed
+                 AND abs(l.speed - ?2) < 1e-6
+                 AND instr(s.settings, ?3) > 0 AND instr(s.settings, '\"auto\":[') = 0
+                 AND (?4 IS NULL OR s.id < ?4)
+             ORDER BY s.started_at DESC, s.id DESC",
+        )?;
+        let way = format!("\"way\":\"{}\"", Way::Through.key());
+        q.query_map(params![chart_path, speed, way, before], |row| {
+            Ok(Tally {
+                perfect: row.get(0)?,
+                great: row.get(1)?,
+                good: row.get(2)?,
+                poor: row.get(3)?,
+                miss: row.get(4)?,
+                max_combo: row.get(5)?,
+                ..Default::default()
+            })
+        })?
+        .collect()
     }
 
     /// 最後まで遊んだ普通のプレイ。すべての譜面の
@@ -853,6 +918,30 @@ impl Records {
         tx.commit()
     }
 
+    /// お気に入りの譜面と、お気に入りにした時刻（UNIX 秒）
+    pub fn favorites(&self) -> Result<Vec<(String, i64)>> {
+        let mut q = self.conn.prepare("SELECT path, added_at FROM favorites")?;
+        q.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    /// 曲の譜面 `chart_paths` すべてをお気に入りにする（`on` が false なら外す）
+    pub fn set_favorite(&mut self, chart_paths: &[&str], on: bool, at: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for path in chart_paths {
+            if on {
+                tx.execute(
+                    "INSERT INTO favorites (path, added_at) VALUES (?1, ?2)
+                     ON CONFLICT(path) DO UPDATE SET added_at = excluded.added_at",
+                    params![path, at],
+                )?;
+            } else {
+                tx.execute("DELETE FROM favorites WHERE path = ?1", params![path])?;
+            }
+        }
+        tx.commit()
+    }
+
     /// 直近 `sessions` 回のプレイと練習の、叩けた音符のずれ（新しい順。すべての譜面）。
     /// 等速より遅い周と、ずれの無いセッション（自動演奏だけ、引き継いだ記録）は入れない
     pub fn recent_lags(&self, sessions: usize) -> Result<Vec<SessionLag>> {
@@ -987,9 +1076,10 @@ impl Records {
             .collect())
     }
 
-    /// 譜面のスコアの順位（選曲のランキング）。スコアの残っている普通のプレイと、ほかの DTXMania から
+    /// 譜面のスコアの順位（選曲のランキング）。最後まで遊んだ普通のプレイと、ほかの DTXMania から
     /// 引き継いだ記録を、スコアの高い順に `limit` 件まで（同じなら達成率の高い順、そのあと先に出した順）。
-    /// 練習・基礎練習と、自動で叩くレーンがあったプレイ（スコアが無い）は入れない
+    /// 途中で終わったプレイ（STAGE FAILED と、前のバージョンが残した途中でやめたプレイ）、練習・基礎練習、
+    /// 自動で叩くレーンがあったプレイ（スコアが無い）は入れない
     pub fn ranking(&self, chart_path: &str, limit: usize) -> Result<Vec<RankEntry>> {
         let mut q = self.conn.prepare(
             "SELECT s.id, s.started_at, s.chart_hash,
@@ -1000,7 +1090,7 @@ impl Records {
              JOIN charts c ON c.id = s.chart_id
              JOIN laps l ON l.session_id = s.id AND l.lap = 0
              JOIN play_scores p ON p.session_id = s.id
-             WHERE c.path = ?1 AND s.kind IN ('play', 'imported')
+             WHERE c.path = ?1 AND s.kind IN ('play', 'imported') AND p.cleared
              ORDER BY p.score DESC, p.rate DESC, s.started_at, s.id
              LIMIT ?2",
         )?;
@@ -1014,8 +1104,35 @@ impl Records {
         .collect()
     }
 
+    /// 普通のプレイ（引き継いだ記録も）1 回を消す。音符ごとの結果も消えるので、リプレイも見られなくなる。
+    /// 消したら true（練習や、もう無い番号なら何もしない）。
+    /// 遊んだ時間は、その日に練習した時間として残す
+    pub fn delete_play(&mut self, session_id: i64) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let found = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND kind IN ('play', 'imported'))",
+            params![session_id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !found {
+            return Ok(false);
+        }
+        for sql in [
+            "DELETE FROM hits WHERE lap_id IN (SELECT id FROM laps WHERE session_id = ?1)",
+            "DELETE FROM strays WHERE lap_id IN (SELECT id FROM laps WHERE session_id = ?1)",
+            "DELETE FROM laps WHERE session_id = ?1",
+            "DELETE FROM play_scores WHERE session_id = ?1",
+            "UPDATE play_time SET session_id = NULL WHERE session_id = ?1",
+            "DELETE FROM sessions WHERE id = ?1",
+        ] {
+            tx.execute(sql, params![session_id])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// セッション `session_id` が譜面のランキング（[`Records::ranking`] と同じ並び）の何位か（1 から）。
-    /// ランキングに入らないプレイ（練習・基礎練習・スコアの無いプレイ・ほかの譜面）は None
+    /// ランキングに入らないプレイ（途中で終わったプレイ・練習・基礎練習・スコアの無いプレイ・ほかの譜面）は None
     pub fn ranking_place(&self, chart_path: &str, session_id: i64) -> Result<Option<usize>> {
         self.conn
             .query_row(
@@ -1028,7 +1145,7 @@ impl Records {
                      JOIN charts c ON c.id = s.chart_id
                      JOIN laps l ON l.session_id = s.id AND l.lap = 0
                      JOIN play_scores p ON p.session_id = s.id
-                     WHERE c.path = ?1 AND s.kind IN ('play', 'imported')
+                     WHERE c.path = ?1 AND s.kind IN ('play', 'imported') AND p.cleared
                  )
                  WHERE id = ?2",
                 params![chart_path, session_id],
@@ -1622,6 +1739,11 @@ mod tests {
         let mut practice = scored(400, 2000, 20.0, vec![hit(5, Judgement::Perfect)]);
         practice.kind = SessionKind::Practice;
         let practice = r.save(&chart(7), &practice).unwrap();
+        // 途中で終わったプレイは、スコアが高くても入れない
+        let mut stopped = scored(500, 3000, 30.0, vec![hit(6, Judgement::Perfect)]);
+        stopped.laps[0].completed = false;
+        stopped.score.as_mut().unwrap().cleared = false;
+        let stopped = r.save(&chart(7), &stopped).unwrap();
 
         let list = r.ranking("songs/a/master.dtx", 10).unwrap();
         assert_eq!(
@@ -1642,7 +1764,7 @@ mod tests {
             [Some(1), Some(2), Some(3), Some(4)]
         );
         // ランキングに入らないプレイとほかの譜面は None
-        assert_eq!([auto, practice].map(place), [None, None]);
+        assert_eq!([auto, practice, stopped].map(place), [None; 3]);
         assert_eq!(r.ranking_place("songs/b/master.dtx", new).unwrap(), None);
 
         let takes = r.play_takes(new).unwrap().unwrap();
@@ -1879,14 +2001,13 @@ mod tests {
         let most = format!("{}{}", "2".repeat(40), "0".repeat(24));
         let all1 = "1".repeat(64);
         let all2 = "2".repeat(64);
-        // 途中で落ちたプレイだけなら、一番先までたどり着いたもの
+        // 途中で終わったプレイだけなら、進み具合のバーだけ（一番先までたどり着いたもの）
         r.save(&chart(1), &scored(100, 10_000, 30.0, &half, false))
             .unwrap();
         r.save(&chart(1), &scored(200, 20_000, 40.0, &most, false))
             .unwrap();
         let b = r.best_score(path, None).unwrap();
-        assert_eq!(b.rate, None);
-        assert_eq!(b.score, Some(20_000));
+        assert_eq!((b.rate, b.score), (None, None));
         assert_eq!(b.progress.as_deref(), Some(most.as_str()));
         // 最後まで遊んだプレイがあれば、達成率が一番高いもの（同じなら先のもの）
         let s3 = r
@@ -1908,6 +2029,94 @@ mod tests {
         assert_eq!(b.rate, None);
         // スコアの無い練習やほかの譜面は数えない
         assert_eq!(r.best_score("other.dtx", None).unwrap().score, None);
+    }
+
+    #[test]
+    fn cleared_rates_are_newest_first_and_skip_the_unfinished() {
+        let mut r = Records::open_in_memory().unwrap();
+        let path = "songs/a/master.dtx";
+        assert!(r.cleared_rates(path, None, 9).unwrap().is_empty());
+        let bar = "2".repeat(64);
+        for (at, rate, cleared) in [
+            (100, 60.0, true),
+            (200, 20.0, false),
+            (300, 72.5, true),
+            (400, 70.0, true),
+        ] {
+            r.save(&chart(1), &scored(at, 1, rate, &bar, cleared))
+                .unwrap();
+        }
+        // 区間練習は数えない
+        r.save(&chart(1), &play(450, 1.0, Vec::new())).unwrap();
+        let now = r
+            .save(&chart(1), &scored(500, 1, 80.0, &bar, true))
+            .unwrap();
+        assert_eq!(
+            r.cleared_rates(path, Some(now), 9).unwrap(),
+            [70.0, 72.5, 60.0]
+        );
+        assert_eq!(r.cleared_rates(path, None, 2).unwrap(), [80.0, 70.0]);
+        assert!(r.cleared_rates("other.dtx", None, 9).unwrap().is_empty());
+    }
+
+    #[test]
+    fn whole_song_practice_is_compared_at_the_same_speed_only() {
+        let mut r = Records::open_in_memory().unwrap();
+        let path = "songs/a/master.dtx";
+        // 判定の数で見分けられるよう、1 件ごとに PERFECT の数を変える
+        let through = |speed: f64, perfect: u32, settings: &str| {
+            let mut s = play(i64::from(perfect) * 100, speed, Vec::new());
+            s.kind = SessionKind::Practice;
+            s.settings = settings.to_owned();
+            s.laps[0].tally.perfect = perfect;
+            s
+        };
+        let way = "{\"section\":[0,8],\"way\":\"through\"}";
+        r.save(&chart(1), &through(0.8, 1, way)).unwrap();
+        r.save(&chart(1), &through(0.8, 2, way)).unwrap();
+        // 速さの違うもの、自動で叩くレーンがあったもの、区間の練習、ふつうのプレイ、途中までのものは数えない
+        r.save(&chart(1), &through(0.7, 3, way)).unwrap();
+        let auto = "{\"auto\":[\"BD\"],\"way\":\"through\"}";
+        r.save(&chart(1), &through(0.8, 4, auto)).unwrap();
+        r.save(&chart(1), &through(0.8, 5, "{}")).unwrap();
+        r.save(&chart(1), &play(600, 0.8, Vec::new())).unwrap();
+        let mut stopped = through(0.8, 7, way);
+        stopped.laps[0].completed = false;
+        r.save(&chart(1), &stopped).unwrap();
+        let now = r.save(&chart(1), &through(0.8, 8, way)).unwrap();
+        let perfects = |before| -> Vec<u32> {
+            let all = r.through_tallies(path, 0.8, before).unwrap();
+            all.iter().map(|t| t.perfect).collect()
+        };
+        assert_eq!(perfects(Some(now)), [2, 1]);
+        assert_eq!(perfects(None), [8, 2, 1]);
+        // 等速の記録（苦手な小節など）には、ゆっくり叩いたものは入らない
+        assert!(r.recent_results(path, 10, 10, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn favorites_are_kept_per_chart() {
+        let mut r = Records::open_in_memory().unwrap();
+        assert!(r.favorites().unwrap().is_empty());
+        r.set_favorite(&["a/bas.dtx", "a/mas.dtx"], true, 100)
+            .unwrap();
+        r.set_favorite(&["b/mas.dtx"], true, 200).unwrap();
+        let mut all = r.favorites().unwrap();
+        all.sort();
+        assert_eq!(
+            all,
+            [
+                ("a/bas.dtx".to_owned(), 100),
+                ("a/mas.dtx".to_owned(), 100),
+                ("b/mas.dtx".to_owned(), 200)
+            ]
+        );
+        // 外して入れ直すと、入れた時刻も新しくなる
+        r.set_favorite(&["a/bas.dtx", "a/mas.dtx"], false, 300)
+            .unwrap();
+        assert_eq!(r.favorites().unwrap(), [("b/mas.dtx".to_owned(), 200)]);
+        r.set_favorite(&["b/mas.dtx"], true, 400).unwrap();
+        assert_eq!(r.favorites().unwrap(), [("b/mas.dtx".to_owned(), 400)]);
     }
 
     #[test]
@@ -2053,6 +2262,43 @@ mod tests {
         assert_eq!(lags[1].settings, "{\"input_offset_ms\":3}");
         assert_eq!(lags[1].chart_path, "songs/a/master.dtx");
         assert_eq!(r.recent_lags(1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deleting_a_play_removes_its_notes_but_not_the_time() {
+        let mut r = Records::open_in_memory().unwrap();
+        let all = "2".repeat(64);
+        let best = r
+            .save(&chart(1), &scored(100, 900_000, 95.5, &all, true))
+            .unwrap();
+        let other = r
+            .save(&chart(1), &scored(200, 500_000, 60.0, &all, true))
+            .unwrap();
+        r.add_play_time(time_kind::PLAY, 100, 90_000, Some(best))
+            .unwrap();
+        let mut practice = play(300, 1.0, vec![]);
+        practice.kind = SessionKind::Practice;
+        let practice = r.save(&chart(1), &practice).unwrap();
+        let rows = |r: &Records, table: &str| -> i64 {
+            let sql = format!("SELECT COUNT(*) FROM {table}");
+            r.conn.query_row(&sql, [], |row| row.get(0)).unwrap()
+        };
+        let laps = rows(&r, "laps");
+        assert!(r.delete_play(best).unwrap());
+        let left: Vec<i64> = r
+            .ranking("songs/a/master.dtx", 10)
+            .unwrap()
+            .iter()
+            .map(|e| e.entry.session_id)
+            .collect();
+        assert_eq!(left, [other]);
+        assert_eq!(rows(&r, "laps"), laps - 1);
+        assert_eq!(rows(&r, "play_scores"), 1);
+        assert_eq!(r.play_times(None).unwrap().len(), 1);
+        // もう無い記録と、練習の記録は消さない
+        assert!(!r.delete_play(best).unwrap());
+        assert!(!r.delete_play(practice).unwrap());
+        assert_eq!(rows(&r, "sessions"), 2);
     }
 
     #[test]

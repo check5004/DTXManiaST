@@ -30,6 +30,7 @@ use records::{ClearRecord, StrayHit};
 use crate::chart_picture::{ChartPicture, Marks};
 use crate::game::WeakMap;
 use crate::history::History;
+use crate::select_hud::{Bpm, SongFacts};
 use crate::stretch::Pitch;
 
 /// 練習の決めごと
@@ -68,6 +69,30 @@ pub struct PracticePrefs {
     pub part: Part,
     pub build: Build,
     pub hide: Hide,
+    pub through: ThroughPrefs,
+}
+
+/// 「曲を通して」の速度とメトロノーム。区間の練習の決めごととは分けて覚える（区間は段をのぼり、クリックを聞きながら
+/// 叩くことが多いが、通しは決めた速度で曲を聞きながら叩くので）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThroughPrefs {
+    /// 速度（%）
+    pub speed: u32,
+    pub metronome: bool,
+}
+
+impl ThroughPrefs {
+    /// はじめに選んでおく速度（%）
+    pub const DEFAULT_SPEED: u32 = 80;
+}
+
+impl Default for ThroughPrefs {
+    fn default() -> Self {
+        Self {
+            speed: Self::DEFAULT_SPEED,
+            metronome: false,
+        }
+    }
 }
 
 impl Default for PracticePrefs {
@@ -83,6 +108,7 @@ impl Default for PracticePrefs {
             part: Part::default(),
             build: Build::default(),
             hide: Hide::default(),
+            through: ThroughPrefs::default(),
         }
     }
 }
@@ -121,6 +147,10 @@ pub struct PracticeSetup {
     pub weak_tour: Vec<Section>,
     /// 小節の頭の曲の時刻（ミリ秒。めぐる時間の見積もりに使う）
     pub measure_ms: Vec<f64>,
+    /// 「曲を通して」の速度とメトロノーム
+    pub through: ThroughPrefs,
+    /// 曲のテンポと長さ（等速）
+    pub facts: SongFacts,
 }
 
 /// 苦手フレーズも記録も無いときに選んでおく長さ（小節）
@@ -128,7 +158,8 @@ const DEFAULT_MEASURES: u32 = 4;
 
 impl PracticeSetup {
     /// 譜面を読んで小節の数と音符の数を出し、記録から苦手な小節を出す。
-    /// `previous` があればその区間と決めごとを、無ければ `prefs` を選んでおく
+    /// `previous` があればその区間と決めごとを、無ければ `prefs` を選んでおく。「曲を通して」の前回からは、
+    /// 区間と区間の練習の決めごとは引き継がない（曲ぜんたいの区間が「自分で選ぶ」に入らないように）
     pub fn load(
         path: &Path,
         history: &History,
@@ -145,6 +176,15 @@ impl PracticeSetup {
         let clears = history.clears(path);
         let picture = ChartPicture::new(&notes, &tempo);
         let marks = history.note_marks(path);
+        let length_ms = crate::game::song_length_ms(&chart, &tempo);
+        let through = previous
+            .filter(|p| p.way == Way::Through)
+            .map_or(prefs.through, |p| ThroughPrefs {
+                speed: p.speed.first_speed(),
+                metronome: p.metronome,
+            });
+        let (way, pitch) = previous.map_or((prefs.way, prefs.pitch), |p| (p.way, p.pitch));
+        let previous = previous.filter(|p| p.way != Way::Through);
         let section = previous
             .map(|p| p.section.clamped(notes_per_measure.len()))
             .or_else(|| default_section(&weak, &notes_per_measure));
@@ -169,10 +209,10 @@ impl PracticeSetup {
             style: previous.map_or(prefs.style, |p| p.style),
             rule: previous.map_or(prefs.rule, |p| p.rule),
             speed: previous.map_or(prefs.speed, |p| p.speed),
-            pitch: previous.map_or(prefs.pitch, |p| p.pitch),
+            pitch,
             metronome: previous.map_or(prefs.metronome, |p| p.metronome),
             step_laps: previous.map_or(prefs.step_laps, |p| p.step_laps),
-            way: previous.map_or(prefs.way, |p| p.way),
+            way,
             part: previous.map_or(prefs.part, |p| p.part),
             build: previous.map_or(prefs.build, |p| p.build),
             hide: previous.map_or(prefs.hide, |p| p.hide),
@@ -182,6 +222,11 @@ impl PracticeSetup {
             measure_ms: (0..=tempo.measure_count())
                 .map(|m| tempo.measure_start_ms(m))
                 .collect(),
+            through,
+            facts: SongFacts {
+                bpm: Bpm::of(&tempo, length_ms),
+                length_ms: Some(length_ms),
+            },
         };
         setup.set_weak_tour(&spots, tour_seed());
         Ok(setup)
@@ -241,11 +286,18 @@ impl PracticeSetup {
             part: self.part,
             build: self.build,
             hide: self.hide,
+            through: self.through,
         }
     }
 
     pub fn measure_count(&self) -> usize {
         self.notes_per_measure.len()
+    }
+
+    /// 曲の頭から最後の小節まで（小節が無ければ None）
+    pub fn whole(&self) -> Option<Section> {
+        let last = self.measure_count().checked_sub(1)?;
+        Some(Section::new(0, last as u32))
     }
 
     /// 区間の音符の数
@@ -300,22 +352,31 @@ impl PracticeSetup {
             && (self.way != Way::Hide || self.hide_in(s, self.hide))
     }
 
-    /// 始められるなら練習の決めごと。めぐるやり方の区間は、選んでいた区間のまま（めぐる所は `stops`）
+    /// 始められるなら練習の決めごと。めぐるやり方の区間は、選んでいた区間のまま（めぐる所は `stops`）。
+    /// 「曲を通して」は曲ぜんたいを、その速度で
     pub fn options(&self) -> Option<PracticeOptions> {
         let stops = self.stops();
-        let section = if self.way.tours() {
+        let through = self.way == Way::Through;
+        let section = if through {
+            self.whole()
+        } else if self.way.tours() {
             self.section.or(stops.first().copied())
         } else {
             self.section
         }
         .filter(|&s| self.playable(s))?;
+        let (speed, metronome) = if through {
+            (SpeedPlan::Fixed(self.through.speed), self.through.metronome)
+        } else {
+            (self.speed, self.metronome)
+        };
         Some(PracticeOptions {
             section,
             style: self.style,
             rule: self.rule,
-            speed: self.speed,
+            speed,
             pitch: self.pitch,
-            metronome: self.metronome,
+            metronome,
             step_laps: self.step_laps,
             time_box_s: None,
             way: self.way,
@@ -337,9 +398,13 @@ impl PracticeSetup {
         };
     }
 
-    /// 速度（段階アップなら始めの速度）を `steps` 刻み動かす
+    /// 速度（段階アップなら始めの速度。「曲を通して」ではその速度）を `steps` 刻み動かす
     pub fn nudge_speed(&mut self, steps: i64) {
         let moved = |s: u32| snap_speed(i64::from(s) + steps * i64::from(SPEED_STEP));
+        if self.way == Way::Through {
+            self.through.speed = moved(self.through.speed);
+            return;
+        }
         self.speed = match self.speed {
             SpeedPlan::Fixed(s) => SpeedPlan::Fixed(moved(s)),
             SpeedPlan::Ladder { start, target } => SpeedPlan::Ladder {
@@ -1804,6 +1869,7 @@ pub fn way_label(w: Way) -> &'static str {
         Way::Fills => t("Fills Only", "フィルだけ"),
         Way::Seams => t("Transitions", "つなぎ目"),
         Way::Wait => t("Wait Mode", "待ちモード"),
+        Way::Through => t("Full Song", "曲を通して"),
     }
 }
 
@@ -1922,6 +1988,11 @@ pub fn way_help(
             "The notes stop and wait until you hit the right pad. Forget the timing and learn the order and which pad to hit. No scoring; ends after {WAIT_LAPS} loops.",
             "合うパッドを叩くまで譜面が止まります。時間は気にせず、叩く順番と叩き分けだけを覚えます。点は付けず、{WAIT_LAPS} 周で終わります。"
         ),
+        Way::Through => t(
+            "No looping: play to the end to see your results. An empty gauge won't stop you. These plays are kept separate from your normal scores and rankings.",
+            "くり返さずに、最後まで演奏したら結果が出ます。ゲージが無くなっても中断しません。ここで演奏した記録は、ふつうの演奏の記録やランキングとは分けて残します。",
+        )
+        .to_owned(),
     }
 }
 
@@ -1994,8 +2065,8 @@ pub fn mark_line() -> String {
 pub fn no_stops_line(way: Way) -> &'static str {
     match way {
         Way::Tour => t(
-            "No weak spots yet. Play the song through once and they show up.",
-            "苦手な所がまだありません。1 回通して遊ぶと出てきます。",
+            "No weak spots yet. Play the song once at normal speed to see them here.",
+            "苦手な所がまだありません。ふつうの速さで 1 回通して遊ぶと出てきます。",
         ),
         Way::Fills => t(
             "No fills were found in this song.",
@@ -2292,6 +2363,8 @@ mod tests {
             seams: Vec::new(),
             weak_tour: Vec::new(),
             measure_ms: Vec::new(),
+            through: ThroughPrefs::default(),
+            facts: SongFacts::default(),
         };
         assert_eq!(s.notes_in(Section::new(2, 5)), 15);
         s.shift(5);
@@ -2338,6 +2411,8 @@ mod tests {
             seams: Vec::new(),
             weak_tour: Vec::new(),
             measure_ms: Vec::new(),
+            through: ThroughPrefs::default(),
+            facts: SongFacts::default(),
         };
         s.nudge_speed(-1);
         assert_eq!(
@@ -2846,6 +2921,8 @@ mod tests {
             seams: Vec::new(),
             weak_tour: Vec::new(),
             measure_ms: Vec::new(),
+            through: ThroughPrefs::default(),
+            facts: SongFacts::default(),
         };
         s.clears = vec![
             clear(5, 6, 1.0, false),
@@ -3026,6 +3103,8 @@ mod tests {
             seams: Vec::new(),
             weak_tour: Vec::new(),
             measure_ms: Vec::new(),
+            through: ThroughPrefs::default(),
+            facts: SongFacts::default(),
         };
         assert_eq!(
             s.parts(),
@@ -3177,6 +3256,8 @@ mod tests {
             seams: Vec::new(),
             weak_tour: Vec::new(),
             measure_ms: (0..=8).map(|m| f64::from(m) * 2000.0).collect(),
+            through: ThroughPrefs::default(),
+            facts: SongFacts::default(),
         };
         // 苦手な所が無ければ、苦手めぐりは始められない
         assert!(s.options().is_none());

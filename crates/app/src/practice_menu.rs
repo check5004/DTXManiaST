@@ -6,6 +6,8 @@
 //! 「自分で選ぶ」（区間と長さ）、「速度・つなぎ方」（開くと右に行が出る）、「選曲に戻る」。
 //! いくつかの所をめぐるやり方（苦手めぐり・フィルだけ・つなぎ目）では、苦手な所の代わりにめぐる所を
 //! めぐる順に並べ、「自分で選ぶ」の行は出さない。どの札から始めても、1 か所目からめぐる。
+//! 「曲を通して」は区間を選ばず、曲の頭から終わりまでを選んだ速度で 1 回演奏する。左には速度・音程・
+//! メトロノームの行だけを、右には小節ごとの音符の数と、その速度での BPM と長さを出す。試聴の音は流さない。
 //!
 //! 練習の結果からはここに戻る。苦手な所の並びは開いたときのまま変えず（練習で苦手度が下がっても消えない）、
 //! クリアした所には印を付け、カーソルを次のまだクリアしていない所に移す。勝手には始めない。
@@ -22,11 +24,14 @@ use i18n::{count, t, tf};
 
 use crate::band::{Band, BandData, CLEARED_COLOR};
 use crate::chart_picture::{Look, WEAK_COLOR};
+use crate::game::SONG_TAIL_MS;
 use crate::gfx::{Canvas, Gfx};
 use crate::practice::{
     PracticeOptions, PracticeSetup, build_label, hide_label, no_stops_line, part_label, pass_line,
     section_label, style_label, way_help, way_label,
 };
+use crate::result_detail::number_step;
+use crate::select_hud::{Bpm, SongFacts, clock};
 use crate::settings_ui::{self as ui, Pad};
 use crate::sfx::Se;
 use crate::stretch::Pitch;
@@ -55,6 +60,10 @@ const ROW_H: f32 = 30.0;
 /// 右の板（選んでいる所の絵）
 const DETAIL: (f32, f32, f32, f32) = (526.0, 136.0, 714.0, 546.0);
 const PICTURE: (f32, f32, f32, f32) = (DETAIL.0 + 20.0, DETAIL.1 + 56.0, DETAIL.2 - 40.0, 250.0);
+/// 「曲を通して」の行の上の端（どんなやり方かを書く 1 行の下）
+const THROUGH_ROWS_Y: f32 = LIST.1 + 98.0;
+/// 「曲を通して」の、小節ごとの音符の数の棒
+const BARS: (f32, f32, f32, f32) = (DETAIL.0 + 20.0, DETAIL.1 + 60.0, DETAIL.2 - 40.0, 210.0);
 /// 練習を始めるボタン
 const START: (f32, f32, f32, f32) = (DETAIL.0 + DETAIL.2 - 250.0, DETAIL.1 + 478.0, 230.0, 48.0);
 /// クリアの知らせを出しておく時間
@@ -96,15 +105,30 @@ enum Item {
     Length,
     /// 速度・つなぎ方（開くと右に行が出る）
     Settings,
+    /// 「曲を通して」の速度・遅くしたときの音程・メトロノーム（SD・FT で変える）
+    Speed,
+    Pitch,
+    Metronome,
     Back,
 }
 
 impl Item {
     /// 決めると練習を始める行
     fn starts(self) -> bool {
+        matches!(self, Item::Spot(_)) || self.has_value()
+    }
+
+    /// SD・FT（←→）で値を変える行（選んでいるときに ◀▶ を付ける）
+    fn has_value(self) -> bool {
         matches!(
             self,
-            Item::Spot(_) | Item::Way | Item::WayOption | Item::Section | Item::Length
+            Item::Way
+                | Item::WayOption
+                | Item::Section
+                | Item::Length
+                | Item::Speed
+                | Item::Pitch
+                | Item::Metronome
         )
     }
 }
@@ -239,8 +263,9 @@ impl PracticeMenu {
             hover: None,
         };
         m.cursor = match (target, target_spot) {
-            // めぐるやり方は「やり方」の行から（決めればもう一度めぐる）
+            // めぐるやり方は「やり方」の行から（決めればもう一度めぐる）、「曲を通して」は速度の行から
             _ if m.setup.way.tours() => m.item_index(Item::Way),
+            _ if m.through() => m.item_index(Item::Speed),
             (Some(_), Some(i)) if finished.is_some_and(|f| f.cleared) => m.next_open_spot(i),
             (Some(_), Some(i)) => i,
             (Some(_), None) => m.item_index(Item::Section),
@@ -272,8 +297,21 @@ impl PracticeMenu {
         self.shown
     }
 
-    /// 一覧の札：苦手な所。めぐるやり方なら、めぐる所（めぐる順）
+    /// 「曲を通して」を選んでいる
+    fn through(&self) -> bool {
+        self.setup.way == Way::Through
+    }
+
+    /// 選んでいる区間を練習するやり方（めぐるやり方と「曲を通して」は区間を選ばない）
+    fn picks_section(&self) -> bool {
+        !self.setup.way.tours() && !self.through()
+    }
+
+    /// 一覧の札：苦手な所。めぐるやり方なら、めぐる所（めぐる順）。「曲を通して」には無い
     fn cards(&self) -> Vec<Spot> {
+        if self.through() {
+            return Vec::new();
+        }
         if !self.setup.way.tours() {
             return self.spots.clone();
         }
@@ -296,6 +334,15 @@ impl PracticeMenu {
 
     /// 苦手な所の下の行
     fn rows(&self) -> Vec<Item> {
+        if self.through() {
+            return vec![
+                Item::Way,
+                Item::Speed,
+                Item::Pitch,
+                Item::Metronome,
+                Item::Back,
+            ];
+        }
         let mut v = vec![Item::Way];
         if matches!(self.setup.way, Way::Part | Way::Build | Way::Hide) {
             v.push(Item::WayOption);
@@ -358,19 +405,29 @@ impl PracticeMenu {
     }
 
     /// カーソルの行に合わせて、練習する区間と絵に出す区間を決める。めぐるやり方では練習する区間は変えず、
-    /// 「やり方」の行では 1 か所目を絵に出す
+    /// 「やり方」の行では 1 か所目を絵に出す。「曲を通して」は絵を出さず、音も流さない（区間は覚えておく）
     fn sync(&mut self) {
+        if self.through() {
+            self.shown = None;
+            return;
+        }
         let tours = self.setup.way.tours();
         let s = match self.item() {
             Item::Spot(i) => self.cards().get(i).map(|c| c.section),
             Item::Section | Item::Length => self.custom,
             Item::Way if tours => {
-                if let Some(c) = self.cards().first() {
-                    self.shown = Some(c.section);
-                }
+                // めぐる所が無ければ、選んでいた区間のまま
+                let first = self.cards().first().map(|c| c.section);
+                self.shown = first.or(self.shown).or(self.setup.section);
                 return;
             }
-            Item::Way | Item::WayOption | Item::Settings | Item::Back => return,
+            Item::Way
+            | Item::WayOption
+            | Item::Settings
+            | Item::Speed
+            | Item::Pitch
+            | Item::Metronome
+            | Item::Back => return,
         };
         if !tours {
             self.setup.section = s;
@@ -404,17 +461,34 @@ impl PracticeMenu {
                 let d = if input == MenuInput::Left { -1 } else { 1 };
                 match item {
                     Item::Way => {
-                        let was = self.setup.way.tours();
+                        let picked = self.picks_section();
                         self.setup.way = self.setup.way.step(d);
                         // 札の数が変わるので、カーソルは「やり方」の行に置き直す
                         self.cursor = self.item_index(Item::Way);
-                        if was && !self.setup.way.tours() {
+                        if !picked && self.picks_section() {
                             self.shown = self.setup.section;
                         }
                         self.sync();
                         return Response::se(Se::Move);
                     }
                     Item::WayOption => return self.change_option(d),
+                    Item::Speed => {
+                        let before = self.setup.through.speed;
+                        self.setup.nudge_speed(d);
+                        return Response::se(if self.setup.through.speed == before {
+                            Se::Cancel
+                        } else {
+                            Se::Move
+                        });
+                    }
+                    Item::Pitch => {
+                        self.adjust(SetRow::Pitch, d);
+                        return Response::se(Se::Move);
+                    }
+                    Item::Metronome => {
+                        self.setup.through.metronome = !self.setup.through.metronome;
+                        return Response::se(Se::Move);
+                    }
                     _ => {}
                 }
                 let before = self.setup.section;
@@ -583,7 +657,10 @@ impl PracticeMenu {
                     self.settings = None;
                 }
             }
-            if in_rect(p, START) && self.settings.is_none() && self.shown.is_some() {
+            if in_rect(p, START)
+                && self.settings.is_none()
+                && (self.shown.is_some() || self.through())
+            {
                 return self.start();
             }
             if let Some(i) = self.item_at(p) {
@@ -597,7 +674,8 @@ impl PracticeMenu {
                     _ => Response::se(Se::Move),
                 };
             }
-            self.drag = BAND.measure_at(n, p);
+            // 「曲を通して」は区間を選ばない
+            self.drag = BAND.measure_at(n, p).filter(|_| !self.through());
             if self.drag.is_some() {
                 self.cursor = self.item_index(Item::Section);
             }
@@ -637,6 +715,9 @@ impl PracticeMenu {
 
     /// 苦手な所の下の行の上の端
     fn rows_top(&self) -> f32 {
+        if self.through() {
+            return THROUGH_ROWS_Y;
+        }
         let n = self.cards().len();
         if n == 0 {
             // 苦手な所が無いことを書く 2 行の下
@@ -675,6 +756,7 @@ impl PracticeMenu {
         self.draw_list(c, g);
         match self.settings {
             Some(row) => self.draw_settings(c, g, row),
+            None if self.through() => self.draw_through(c, g),
             None => self.draw_detail(c, g, sound),
         }
         if let Some((text, until)) = &self.banner {
@@ -697,7 +779,11 @@ impl PracticeMenu {
             &BandData {
                 weakness: &self.setup.weak.weakness,
                 phrases: self.cards().iter().map(|s| s.section).collect(),
-                selected: self.shown,
+                selected: if self.through() {
+                    self.setup.whole()
+                } else {
+                    self.shown
+                },
                 cleared,
             },
         );
@@ -719,8 +805,18 @@ impl PracticeMenu {
     }
 
     fn draw_list(&self, c: &Canvas, g: &mut Gfx) {
-        let (x, y, w, _) = LIST;
         panel(c, LIST);
+        if self.through() {
+            draw_through_note(c, g);
+        } else {
+            self.draw_cards(c, g);
+        }
+        self.draw_rows(c, g);
+    }
+
+    /// 苦手な所（めぐるやり方ではめぐる所）の札
+    fn draw_cards(&self, c: &Canvas, g: &mut Gfx) {
+        let (x, y, w, _) = LIST;
         let head = Style {
             bold: true,
             ..Style::edged(18.0, Color32::WHITE, Color32::BLACK, 1.5)
@@ -751,8 +847,8 @@ impl PracticeMenu {
                 no_stops_line(way)
             } else {
                 t(
-                    "No weak spots yet. Play the song through once and they show up here. For now, pick a section yourself.",
-                    "苦手な所はまだありません。1 回通して遊ぶと、ここに出ます。今は区間を自分で選んでください。",
+                    "No weak spots yet. Play the song once at normal speed to see them here. For now, pick a section yourself.",
+                    "苦手な所はまだありません。ふつうの速さで 1 回通して遊ぶと、ここに出ます。今は区間を自分で選んでください。",
                 )
             };
             let lines = g.texts.wrap(text, 14.0, w - 40.0);
@@ -836,7 +932,12 @@ impl PracticeMenu {
                 }
             }
         }
-        // 苦手な所の下の行
+    }
+
+    /// 札の下の行
+    fn draw_rows(&self, c: &Canvas, g: &mut Gfx) {
+        let (x, _, w, _) = LIST;
+        let current = self.item();
         let top = self.rows_top();
         c.fill(
             x + 18.0,
@@ -845,7 +946,7 @@ impl PracticeMenu {
             1.0,
             Color32::from_white_alpha(50),
         );
-        let n = cards.len();
+        let n = self.cards().len();
         for (k, item) in self.rows().into_iter().enumerate() {
             let (ry, rh) = self.item_rect(n + k);
             let on = current == item;
@@ -878,7 +979,10 @@ impl PracticeMenu {
                 Item::Section => t("Pick Your Own", "自分で選ぶ"),
                 Item::Length => t("Length", "長さ"),
                 Item::Settings => t("Speed & Looping", "速度・くり返し方"),
-                _ => t("Back to Song Select", "選曲に戻る"),
+                Item::Speed => t("Speed", "速度"),
+                Item::Pitch => self.set_name(SetRow::Pitch),
+                Item::Metronome => self.set_name(SetRow::Metronome),
+                Item::Spot(_) | Item::Back => t("Back to Song Select", "選曲に戻る"),
             };
             if let Some(tx) = g.texts.get(label, &name) {
                 tx.draw(c, x + 30.0, ry + (rh - tx.h) / 2.0 - 1.0, 1.0, 1.0);
@@ -904,7 +1008,10 @@ impl PracticeMenu {
                         SpeedPlan::Fixed(s) => format!("{s}%"),
                     }
                 }
-                _ => String::new(),
+                Item::Speed => format!("{}%", self.setup.through.speed),
+                Item::Pitch => self.set_value(SetRow::Pitch),
+                Item::Metronome => on_off(self.setup.through.metronome),
+                Item::Spot(_) | Item::Back => String::new(),
             };
             if !value.is_empty() {
                 let vs = if on {
@@ -916,12 +1023,7 @@ impl PracticeMenu {
                     let right = x + w - 40.0;
                     tx.draw(c, right - tx.w, ry + (rh - tx.h) / 2.0 - 1.0, 1.0, 1.0);
                 }
-                if on
-                    && matches!(
-                        item,
-                        Item::Way | Item::WayOption | Item::Section | Item::Length
-                    )
-                {
+                if on && item.has_value() {
                     let cy = ry + rh / 2.0 - 1.0;
                     let vw = g.texts.get(&value, &vs).map_or(60.0, |tx| tx.w);
                     ui::triangle(c, x + w - 52.0 - vw, cy, 10.0, -1, ink);
@@ -956,24 +1058,7 @@ impl PracticeMenu {
             Some(i) => tf!("Weak {}", "苦手 {}", i + 1),
             None => t("Your Pick", "自分で選ぶ").to_owned(),
         };
-        let bs = Style {
-            bold: true,
-            ..Style::plain(14.0, Color32::from_rgb(40, 20, 0))
-        };
-        let mut tx_x = left;
-        if let Some(tx) = g.texts.get(&badge, &bs) {
-            let bw = tx.w + 24.0;
-            round_fill(c, (left, y + 16.0, bw, 26.0), 13.0, ORANGE);
-            tx.draw(c, left + 12.0, y + 16.0 + (26.0 - tx.h) / 2.0, 1.0, 1.0);
-            tx_x += bw + 12.0;
-        }
-        let title = Style {
-            bold: true,
-            ..Style::edged(22.0, Color32::WHITE, Color32::BLACK, 1.5)
-        };
-        if let Some(tx) = g.texts.get(&section_label(section), &title) {
-            tx.draw(c, tx_x, y + 14.0, 1.0, 1.0);
-        }
+        draw_title(c, g, &badge, section);
         let info = match spot.and_then(|i| self.card_weakness(&cards[i])) {
             Some(wk) => Some((
                 tf!("weakness {:.0}%", "苦手度 {:.0}%", wk * 100.0),
@@ -1142,12 +1227,95 @@ impl PracticeMenu {
                     "この区間には、選んだパートの音符がありません。",
                 )
             };
-            let st = Style::edged(15.0, WEAK_COLOR, Color32::BLACK, 1.0);
-            if let Some(tx) = g.texts.get(text, &st) {
-                tx.draw(c, right - tx.w, START.1 + 14.0, 1.0, 1.0);
-            }
+            draw_no_notes(c, g, text);
             return;
         }
+        self.draw_start(c, g, t("Start Practice", "練習を始める"));
+    }
+
+    /// 「曲を通して」の右の板：小節ごとの音符の数、その速度での BPM と長さ、演奏を始めるボタン
+    fn draw_through(&self, c: &Canvas, g: &mut Gfx) {
+        panel(c, DETAIL);
+        let s = &self.setup;
+        let (x, y, w, h) = BARS;
+        let right = x + w;
+        let Some(whole) = s.whole().filter(|&all| s.notes_in(all) > 0) else {
+            draw_no_notes(
+                c,
+                g,
+                t("This song has no notes.", "この曲には音符がありません。"),
+            );
+            return;
+        };
+        draw_title(c, g, way_label(Way::Through), whole);
+        let grey = |px: f32| Style::edged(px, GREY, Color32::BLACK, 1.0);
+        let notes = count(s.notes_in(whole), "note", "notes", "音符");
+        ui::text_right(c, g, &notes, right, DETAIL.1 + 20.0, &grey(15.0), 220.0);
+        // 小節ごとの音符の数（下に小節の番号）
+        c.fill(x, y, w, h, Color32::from_white_alpha(8));
+        let step = w / s.measure_count() as f32;
+        let gap = (step * 0.2).min(3.0);
+        let most = s
+            .notes_per_measure
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let numbers = number_step(step);
+        for (m, &k) in s.notes_per_measure.iter().enumerate() {
+            let bx = x + m as f32 * step;
+            let bh = (h - 34.0) * k as f32 / most as f32;
+            c.fill(
+                bx + gap / 2.0,
+                y + h - 22.0 - bh,
+                step - gap,
+                bh,
+                Color32::from_rgb(96, 170, 255),
+            );
+            if m % numbers == 0 {
+                let room = (step * numbers as f32).min(right - bx + 8.0);
+                ui::text(
+                    c,
+                    g,
+                    &m.to_string(),
+                    bx + 1.0,
+                    y + h - 18.0,
+                    &grey(12.0),
+                    room,
+                );
+            }
+        }
+        ui::text(
+            c,
+            g,
+            t("Notes in each measure", "小節ごとの音符の数"),
+            x,
+            y + h + 8.0,
+            &grey(13.0),
+            w,
+        );
+        c.fill(x, y + h + 36.0, w, 1.0, Color32::from_white_alpha(50));
+        let accent = Style::edged(18.0, ORANGE, Color32::BLACK, 1.5);
+        let head = through_head(s.through.speed, &s.facts);
+        ui::text(c, g, &head, x, y + h + 46.0, &accent, w);
+        let help = way_help(Way::Through, (s.part, s.build, s.hide), whole.measures(), 0);
+        ui::paragraph(
+            c,
+            g,
+            &help,
+            x,
+            y + h + 78.0,
+            w,
+            21.0,
+            START.1,
+            &Style::edged(14.0, GREY, Color32::BLACK, 1.0),
+        );
+        self.draw_start(c, g, t("Start", "演奏を始める"));
+    }
+
+    /// 始めるボタン
+    fn draw_start(&self, c: &Canvas, g: &mut Gfx, text: &str) {
         let on = self.item().starts();
         round_fill(
             c,
@@ -1181,7 +1349,7 @@ impl PracticeMenu {
             bold: true,
             ..Style::edged(20.0, Color32::WHITE, Color32::BLACK, 1.5)
         };
-        if let Some(tx) = g.texts.get(t("Start Practice", "練習を始める"), &label) {
+        if let Some(tx) = g.texts.get(text, &label) {
             tx.draw_fit(
                 c,
                 bx,
@@ -1301,7 +1469,7 @@ impl PracticeMenu {
                 Pitch::Tape => t("Lower", "一緒に下げる"),
             }
             .to_owned(),
-            SetRow::Metronome => if s.metronome { "ON" } else { "OFF" }.to_owned(),
+            SetRow::Metronome => on_off(s.metronome),
             SetRow::Done => String::new(),
         }
     }
@@ -1403,11 +1571,16 @@ impl PracticeMenu {
             Item::WayOption => v.push((&[Pad::SD, Pad::FT], t("←→ Change", "←→ 変える"))),
             Item::Section => v.push((&[Pad::SD, Pad::FT], t("←→ Move", "←→ 区間を動かす"))),
             Item::Length => v.push((&[Pad::SD, Pad::FT], t("←→ Length", "←→ 長さを変える"))),
-            _ => {}
+            Item::Speed => v.push((&[Pad::SD, Pad::FT], t("←→ Speed", "←→ 速度を変える"))),
+            Item::Pitch | Item::Metronome => {
+                v.push((&[Pad::SD, Pad::FT], t("←→ Change", "←→ 変える")));
+            }
+            Item::Spot(_) | Item::Settings | Item::Back => {}
         }
         let decide = match item {
             Item::Settings => t("Open (Enter)", "開く（Enter）"),
             Item::Back => t("Song Select (Enter)", "選曲へ（Enter）"),
+            _ if self.through() => t("Start (Enter)", "演奏を始める（Enter）"),
             _ => t("Start Practice (Enter)", "練習を始める（Enter）"),
         };
         v.push((&[Pad::CY, Pad::RD], decide));
@@ -1469,6 +1642,110 @@ fn round_frame(c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), r: f32, color: Co
         Stroke::new(width * c.scale(), color),
         StrokeKind::Inside,
     );
+}
+
+/// 右の板の題：橙の札と、区間
+fn draw_title(c: &Canvas, g: &mut Gfx, badge: &str, section: Section) {
+    let (left, y) = (DETAIL.0 + 20.0, DETAIL.1);
+    let bs = Style {
+        bold: true,
+        ..Style::plain(14.0, Color32::from_rgb(40, 20, 0))
+    };
+    let mut x = left;
+    if let Some(tx) = g.texts.get(badge, &bs) {
+        let bw = tx.w + 24.0;
+        round_fill(c, (left, y + 16.0, bw, 26.0), 13.0, ORANGE);
+        tx.draw(c, left + 12.0, y + 16.0 + (26.0 - tx.h) / 2.0, 1.0, 1.0);
+        x += bw + 12.0;
+    }
+    let title = Style {
+        bold: true,
+        ..Style::edged(22.0, Color32::WHITE, Color32::BLACK, 1.5)
+    };
+    if let Some(tx) = g.texts.get(&section_label(section), &title) {
+        tx.draw(c, x, y + 14.0, 1.0, 1.0);
+    }
+}
+
+/// 始められないわけ（始めるボタンの場所に出す）
+fn draw_no_notes(c: &Canvas, g: &mut Gfx, text: &str) {
+    let st = Style::edged(15.0, WEAK_COLOR, Color32::BLACK, 1.0);
+    if let Some(tx) = g.texts.get(text, &st) {
+        let right = DETAIL.0 + DETAIL.2 - 20.0;
+        tx.draw(c, right - tx.w, START.1 + 14.0, 1.0, 1.0);
+    }
+}
+
+/// 「曲を通して」の左の板の頭：どんなやり方か
+fn draw_through_note(c: &Canvas, g: &mut Gfx) {
+    let (x, y, w, _) = LIST;
+    let head = Style {
+        bold: true,
+        ..Style::edged(18.0, Color32::WHITE, Color32::BLACK, 1.5)
+    };
+    ui::text(
+        c,
+        g,
+        way_label(Way::Through),
+        x + 18.0,
+        y + 8.0,
+        &head,
+        w - 36.0,
+    );
+    ui::paragraph(
+        c,
+        g,
+        t(
+            "No section to pick. You play from start to end at the speed you choose.",
+            "区間は選ばず、最初から最後までを、選んだ速度で演奏します。",
+        ),
+        x + 20.0,
+        y + 42.0,
+        w - 40.0,
+        20.0,
+        THROUGH_ROWS_Y - 6.0,
+        &Style::edged(14.0, GREY, Color32::BLACK, 1.0),
+    );
+}
+
+/// 「曲を通して」の見出し：速度と、その速度での BPM と長さ（「80%（BPM 172 → 138、長さ 0:56 → 1:10）」）
+fn through_head(percent: u32, facts: &SongFacts) -> String {
+    let speed = f64::from(percent) / 100.0;
+    let bpm = |b: Bpm, k: f64| {
+        let (low, high) = ((b.low * k).round(), (b.high * k).round());
+        if high - low >= 1.0 {
+            format!("{low}–{high}")
+        } else {
+            format!("{}", (b.main * k).round())
+        }
+    };
+    // 等速なら 1 つだけ書く
+    let change = |from: String, to: String| {
+        if from == to {
+            from
+        } else {
+            format!("{from} → {to}")
+        }
+    };
+    let tempo = facts
+        .bpm
+        .map(|b| format!("BPM {}", change(bpm(b, 1.0), bpm(b, speed))));
+    let length = facts.length_ms.map(|ms| {
+        // 終わりの余韻は速度で変わらない
+        let at_speed = (ms - SONG_TAIL_MS).max(0.0) / speed + SONG_TAIL_MS;
+        let len = change(clock(ms), clock(at_speed));
+        tf!("length {len}", "長さ {len}")
+    });
+    let list: Vec<String> = tempo.into_iter().chain(length).collect();
+    if list.is_empty() {
+        return format!("{percent}%");
+    }
+    let list = list.join(t(", ", "、"));
+    tf!("{percent}% ({list})", "{percent}%（{list}）")
+}
+
+fn on_off(on: bool) -> String {
+    if on { "ON" } else { "OFF" }.to_owned()
 }
 
 /// 上の真ん中に、緑の札でクリアを知らせる
@@ -1580,6 +1857,8 @@ mod tests {
             seams: Vec::new(),
             weak_tour: Vec::new(),
             measure_ms: Vec::new(),
+            through: Default::default(),
+            facts: SongFacts::default(),
         }
     }
 
@@ -1745,6 +2024,8 @@ mod tests {
         m.cursor = m.item_index(Item::Way);
         assert!(!m.items().contains(&Item::WayOption));
         m.input(MenuInput::Right);
+        assert_eq!(m.setup.way, Way::Through);
+        m.input(MenuInput::Right);
         assert_eq!(m.setup.way, Way::Part);
         // パート練習は、叩くパートの行が出る（曲に音符のあるパートだけ）
         assert!(m.items().contains(&Item::WayOption));
@@ -1773,7 +2054,7 @@ mod tests {
         assert_eq!(m.setup.build, Build::Backward);
         // 左の端からは右の端へ回る
         m.cursor = m.item_index(Item::Way);
-        for _ in 0..5 {
+        for _ in 0..6 {
             m.input(MenuInput::Left);
         }
         assert_eq!(m.setup.way, Way::Climb);
@@ -1797,7 +2078,7 @@ mod tests {
         let mut m = PracticeMenu::new(s, None, None);
         m.cursor = m.item_index(Item::Way);
         // 待ちモードは、選んだ区間を使う（区間を選ぶ行がある）
-        for _ in 0..3 {
+        for _ in 0..4 {
             m.input(MenuInput::Right);
         }
         assert_eq!(m.setup.way, Way::Wait);
@@ -1844,6 +2125,121 @@ mod tests {
         assert_eq!(m.setup.way, Way::Break);
         assert_eq!(m.shown(), Some(Section::new(4, 5)));
         assert!(m.items().contains(&Item::Section));
+    }
+
+    #[test]
+    fn the_full_song_needs_only_a_speed() {
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        let mut m = PracticeMenu::new(setup(16, None), None, None);
+        m.cursor = 1;
+        m.sync();
+        m.cursor = m.item_index(Item::Way);
+        m.input(MenuInput::Right);
+        assert_eq!(m.setup.way, Way::Through);
+        // 区間を選ぶ札や行は出さず、試聴の音も流さない
+        assert_eq!(
+            m.items(),
+            [
+                Item::Way,
+                Item::Speed,
+                Item::Pitch,
+                Item::Metronome,
+                Item::Back
+            ]
+        );
+        assert_eq!((m.item(), m.shown()), (Item::Way, None));
+        // 速度は 5% ずつ、下は 25% まで
+        m.input(MenuInput::Down);
+        assert_eq!(m.item(), Item::Speed);
+        assert_eq!(m.input(MenuInput::Left), Response::se(Se::Move));
+        assert_eq!(m.setup.through.speed, 75);
+        assert!(m.hints().iter().any(|h| h.1 == "←→ 速度を変える"));
+        assert!(m.hints().iter().any(|h| h.1 == "演奏を始める（Enter）"));
+        m.setup.through.speed = 25;
+        assert_eq!(m.input(MenuInput::Left), Response::se(Se::Cancel));
+        m.setup.through.speed = 70;
+        m.input(MenuInput::Down);
+        m.input(MenuInput::Right);
+        assert_eq!(m.setup.pitch, Pitch::Tape);
+        m.input(MenuInput::Down);
+        m.input(MenuInput::Right);
+        // どの行で決めても、曲の頭から最後の小節までを 1 つの速度で始める
+        let Some(Done::Start(o)) = m.input(MenuInput::Decide).done else {
+            panic!("did not start");
+        };
+        assert_eq!((o.way, o.section), (Way::Through, Section::new(0, 15)));
+        assert_eq!((o.speed, o.pitch), (SpeedPlan::Fixed(70), Pitch::Tape));
+        assert!(o.metronome);
+        // 帯を押しても区間は選ばない
+        let press = |x: f32, y: f32| MenuMouse {
+            pressed: Some(Pos2::new(x, y)),
+            down: true,
+            hover: Some(Pos2::new(x, y)),
+        };
+        assert_eq!(m.mouse(press(600.0, BAND.y + 5.0)), Response::default());
+        assert_eq!((m.drag, m.shown()), (None, None));
+        // 始めるボタンは効く
+        let r = m.mouse(press(START.0 + 20.0, START.1 + 20.0));
+        assert!(matches!(r.done, Some(Done::Start(_))));
+        // ほかのやり方に戻すと、選んでいた区間に戻る。区間の練習の速度とメトロノームは変えていない
+        m.cursor = m.item_index(Item::Way);
+        m.input(MenuInput::Left);
+        assert_eq!(m.setup.way, Way::Climb);
+        assert_eq!(m.shown(), Some(Section::new(9, 9)));
+        assert_eq!(m.setup.speed, SpeedPlan::default());
+        assert!(m.items().contains(&Item::Section));
+        // 開いたときに選んであれば、速度の行から
+        let mut s = setup(16, None);
+        s.way = Way::Through;
+        let mut m = PracticeMenu::new(s, None, None);
+        assert_eq!((m.item(), m.shown()), (Item::Speed, None));
+        // 右隣のやり方でも、区間が出る
+        m.cursor = m.item_index(Item::Way);
+        m.input(MenuInput::Right);
+        assert_eq!(
+            (m.setup.way, m.shown()),
+            (Way::Part, Some(Section::new(4, 5)))
+        );
+    }
+
+    #[test]
+    fn a_song_without_notes_cannot_be_played_through() {
+        let mut s = setup(4, None);
+        s.notes_per_measure = vec![0; 4];
+        s.way = Way::Through;
+        let mut m = PracticeMenu::new(s, None, None);
+        assert_eq!(m.input(MenuInput::Decide), Response::se(Se::Cancel));
+        let mut s = setup(0, None);
+        s.way = Way::Through;
+        let mut m = PracticeMenu::new(s, None, None);
+        assert_eq!(m.input(MenuInput::Decide), Response::se(Se::Cancel));
+    }
+
+    #[test]
+    fn the_headline_shows_the_tempo_and_length_at_the_chosen_speed() {
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        let facts = |low: f64, high: f64| SongFacts {
+            bpm: Some(Bpm {
+                main: high,
+                low,
+                high,
+            }),
+            // 最後の 2 秒は速度で変わらないので、0:54 が 1:07.5 になる
+            length_ms: Some(56_000.0),
+        };
+        assert_eq!(
+            through_head(80, &facts(172.0, 172.0)),
+            "80%（BPM 172 → 138、長さ 0:56 → 1:10）"
+        );
+        assert_eq!(
+            through_head(100, &facts(172.0, 172.0)),
+            "100%（BPM 172、長さ 0:56）"
+        );
+        assert_eq!(
+            through_head(50, &facts(90.0, 180.0)),
+            "50%（BPM 90–180 → 45–90、長さ 0:56 → 1:50）"
+        );
+        assert_eq!(through_head(80, &SongFacts::default()), "80%");
     }
 
     #[test]

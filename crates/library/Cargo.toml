@@ -12,6 +12,8 @@ dtx = { path = "../dtx" }
 i18n = { path = "../i18n" }
 # zip の中の Shift_JIS（CP932）の名前を読む（dtx と同じもの）
 encoding_rs = "0.8"
+# 検索で、全角と半角やアクセント記号の違いをそろえる（url がすでに使っている版）
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 log = "0.4"
 # ドロップされた zip を展開する（Deflate と Deflate64。velopack がすでに使っている版）
 zip = { version = "8", default-features = false, features = ["deflate", "deflate64"] }

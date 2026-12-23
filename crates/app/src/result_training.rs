@@ -19,6 +19,7 @@ use crate::practice::{
     way_label, wrong_pads,
 };
 use crate::practice_hud::mark_color;
+use crate::result_detail::weak_source;
 use crate::text::Style;
 use engine::practice_way::{Mark, Way};
 
@@ -835,24 +836,8 @@ pub fn draw_weak(c: &Canvas, g: &mut Gfx, o: &Outcome) {
     let (x, y, pw, ph) = WEAK;
     panel(c, WEAK);
     g.heading(c, x + 12.0, y + 8.0, t("Weak Measures", "苦手な小節"));
-    let source = match (w.plays, w.practice_laps) {
-        (0, 0) => t("No records", "記録なし").to_owned(),
-        (p, 0) => {
-            let p = count(p, "play", "plays", "回");
-            tf!("Based on {p}", "直近のプレイ {p}から")
-        }
-        (0, l) => {
-            let l = count(l, "practice loop", "practice loops", "周");
-            tf!("Based on {l}", "直近の練習 {l}から")
-        }
-        (p, l) => {
-            let p = count(p, "play", "plays", "回");
-            let l = count(l, "practice loop", "practice loops", "周");
-            tf!("Based on {p} and {l}", "直近のプレイ {p}と練習 {l}から")
-        }
-    };
     let small = Style::edged(13.0, Color32::from_gray(200), Color32::BLACK, 1.0);
-    if let Some(t) = g.texts.get(&source, &small) {
+    if let Some(t) = g.texts.get(&weak_source(o, w), &small) {
         t.draw(c, x + pw - 12.0 - t.w, y + 16.0, 1.0, 1.0);
     }
     let cleared: Vec<Section> = o.overcome.iter().map(|c| c.section).collect();

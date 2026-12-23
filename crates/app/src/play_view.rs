@@ -642,6 +642,8 @@ const SECTIONS: usize = 64;
 
 pub struct PlayView {
     entered: Instant,
+    /// 左のパネルに出すプレイヤー名（空なら何も出さない）
+    pub player: String,
     /// 難易度の名前の絵の段（[`difficulty_row`]）
     pub difficulty: usize,
     /// 叩いた時刻と強さ（レーンの光）
@@ -1035,6 +1037,7 @@ impl PlayView {
         }
         Self {
             entered: now,
+            player: String::new(),
             difficulty,
             flush: [None; LANES],
             pads: [PadState::new(now); LANES],
@@ -1364,14 +1367,10 @@ impl PlayView {
 
     /// 演奏の達成率（上流 `tCalculatePlayingSkill`）。練習では出さない（上流のトレーニングと同じ）
     fn rate(&self, practice: bool) -> f64 {
-        if practice || self.notes == 0 {
+        if practice {
             return 0.0;
         }
-        let n = self.notes as f64;
-        let t = &self.tally;
-        100.0 * f64::from(t.perfect) / n * 0.85
-            + 100.0 * f64::from(t.great) / n * 0.35
-            + 100.0 * f64::from(t.max_combo) / n * 0.15
+        crate::result_view::play_rate(&self.tally, self.notes)
     }
 
     /// 1 フレーム描く。`now_ms` は曲の時刻（表示の補正を足したもの）
@@ -1402,6 +1401,7 @@ impl PlayView {
         self.draw_chokes(c, g, play, now_ms, px_per_ms);
         self.draw_chips(c, g, play, now_ms, px_per_ms, now);
         self.draw_hands(c, g, play, now_ms, px_per_ms);
+        self.draw_lead_in(c, play, now_ms, px_per_ms);
         self.draw_shutters(c, g);
         if self.looks.progress {
             self.draw_progress(outer, g, play, now_ms);
@@ -1440,10 +1440,17 @@ impl PlayView {
         let tempo = self
             .shows_tempo(play)
             .then(|| crate::tempo_hud::readout(play, now_ms));
-        if let Some(r) = &tempo
-            && play.practice.is_none()
-        {
-            crate::tempo_hud::draw_column(c, g, r);
+        if let Some(l) = play.lead_in() {
+            // 数えているあいだは、BPM の場所に残りの数
+            crate::pause_care::draw_count(c, g, l, play.now_ms());
+        } else if play.practice.is_none() {
+            if let Some(r) = &tempo {
+                crate::tempo_hud::draw_column(c, g, r);
+            }
+            if let Some(o) = &play.through {
+                let percent = o.speed.first_speed();
+                crate::tempo_hud::draw_speed(c, g, percent, tempo.is_some());
+            }
         }
         if let Some(p) = &play.practice {
             crate::practice_hud::draw(
@@ -1749,6 +1756,30 @@ impl PlayView {
         }
     }
 
+    /// 一時停止から続けて数えているあいだ、止めた所に線を引き、判定の済んだ所（線より手前）を暗くする
+    fn draw_lead_in(&self, c: &Canvas, play: &Play, now_ms: f64, px_per_ms: f32) {
+        let Some(l) = play.lead_in() else {
+            return;
+        };
+        let ahead = ((l.until_ms - now_ms) as f32 * px_per_ms).max(0.0);
+        let (judge, stop) = (self.looks.judge_y(), self.looks.ahead_y(ahead));
+        let width = self.looks.layout.width();
+        c.fill(
+            LANES_LEFT,
+            judge.min(stop),
+            width,
+            ahead,
+            Color32::from_black_alpha(168),
+        );
+        c.fill(
+            LANES_LEFT,
+            stop - 1.5,
+            width,
+            3.0,
+            crate::settings_ui::ORANGE,
+        );
+    }
+
     /// 練習で、前の段で同じ拍のミスが重なった拍を、今の段の周の譜面の下に赤い帯で光らせる
     /// （帯は拍の頭から次の拍まで。拍の名前「62-3」を判定の線の側の端に）
     fn draw_focus_beats(
@@ -1865,7 +1896,11 @@ impl PlayView {
             if looks.beyond_edge(y) {
                 break;
             }
-            if play.judge.is_done(i) || !visible(n.ms) {
+            // 一時停止から続けて数えているあいだは、止めた所までの判定の済んだ音符も流す（暗くする）
+            let again = play
+                .lead_in()
+                .is_some_and(|l| (now_ms..l.until_ms).contains(&n.ms));
+            if (play.judge.is_done(i) && !again) || !visible(n.ms) {
                 continue;
             }
             // 基礎練習の「見ないで」「聞いてまねる」と曲の練習の「音符を隠す」は、隠した小節の音符を描かない
@@ -2490,6 +2525,7 @@ impl PlayView {
             g,
             (22.0, 250.0),
             &PanelNumbers {
+                player: &self.player,
                 tally: &self.tally,
                 rate: self.rate(practice),
                 level: play.level.unwrap_or(0.0),
@@ -2508,13 +2544,9 @@ impl PlayView {
             return;
         };
         c.part(&frame, X, top, src(0.0, 0.0, frame.w, 47.0));
-        // 落ちる速さのアイコン（上流の速さの段 n は 0.089375 × (n + 1) ドット/ミリ秒）
+        // 譜面の速さのアイコン（設定や ↑↓ の知らせと同じ数）
         if let Some(t) = g.skin.tex("Graphics/7_panel_icons.jpg") {
-            // 段は 21 まで。絵の段が足りなければ、絵にある一番下の段で止める
-            let rows = (t.h / 48.0).floor().max(1.0);
-            let n = (px_per_ms / 0.089375 - 1.0)
-                .round()
-                .clamp(0.0, (rows - 1.0).min(20.0));
+            let n = (crate::config::scroll_step(px_per_ms) - 1) as f32;
             c.draw_opt(
                 &t,
                 -37.0 + X + frame.w,
@@ -3047,6 +3079,8 @@ pub fn draw_mini_lanes(
 
 /// 7_SkillPanel.png に出す数字
 pub struct PanelNumbers<'a> {
+    /// プレイヤー名（空なら何も出さない）
+    pub player: &'a str,
     pub tally: &'a Tally,
     /// 達成率（0〜100）
     pub rate: f64,
@@ -3057,6 +3091,8 @@ pub struct PanelNumbers<'a> {
     pub counts_only: bool,
 }
 
+/// 7_SkillPanel.png のいちばん上の帯で、名前に使える幅
+const PANEL_NAME_W: f32 = 228.0;
 /// 7_SkillPanel.png の判定の数の欄の下の端（緑の線のすぐ下）
 const PANEL_COUNTS_H: f32 = 262.0;
 /// 7_SkillPanel.png の下の縁の高さ
@@ -3086,9 +3122,10 @@ pub fn draw_skill_panel(
             c.draw(&t, x, y);
         }
     }
-    // 名前（上流は Config.ini の名前、無ければ GUEST）
-    if let Some(t) = g.texts.get("GUEST", &Style::plain(20.0, Color32::WHITE)) {
-        t.draw(c, x - 2.0, y + 26.0, 1.0, 1.0);
+    if !n.player.is_empty()
+        && let Some(t) = g.texts.get(n.player, &Style::plain(20.0, Color32::WHITE))
+    {
+        t.draw_fit(c, x + 14.0, y + 22.0, PANEL_NAME_W);
     }
     let small = g.skin.tex("Graphics/7_Ratenumber_s.png");
     let large_tex = g.skin.tex("Graphics/7_Ratenumber_l.png");
@@ -3325,6 +3362,19 @@ pub fn difficulty_name(row: usize) -> &'static str {
     DIFFICULTY_ROWS.get(row).copied().unwrap_or_default()
 }
 
+/// 難易度の名前の色（絵の何段目か から。絵を作る `tools/skin/build_stage3.py` の `DIFF` と同じ）
+pub fn difficulty_color(row: usize) -> Color32 {
+    match difficulty_name(row) {
+        "NOVICE" | "BASIC" => Color32::from_rgb(70, 160, 255),
+        "REGULAR" | "ADVANCED" => Color32::from_rgb(255, 200, 40),
+        "EXPERT" | "EXTREME" => Color32::from_rgb(255, 60, 80),
+        "MASTER" | "RAW" => Color32::from_rgb(220, 70, 255),
+        "RWS" => Color32::from_rgb(255, 160, 40),
+        "REAL" => Color32::from_rgb(255, 100, 40),
+        _ => Color32::from_rgb(150, 255, 60),
+    }
+}
+
 /// 選曲の難易度の欄（5_difficulty_panel.png）に描いてある、難易度 1〜5 の名前
 const SLOT_NAMES: [&str; library::LEVELS] = ["BASIC", "ADVANCED", "EXTREME", "MASTER", "DTXMANIA"];
 
@@ -3416,6 +3466,15 @@ mod tests {
             let rows = DIFFICULTY_ROWS.len() as u32;
             assert_eq!((img.width(), img.height()), (w, h * rows), "{file}");
         }
+    }
+
+    #[test]
+    fn every_scroll_speed_has_its_icon() {
+        let bytes = crate::skin::read("Graphics/7_panel_icons.jpg").expect("絵がある");
+        let img = image::load_from_memory(&bytes).expect("読める");
+        let (first, last) = crate::config::SCROLL_STEPS;
+        assert_eq!(first, 1);
+        assert_eq!((img.width(), img.height()), (42, 48 * last as u32));
     }
 
     #[test]

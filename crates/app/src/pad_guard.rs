@@ -7,10 +7,10 @@
 use std::time::{Duration, Instant};
 
 use dtx::DrumLane;
-use egui::Color32;
+use egui::{Color32, Rect, pos2, vec2};
 use i18n::{t, tf};
 
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::settings_ui::{self as ui, Pad};
 
 /// 同じパッドを続けて叩いたとみなす間（1 回目からの時間）
@@ -91,10 +91,11 @@ pub fn draw_armed(c: &Canvas, g: &mut Gfx, lane: DrumLane, what: &str) {
     ui::text_center(c, g, &text, 640.0, y + 8.0, &style, w);
 }
 
-/// 「もう一度遊びますか？」の確かめ。CY ではい、LC でいいえ（キーボードは Enter・Esc）
-pub fn draw_confirm(c: &Canvas, g: &mut Gfx, question: &str) {
+/// 「もう一度遊びますか？」の確かめ。CY ではい、LC でいいえ（キーボードは Enter・Esc、マウスではボタンを押す）。
+/// `note` は問いの下に小さく出す説明（無ければ空）
+pub fn draw_confirm(c: &Canvas, g: &mut Gfx, question: &str, note: &str) {
     c.cover(Color32::from_black_alpha(150));
-    let (w, h) = (600.0, 196.0);
+    let (w, h) = (600.0, if note.is_empty() { 196.0 } else { 226.0 });
     let (x, y) = (640.0 - w / 2.0, 360.0 - h / 2.0);
     ui::panel(c, x, y, w, h);
     ui::text_center(
@@ -106,14 +107,20 @@ pub fn draw_confirm(c: &Canvas, g: &mut Gfx, question: &str) {
         &ui::bold(26.0, ui::TEXT),
         w - 40.0,
     );
+    if !note.is_empty() {
+        let style = ui::plain(16.0, ui::DIM);
+        ui::text_center(c, g, note, 640.0, y + 82.0, &style, w - 40.0);
+    }
     let buttons = [
-        (Pad::CY, t("Yes (Enter)", "はい（Enter）")),
-        (Pad::LC, t("No (Esc)", "いいえ（Esc）")),
+        (Pad::CY, t("Yes (Enter)", "はい（Enter）"), true),
+        (Pad::LC, t("No (Esc)", "いいえ（Esc）"), false),
     ];
     let (bw, bh, gap) = (230.0, 52.0, 24.0);
     let mut bx = 640.0 - bw - gap / 2.0;
     let by = y + h - bh - 28.0;
-    for (pad, label) in buttons {
+    for (pad, label, yes) in buttons {
+        let area = Rect::from_min_size(pos2(bx, by), vec2(bw, bh));
+        g.pressable(area, Press::Answer(yes));
         ui::round_fill(
             c,
             bx,

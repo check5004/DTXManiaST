@@ -4,10 +4,10 @@
 
 use dtx::DrumLane;
 use egui::epaint::{Mesh, PathShape, PathStroke};
-use egui::{Color32, Pos2, Shape, Stroke, pos2};
+use egui::{Color32, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use i18n::t;
 
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::text::Style;
 
 /// 板の地（濃い紫を少し透かす）
@@ -287,6 +287,33 @@ pub fn dot(c: &Canvas, cx: f32, cy: f32, r: f32, color: Color32) {
         .circle_filled(c.pos(cx, cy), r * c.scale(), color);
 }
 
+/// お気に入りのハートの色
+pub const HEART: Color32 = Color32::from_rgb(255, 70, 120);
+
+/// ハート（(cx, cy) が真ん中、`r` が横の半分）。白く縁取る
+pub fn heart(c: &Canvas, cx: f32, cy: f32, r: f32, color: Color32) {
+    // 縁は、同じ形を少し大きく白で塗って下に敷く
+    let edge = 0.15 * r;
+    heart_shape(c, cx, cy + edge * 0.35, r + edge * 1.35, Color32::WHITE);
+    heart_shape(c, cx, cy, r, color);
+}
+
+fn heart_shape(c: &Canvas, cx: f32, cy: f32, r: f32, color: Color32) {
+    const N: u32 = 48;
+    let k = r / 16.0;
+    let mut mesh = Mesh::default();
+    // 上がへこんだ形なので、真ん中から扇の形に塗る
+    mesh.colored_vertex(c.pos(cx, cy), color);
+    for i in 0..N {
+        let t = std::f32::consts::TAU * i as f32 / N as f32;
+        let x = 16.0 * t.sin().powi(3);
+        let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+        mesh.colored_vertex(c.pos(cx + x * k, cy - y * k), color);
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % N);
+    }
+    c.painter().add(mesh);
+}
+
 /// 分類の絵
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -458,6 +485,20 @@ pub enum Pad {
 }
 
 impl Pad {
+    pub fn lane(self) -> DrumLane {
+        match self {
+            Pad::LC => DrumLane::LC,
+            Pad::HH => DrumLane::HH,
+            Pad::SD => DrumLane::SD,
+            Pad::HT => DrumLane::HT,
+            Pad::LT => DrumLane::LT,
+            Pad::FT => DrumLane::FT,
+            Pad::CY => DrumLane::CY,
+            Pad::RD => DrumLane::RD,
+            Pad::BD => DrumLane::BD,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Pad::LC => "LC",
@@ -528,14 +569,22 @@ pub fn legend(c: &Canvas, g: &mut Gfx, hints: &[Hint<'_>]) {
     let label = plain(15.0, TEXT);
     let mut x = 28.0;
     for (pads, what) in hints {
+        let left = x;
         for pad in pads.iter() {
             let w = text_width(g, pad.name(), &chip) + 12.0;
             round_fill(c, x, Y + 6.0, w, 18.0, 9.0, pad.color());
             text(c, g, pad.name(), x + 6.0, Y + 7.0, &chip, w);
+            let area = Rect::from_min_size(pos2(x - 1.0, Y), vec2(w + 2.0, LEGEND_H));
+            g.pressable(area, Press::Pad(*pad));
             x += w + 2.0;
         }
         x += 4.0;
         x += text(c, g, what, x, Y + 5.0, &label, 1280.0 - x - 10.0);
+        // パッドが 1 つなら、名前のほうを押してもよい
+        if let [pad] = pads {
+            let area = Rect::from_min_max(pos2(left - 6.0, Y), pos2(x + 6.0, Y + LEGEND_H));
+            g.pressable(area, Press::Pad(*pad));
+        }
         x += 18.0;
         if x > 1270.0 {
             break;

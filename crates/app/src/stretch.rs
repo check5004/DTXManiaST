@@ -166,22 +166,22 @@ fn fit(src: &[f32], out_frames: usize) -> Vec<f32> {
     let step = frames as f64 / out_frames.max(1) as f64;
     let mut out = Vec::with_capacity(out_frames * 2);
     for i in 0..out_frames {
-        let pos = i as f64 * step;
-        let i1 = pos.floor() as i64;
-        let t = (pos - i1 as f64) as f32;
-        for c in 0..2 {
-            // Catmull-Rom
-            let (p0, p1, p2, p3) = (at(i1 - 1, c), at(i1, c), at(i1 + 1, c), at(i1 + 2, c));
-            let v = p1
-                + 0.5
-                    * t
-                    * (p2 - p0
-                        + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3
-                            + t * (3.0 * (p1 - p2) + p3 - p0)));
-            out.push(v);
-        }
+        out.extend(cubic(at, i as f64 * step));
     }
     out
+}
+
+/// 音 `at`（フレームと左右から大きさを返す）の `pos` フレーム目の、左と右の大きさ（Catmull-Rom の 3 次の補間）
+pub fn cubic(at: impl Fn(i64, usize) -> f32, pos: f64) -> [f32; 2] {
+    let i1 = pos.floor() as i64;
+    let t = (pos - i1 as f64) as f32;
+    std::array::from_fn(|c| {
+        let (p0, p1, p2, p3) = (at(i1 - 1, c), at(i1, c), at(i1 + 1, c), at(i1 + 2, c));
+        p1 + 0.5
+            * t
+            * (p2 - p0
+                + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
+    })
 }
 
 /// 区間の BGM を 1 本にまとめた音と、速度ごとに伸ばした音

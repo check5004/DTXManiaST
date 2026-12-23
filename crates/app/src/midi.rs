@@ -145,6 +145,20 @@ impl MidiIn {
                 .any(|((n, id), p)| *n != p.name || *id != p.id)
     }
 
+    /// 開いているポートのうち、`now`（今あるポート）に無いものの名前
+    pub fn gone(&self, now: &[(String, String)]) -> Vec<String> {
+        self.ports
+            .iter()
+            .filter(|p| p.open && !now.iter().any(|(n, id)| *n == p.name && *id == p.id))
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    /// 名前が `name` のポートを開いているか
+    pub fn is_open(&self, name: &str) -> bool {
+        self.ports.iter().any(|p| p.open && p.name == name)
+    }
+
     /// 届いたメッセージをすべて取り出す
     pub fn drain(&self) -> impl Iterator<Item = RawMidi> + '_ {
         self.rx.try_iter()
@@ -222,6 +236,62 @@ pub fn list_ports() -> Vec<(String, String)> {
         })
         .chain(crate::gamepad::connected())
         .collect()
+}
+
+/// ポートがつながったか外れたかを、別のスレッドで調べる（OS に聞くのに時間がかかっても、演奏の画面を止めない）
+pub struct PortWatch {
+    ask: Sender<()>,
+    found: Receiver<Vec<(String, String)>>,
+    /// 頼んで、まだ答えが届いていないもの
+    waiting: usize,
+    /// そのうち、ポートを開き直す前に頼んだもの（答えが古いので捨てる）
+    stale: usize,
+}
+
+impl PortWatch {
+    pub fn start() -> Self {
+        let (ask, asked) = channel::<()>();
+        let (tx, found) = channel();
+        let worker = std::thread::Builder::new()
+            .name("midi-watch".into())
+            .spawn(
+                move || {
+                    while asked.recv().is_ok() && tx.send(list_ports()).is_ok() {}
+                },
+            );
+        if let Err(e) = worker {
+            log::warn!("cannot watch MIDI devices: {e}");
+        }
+        Self {
+            ask,
+            found,
+            waiting: 0,
+            stale: 0,
+        }
+    }
+
+    /// 調べるよう頼む（前の答えがまだなら何もしない）
+    pub fn ask(&mut self) {
+        if self.waiting == 0 && self.ask.send(()).is_ok() {
+            self.waiting += 1;
+        }
+    }
+
+    /// ポートを開き直した。前に頼んだ分の答えは使わない
+    pub fn reopened(&mut self) {
+        self.stale = self.waiting;
+    }
+
+    /// 答え（今あるポートの名前と ID）が届いていれば取り出す
+    pub fn poll(&mut self) -> Option<Vec<(String, String)>> {
+        let now = self.found.try_recv().ok()?;
+        self.waiting -= 1;
+        if self.stale > 0 {
+            self.stale -= 1;
+            return None;
+        }
+        Some(now)
+    }
 }
 
 /// 画面とログに出す名前。Linux（ALSA）の名前の末尾に付く `client:port` の番号は、挿すたびに変わるので除く
@@ -342,6 +412,61 @@ mod tests {
         assert_eq!(base_name("TD-27"), "TD-27");
         assert_eq!(base_name("A-B"), "A-B");
         assert_eq!(base_name("Pad (1)"), "Pad (1)");
+    }
+
+    fn listed(ports: &[(&str, &str)]) -> Vec<(String, String)> {
+        ports
+            .iter()
+            .map(|&(name, id)| (name.to_owned(), id.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn ports_in_use_that_went_away_are_named() {
+        let port = |name: &str, id: &str, open| PortInfo {
+            name: name.to_owned(),
+            id: id.to_owned(),
+            open,
+            error: None,
+        };
+        let m = MidiIn {
+            _connections: Vec::new(),
+            ports: vec![port("V51", "a", true), port("Synth", "b", false)],
+            rx: channel().1,
+        };
+        assert!(!m.changed(&listed(&[("V51", "a"), ("Synth", "b")])));
+        assert!(m.is_open("V51"));
+        // 使っていない機器が外れただけなら、並びは変わっても名前は出さない
+        let now = listed(&[("V51", "a")]);
+        assert!(m.changed(&now));
+        assert!(m.gone(&now).is_empty());
+        assert_eq!(m.gone(&listed(&[("Synth", "b")])), ["V51"]);
+        // 挿し直して ID が変わったら、開いていたほうは外れている
+        assert_eq!(m.gone(&listed(&[("V51", "c"), ("Synth", "b")])), ["V51"]);
+    }
+
+    #[test]
+    fn lists_asked_for_before_reopening_are_dropped() {
+        let (ask, asked) = channel();
+        let (tx, found) = channel();
+        let mut w = PortWatch {
+            ask,
+            found,
+            waiting: 0,
+            stale: 0,
+        };
+        // 答えを待っているあいだは、続けて頼まない
+        w.ask();
+        w.ask();
+        assert_eq!(asked.try_iter().count(), 1);
+        assert_eq!(w.poll(), None);
+        // 開き直す前に頼んだ分は使わない
+        w.reopened();
+        tx.send(listed(&[])).unwrap();
+        assert_eq!(w.poll(), None);
+        w.ask();
+        tx.send(listed(&[("V51", "a")])).unwrap();
+        assert_eq!(w.poll(), Some(listed(&[("V51", "a")])));
     }
 
     #[test]

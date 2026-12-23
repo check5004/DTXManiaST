@@ -35,6 +35,7 @@ pub struct InputGate<K> {
     scene: Option<Scene<K>>,
     pads_from: Instant,
     esc_from: Instant,
+    decide_from: Instant,
 }
 
 impl<K: Copy + PartialEq> InputGate<K> {
@@ -43,6 +44,7 @@ impl<K: Copy + PartialEq> InputGate<K> {
             scene: None,
             pads_from: now,
             esc_from: now,
+            decide_from: now,
         }
     }
 
@@ -74,6 +76,22 @@ impl<K: Copy + PartialEq> InputGate<K> {
     /// Esc を受け付けてよいか。まだなら、そこから [`KEEP_QUIET`] 延ばす
     pub fn esc(&mut self, now: Instant) -> bool {
         pass(&mut self.esc_from, now)
+    }
+
+    /// 決定で一覧の中身が変わった（BOX に入った）。続けて叩いた 2 打目で中の曲を始めないように、
+    /// 少しのあいだ決定だけを受け付けない
+    pub fn hold_decide(&mut self, now: Instant) {
+        self.decide_from = self.decide_from.max(now + SCENE_SETTLE);
+    }
+
+    /// ほかの操作をした（BOX の中で曲を送った）。もう叩いた続きではないので、すぐ決められる
+    pub fn release_decide(&mut self, now: Instant) {
+        self.decide_from = now;
+    }
+
+    /// 決定（パッドとクリック）を受け付けてよいか。まだなら、そこから [`KEEP_QUIET`] 延ばす
+    pub fn decide(&mut self, now: Instant) -> bool {
+        pass(&mut self.decide_from, now)
     }
 }
 
@@ -194,6 +212,26 @@ mod tests {
         );
         assert!(!g.pad(ms(t0, 1250)));
         assert!(g.esc(ms(t0, 1250)));
+    }
+
+    #[test]
+    fn entering_a_box_holds_only_the_decide() {
+        let t0 = Instant::now();
+        let mut g = InputGate::new(t0);
+        g.observe(scene(1), t0);
+        assert!(g.decide(ms(t0, 1000)));
+        g.hold_decide(ms(t0, 1000));
+        // 続けて叩いた決定は効かない。ほかのパッドと Esc は止めない
+        assert!(!g.decide(ms(t0, 1200)));
+        assert!(!g.decide(ms(t0, 1550)));
+        assert!(g.pad(ms(t0, 1550)));
+        assert!(g.esc(ms(t0, 1550)));
+        assert!(g.decide(ms(t0, 1550 + 400)));
+        // 中で曲を送ったら、すぐ決められる
+        g.hold_decide(ms(t0, 5000));
+        assert!(!g.decide(ms(t0, 5100)));
+        g.release_decide(ms(t0, 5200));
+        assert!(g.decide(ms(t0, 5250)));
     }
 
     #[test]

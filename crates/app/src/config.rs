@@ -11,7 +11,7 @@ use engine::practice_way::{Build, Hide, Part, Way};
 use i18n::Lang;
 use serde::{Deserialize, Serialize};
 
-use crate::practice::PracticePrefs;
+use crate::practice::{PracticePrefs, ThroughPrefs};
 use crate::settings::{DisplayMode, Values};
 use crate::stretch::Pitch;
 use crate::update::UpdateMode;
@@ -19,6 +19,30 @@ use crate::window_mode::{MonitorPick, Placement};
 
 /// 設定の画面で全体の音量を 1 回で変える幅（%）
 pub const MASTER_VOLUME_STEP: u8 = 5;
+
+/// プレイヤー名の長さの上限（字）
+pub const PLAYER_NAME_MAX: usize = 20;
+
+/// 譜面の速さの 1 段で、1 ミリ秒あたりに落ちるピクセル。1 段は、DTXMania の数え方の 0.5
+const SCROLL_STEP_PX: f32 = 0.089_375;
+/// 譜面の速さの段の範囲（0.5〜16.5）。演奏の画面のアイコン（`7_panel_icons.jpg`）の絵も、この段数だけある
+pub const SCROLL_STEPS: (i64, i64) = (1, 33);
+
+/// 譜面の速さ（1 ミリ秒あたりに落ちるピクセル）に、いちばん近い段。
+/// 段の間の速さが書いてあっても（0.23 までは細かく変えられた）、そのままの速さで流し、数だけ近い段で見せる
+pub fn scroll_step(px_per_ms: f32) -> i64 {
+    ((px_per_ms / SCROLL_STEP_PX).round() as i64).clamp(SCROLL_STEPS.0, SCROLL_STEPS.1)
+}
+
+/// 段の速さ（1 ミリ秒あたりに落ちるピクセル）
+pub fn scroll_px_per_ms(step: i64) -> f32 {
+    step.clamp(SCROLL_STEPS.0, SCROLL_STEPS.1) as f32 * SCROLL_STEP_PX
+}
+
+/// 譜面の速さの見せ方。どの画面でも、DTXMania で見慣れた 0.5 刻みの数（「3.5」）
+pub fn scroll_text(step: i64) -> String {
+    format!("{:.1}", step as f64 * 0.5)
+}
 
 /// config.toml。画面の設定はなるべく `settings`（`[settings]` の表）に足す。ここにじかに項目を足したら、
 /// [`crate::rollback::LATER_SETTINGS`] にも足す（前のバージョンに戻して設定を保存すると、知らない項目は消えるため）
@@ -41,6 +65,9 @@ pub struct Config {
     pub visual_offset_ms: f64,
     /// 1 ミリ秒あたりに落ちるピクセル
     pub scroll_px_per_ms: f32,
+    /// 演奏と結果の画面に出すプレイヤー名（空なら何も出さない）
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub player_name: String,
     /// 叩いたときに譜面の音を鳴らす（モジュールの音を使うなら切る）
     pub drum_sounds: bool,
     /// 全体の音量（0〜100 %、上流 `MasterVolume`）。書いていなければ 50。
@@ -82,6 +109,9 @@ pub struct Config {
     /// 音符を隠すで隠す音符（[`engine::practice_way::Hide::key`]。空なら全部）
     #[serde(skip_serializing_if = "String::is_empty")]
     pub practice_hide: String,
+    /// 「曲を通して」の速度（%）とメトロノーム。区間の練習のものとは分けて覚える
+    pub practice_through_speed: u32,
+    pub practice_through_metronome: bool,
     /// 基礎練習で最後に選んだドリル（[`engine::drill::Drill::id`]）
     #[serde(skip_serializing_if = "String::is_empty")]
     pub drill: String,
@@ -242,7 +272,8 @@ impl Default for Config {
             add_songs_to: None,
             input_offset_ms: 0.0,
             visual_offset_ms: 0.0,
-            scroll_px_per_ms: 0.6,
+            scroll_px_per_ms: scroll_px_per_ms(7),
+            player_name: String::new(),
             drum_sounds: true,
             master_volume: crate::audio::DEFAULT_MASTER_VOLUME,
             level: 2,
@@ -260,6 +291,8 @@ impl Default for Config {
             practice_part: String::new(),
             practice_build: String::new(),
             practice_hide: String::new(),
+            practice_through_speed: ThroughPrefs::DEFAULT_SPEED,
+            practice_through_metronome: false,
             drill: String::new(),
             drill_rise: engine::drill::DEFAULT_RISE,
             drill_way: String::new(),
@@ -407,6 +440,16 @@ impl Config {
             }
         }
         changed
+    }
+
+    /// 譜面の速さの段（[`scroll_step`]）
+    pub fn scroll_step(&self) -> i64 {
+        scroll_step(self.scroll_px_per_ms)
+    }
+
+    /// 譜面の速さを段で決める（範囲の外は端に）
+    pub fn set_scroll_step(&mut self, step: i64) {
+        self.scroll_px_per_ms = scroll_px_per_ms(step);
     }
 
     /// 全体の音量（%）。ファイルに 100 より大きく書いてあれば 100
@@ -633,6 +676,10 @@ impl Config {
             part: Part::from_key(&self.practice_part).unwrap_or_default(),
             build: Build::from_key(&self.practice_build).unwrap_or_default(),
             hide: Hide::from_key(&self.practice_hide).unwrap_or_default(),
+            through: ThroughPrefs {
+                speed: snap_speed(i64::from(self.practice_through_speed)),
+                metronome: self.practice_through_metronome,
+            },
         }
     }
 
@@ -691,6 +738,8 @@ impl Config {
         self.practice_part = key(p.part.key(), Part::default().key());
         self.practice_build = key(p.build.key(), Build::default().key());
         self.practice_hide = key(p.hide.key(), Hide::default().key());
+        self.practice_through_speed = p.through.speed;
+        self.practice_through_metronome = p.through.metronome;
     }
 
     /// 練習の 1 段の周の数（選べる数のうち一番近いもの）
@@ -814,10 +863,32 @@ mod tests {
     }
 
     #[test]
+    fn the_scroll_speed_is_counted_by_halves() {
+        // 前からの設定（0.6 が初めの値だった）は、同じ速さのまま、いちばん近い数で見せる
+        let mut c: Config = toml::from_str("scroll_px_per_ms = 0.6\n").unwrap();
+        assert_eq!(c.scroll_px_per_ms, 0.6);
+        assert_eq!(scroll_text(c.scroll_step()), "3.5");
+        // 1 段で 0.5 ずつ変わる
+        c.set_scroll_step(c.scroll_step() + 1);
+        assert_eq!(scroll_text(c.scroll_step()), "4.0");
+        assert!((c.scroll_px_per_ms - 0.715).abs() < 1e-6);
+        // どの段も、速さにして戻すと同じ段
+        for n in SCROLL_STEPS.0..=SCROLL_STEPS.1 {
+            assert_eq!(scroll_step(scroll_px_per_ms(n)), n);
+        }
+        // 端で止まる
+        c.set_scroll_step(0);
+        assert_eq!(scroll_text(c.scroll_step()), "0.5");
+        c.set_scroll_step(99);
+        assert_eq!(scroll_text(c.scroll_step()), "16.5");
+        assert_eq!(scroll_text(scroll_step(3.0)), "16.5");
+    }
+
+    #[test]
     fn missing_keys_use_defaults() {
         let c: Config = toml::from_str("input_offset_ms = 12.0\n").unwrap();
         assert_eq!(c.input_offset_ms, 12.0);
-        assert_eq!(c.scroll_px_per_ms, 0.6);
+        assert_eq!(scroll_text(c.scroll_step()), "3.5");
         assert!(c.drum_sounds);
         // 前の版の設定（音量の項目が無い）でも 50 % で鳴らす
         assert_eq!(c.master_volume(), 50);
@@ -865,6 +936,10 @@ mod tests {
             part: Part::Toms,
             build: Build::Backward,
             hide: Hide::Part(Part::Feet),
+            through: ThroughPrefs {
+                speed: 65,
+                metronome: true,
+            },
         };
         c.set_practice_prefs(p);
         assert_eq!(c.practice_prefs(), p);

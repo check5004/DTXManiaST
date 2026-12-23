@@ -21,7 +21,7 @@ use i18n::{count, t, tf};
 use nx::{Family, Format, Found, Ini, KeyAssign, LocateError, ReadError, Source};
 use winit::keyboard::KeyCode;
 
-use crate::config::{Config, PadNote};
+use crate::config::{Config, PLAYER_NAME_MAX, PadNote, SCROLL_STEPS};
 use crate::config_view::{self, Setting};
 use crate::inputs;
 use crate::midi::PortInfo;
@@ -76,6 +76,8 @@ pub enum Change {
     Keys(Vec<(KeyCode, DrumLane)>),
     /// MIDI の割り当てを写す機器の、これより弱い打撃を捨てる値（このアプリの書き方）
     MinVelocity(u8),
+    /// プレイヤー名
+    Name(String),
 }
 
 /// 引き継ぐ項目 1 つ
@@ -192,7 +194,7 @@ enum Conv {
     Times(i64),
     /// 符号を逆に（上流は叩いた時刻に足し、このアプリは引く）
     Negate,
-    /// 上流の速さの段 n（0.089375 × (n + 1) ドット/ミリ秒）→ このアプリの速さ（ドット/ミリ秒の 20 倍）
+    /// 上流の速さの段 n（0 が 0.5 で、1 段 0.5）→ このアプリの段（1 が 0.5）
     Scroll,
 }
 
@@ -682,6 +684,7 @@ pub fn plan(source: &Source, config: &Config, ports: &[PortInfo]) -> Plan {
     songs(&mut p, &source.ini, &source.found.root, config);
     let ini = &source.ini;
     if scope != Scope::Pads {
+        player_name(&mut p, ini, config);
         for r in RULES {
             if scope == Scope::Full || r.xg {
                 add_rule(&mut p, ini, config, r);
@@ -965,6 +968,37 @@ fn songs(p: &mut Plan, ini: &Ini, root: &Path, config: &Config) {
     });
 }
 
+/// プレイヤー名（上流 `CardNameDrums`。付けていなければ、上流は「GUEST」と出す）
+fn player_name(p: &mut Plan, ini: &Ini, config: &Config) {
+    let raw = sys(ini, "CardNameDrums").unwrap_or_default().trim();
+    let name: String = raw.chars().take(PLAYER_NAME_MAX).collect();
+    if name.is_empty() || name.eq_ignore_ascii_case("GUEST") {
+        return;
+    }
+    let same = name == config.player_name;
+    p.items.push(Item {
+        part: Part::Play,
+        name: t("Player Name", "プレイヤー名").to_owned(),
+        raw: format!("CardNameDrums={raw}"),
+        to: name.clone(),
+        now: if config.player_name.is_empty() {
+            t("None", "なし").to_owned()
+        } else {
+            config.player_name.clone()
+        },
+        note: None,
+        desc: t(
+            "Your name at the top of the left panel on the play and results screens.",
+            "演奏と結果の画面の、左のパネルのいちばん上に出す名前です。",
+        )
+        .to_owned(),
+        same,
+        untouched: false,
+        on: !same,
+        change: Change::Name(name),
+    });
+}
+
 /// 同じフォルダか（書き方の違いは OS に任せる）
 fn same_dir(a: &Path, b: &Path) -> bool {
     if a == b {
@@ -983,7 +1017,7 @@ fn convert(conv: Conv, v: i64) -> Option<i64> {
         Conv::Map(m) => usize::try_from(v).ok().and_then(|i| m.get(i).copied()),
         Conv::Times(k) => Some(v * k),
         Conv::Negate => Some(-v),
-        Conv::Scroll => Some((0.089_375 * (v as f64 + 1.0) * 20.0).round() as i64),
+        Conv::Scroll => Some(v + 1),
     }
 }
 
@@ -1000,7 +1034,7 @@ fn bounds(to: To) -> Option<(i64, i64, i64)> {
                 let r = config_view::OFFSET_RANGE as i64;
                 Some((-r, r, 1))
             }
-            Setting::ScrollSpeed => Some((2, 60, 1)),
+            Setting::ScrollSpeed => Some((SCROLL_STEPS.0, SCROLL_STEPS.1, 1)),
             Setting::MasterVolume => Some((0, 100, i64::from(crate::config::MASTER_VOLUME_STEP))),
             Setting::ShowLagTime => Some((0, 2, 1)),
             Setting::ShowLagTimeColor => Some((0, 1, 1)),
@@ -1524,6 +1558,7 @@ pub fn apply(plan: &Plan, config: &mut Config, ports: &[PortInfo]) -> Applied {
                 }
             }
             Change::Keys(keys) => apply_keys(config, keys),
+            Change::Name(name) => config.player_name.clone_from(name),
             Change::MinVelocity(v) => {
                 out.pads = true;
                 for &port in &touched_ports {
@@ -1917,10 +1952,10 @@ R=K054
             item(&p, "InputAdjustTimeDrums").change,
             Change::Value(Setting::InputAdjust, 12)
         );
-        // 速さ: 0.089375 × 6 = 0.53625 → ×20 = 10.7 → 11
+        // 速さ: 上流の段 5 は 3.0 で、このアプリの 6 段目
         assert_eq!(
             item(&p, "DrumsScrollSpeed").change,
-            Change::Value(Setting::ScrollSpeed, 11)
+            Change::Value(Setting::ScrollSpeed, 6)
         );
         // 音量は 5 刻みにそろえる
         let v = item(&p, "ChipVolume");
@@ -2103,6 +2138,24 @@ R=K054
         assert!(p.rejected.iter().any(|r| r.name.contains("Per-Pad")));
         apply(&p, &mut config, &ports);
         assert_eq!(inputs::device(&config, &ports, 0).unwrap().min_velocity, 13);
+    }
+
+    #[test]
+    fn the_player_name_comes_along_unless_it_is_guest() {
+        let named = |name: &str| {
+            let text = format!("[System]\nVersion=v2.0.0\nCardNameDrums={name}\n");
+            plan(&source(&text, Family::NxV2), &Config::default(), &[])
+        };
+        for nobody in ["", " ", "GUEST", "Guest"] {
+            assert!(named(nobody).items.is_empty(), "{nobody:?}");
+        }
+        let p = named(" Taro ");
+        let i = item(&p, "CardNameDrums");
+        assert_eq!(i.change, Change::Name("Taro".to_owned()));
+        assert!(i.on);
+        let mut config = Config::default();
+        apply(&p, &mut config, &[]);
+        assert_eq!(config.player_name, "Taro");
     }
 
     #[test]

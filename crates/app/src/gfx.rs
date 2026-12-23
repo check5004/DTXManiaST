@@ -180,6 +180,18 @@ impl Canvas {
         }
     }
 
+    /// 同じ画面に、濃さを `alpha`（0〜1）倍にして描く画面（選べないものを暗く見せるとき）
+    pub fn faded(&self, alpha: f32) -> Canvas {
+        let mut painter = self.painter.clone();
+        painter.multiply_opacity(alpha);
+        Canvas {
+            painter,
+            origin: self.origin,
+            scale: self.scale,
+            shrink: self.shrink,
+        }
+    }
+
     /// 縮め方を通した座標
     fn shrink_xy(&self, x: f32, y: f32) -> Vec2 {
         let (ax, ay, kx, ky) = self.shrink;
@@ -564,6 +576,19 @@ pub struct Gfx {
     pub skin: Skin,
     pub texts: crate::text::Texts,
     pub images: Images,
+    /// 今のフレームに出した操作の説明の、マウスで押せる所（NX の座標）
+    presses: Vec<(Rect, Press)>,
+}
+
+/// 操作の説明の印を押したときに、押したことにするもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Pad(crate::settings_ui::Pad),
+    Key(winit::keyboard::KeyCode),
+    /// 開いている確かめの「はい」（true）と「いいえ」
+    Answer(bool),
+    /// 今の画面の、上から何番目かの行（押すと、選んで決める）
+    Row(usize),
 }
 
 impl Gfx {
@@ -572,13 +597,26 @@ impl Gfx {
             skin: Skin::new(ctx),
             texts: crate::text::Texts::new(ctx),
             images: Images::new(ctx),
+            presses: Vec::new(),
         }
     }
 
     /// フレームの初めに呼ぶ
     pub fn begin(&mut self, c: &Canvas, pixels_per_point: f32) {
+        self.presses.clear();
         self.images.poll();
         self.texts.begin(c.scale() * pixels_per_point);
+    }
+
+    /// マウスで `rect`（NX の座標）を押すと、`press` を押したことにする
+    pub fn pressable(&mut self, rect: Rect, press: Press) {
+        self.presses.push((rect, press));
+    }
+
+    /// 点（NX の座標）にある、押せるもの（重なっていれば、後から描いたほう）
+    pub fn press_at(&self, p: Pos2) -> Option<Press> {
+        let hit = self.presses.iter().rev().find(|(r, _)| r.contains(p));
+        hit.map(|&(_, press)| press)
     }
 }
 

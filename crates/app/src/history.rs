@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use dtx::TempoMap;
 
 use engine::analysis::{
-    HISTORY_PLAYS, NoteResult, Tendency, measure_weakness, overcome, play_section_score,
-    section_weakness, tendencies, weak_phrases,
+    HISTORY_PLAYS, NoteResult, Tendency, WeakPhrase, measure_weakness, overcome,
+    play_section_score, section_weakness, tendencies, weak_phrases,
 };
 use engine::lag::{Advice, LagSample, advise};
 use engine::practice::Section;
@@ -130,30 +130,41 @@ impl History {
     /// `end_ms` はやめた曲の時刻。返すのはセッションの番号（残せなかったら None）。
     /// 早送りしたプレイはセッションを残さないが、叩いていれば時間は残す
     pub fn save(&mut self, play: &Play, score: Option<PlayScore>, end_ms: f64) -> Option<i64> {
+        let id = self.save_session(play, score);
+        self.save_time(play, end_ms, id);
+        id
+    }
+
+    fn save_session(&mut self, play: &Play, score: Option<PlayScore>) -> Option<i64> {
         let records = self.records.as_mut()?;
-        let id = play.session().and_then(|mut session| {
-            // 自動で叩くレーンがあるプレイは、ベストの記録（スコア）に入れない。練習と基礎練習はスコアを付けない
-            if play.practice.is_none() && play.drill.is_none() && !play.has_auto() {
-                session.score = score;
-            }
-            let path = play.path.to_string_lossy();
-            let chart = ChartKey {
-                path: &path,
-                title: &play.title,
-                artist: &play.artist,
-                hash: play.chart_hash,
-            };
-            records
-                .save(&chart, &session)
-                .map_err(|e| log::warn!("cannot save the record: {e}"))
-                .ok()
-        });
-        if let Some(ms) = play.played_ms(end_ms)
-            && let Err(e) = records.add_play_time(play.time_kind, play.started_at, ms, id)
+        let mut session = play.session()?;
+        // 自動で叩くレーンがあるプレイは、ベストの記録（スコア）に入れない。練習（「曲を通して」も）と
+        // 基礎練習はスコアを付けない
+        if play.plain() && !play.has_auto() {
+            session.score = score;
+        }
+        let path = play.path.to_string_lossy();
+        let chart = ChartKey {
+            path: &path,
+            title: &play.title,
+            artist: &play.artist,
+            hash: play.chart_hash,
+        };
+        records
+            .save(&chart, &session)
+            .map_err(|e| log::warn!("cannot save the record: {e}"))
+            .ok()
+    }
+
+    /// 遊んだ時間だけを残す（途中でやめたプレイも、その日に叩いた時間には数える）。
+    /// `session` は、そのプレイの記録を残したならその番号
+    pub fn save_time(&mut self, play: &Play, end_ms: f64, session: Option<i64>) {
+        if let Some(records) = self.records.as_mut()
+            && let Some(ms) = play.played_ms(end_ms)
+            && let Err(e) = records.add_play_time(play.time_kind, play.started_at, ms, session)
         {
             log::warn!("cannot save the play time: {e}");
         }
-        id
     }
 
     /// 曲の一覧の譜面の隣にある NX の score.ini を、まだなら記録に引き継ぐ。引き継いだ譜面の数を返す
@@ -364,6 +375,42 @@ impl History {
         }
     }
 
+    /// 曲の譜面 `charts`（難易度すべて）をお気に入りにする（`on` が false なら外す）。残せたら、その時刻（UNIX 秒）
+    pub fn set_favorite(&mut self, charts: &[PathBuf], on: bool) -> Option<i64> {
+        let Some(records) = self.records.as_mut() else {
+            log::warn!("records are off: the favorite is not kept");
+            return None;
+        };
+        let paths: Vec<String> = charts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let now = unix_now();
+        records
+            .set_favorite(&refs, on, now)
+            .map_err(|e| log::warn!("cannot save the favorite: {e}"))
+            .ok()
+            .map(|()| now)
+    }
+
+    /// ランキングの記録（セッションの番号）を 1 つ消す。消せたら true
+    pub fn delete_play(&mut self, session_id: i64) -> bool {
+        let Some(records) = self.records.as_mut() else {
+            return false;
+        };
+        match records.delete_play(session_id) {
+            Ok(done) => {
+                log::info!("deleted the record {session_id}: {done}");
+                done
+            }
+            Err(e) => {
+                log::warn!("cannot delete the record {session_id}: {e}");
+                false
+            }
+        }
+    }
+
     /// 補正のおすすめ。`charts` はこの曲の譜面（難易度すべて）、`global_now` と `song_now` は今の補正。
     /// `since`（UNIX 秒。遅れを合わせた時刻）があれば、それより後に始めたプレイだけから出す。
     /// 記録が読めなければ、記録の無いときと同じ（何もすすめない）
@@ -402,6 +449,32 @@ impl History {
             .best_score(&path.to_string_lossy(), before)
             .map_err(|e| log::warn!("cannot read the records: {e}"))
             .ok()
+    }
+
+    /// 譜面を最後まで遊んだ達成率。新しい順に `limit` 件まで（`before` は [`Self::best_score`] と同じ）
+    pub fn cleared_rates(&self, path: &Path, before: Option<i64>, limit: usize) -> Vec<f64> {
+        let Some(records) = self.records.as_ref() else {
+            return Vec::new();
+        };
+        records
+            .cleared_rates(&path.to_string_lossy(), before, limit)
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .unwrap_or_default()
+    }
+
+    /// 練習の「曲を通して」で、この譜面を速度 `percent`（%）で最後まで叩いた達成率。新しい順
+    /// （`before` は [`Self::best_score`] と同じ）
+    pub fn through_rates(&self, path: &Path, percent: u32, before: Option<i64>) -> Vec<f64> {
+        let Some(records) = self.records.as_ref() else {
+            return Vec::new();
+        };
+        records
+            .through_tallies(&path.to_string_lossy(), f64::from(percent) / 100.0, before)
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .unwrap_or_default()
+            .iter()
+            .map(crate::result_view::finished_rate)
+            .collect()
     }
 
     /// 譜面のスコアの順位（選曲のランキング）。高い順に `limit` 件まで。記録が読めなければ空
@@ -505,6 +578,14 @@ impl History {
             }
             Err(e) => log::warn!("cannot read the records: {e}"),
         }
+        match records.favorites() {
+            Ok(rows) => {
+                for (path, at) in rows {
+                    out.entry(PathBuf::from(path)).or_default().favorite = Some(at);
+                }
+            }
+            Err(e) => log::warn!("cannot read the records: {e}"),
+        }
         out
     }
 
@@ -552,8 +633,7 @@ impl History {
                     laps.into_iter().map(|l| l.results).collect(),
                 ),
             };
-        let weakness = measure_weakness(&results, notes_per_measure.len());
-        let phrases = weak_phrases(&weakness, notes_per_measure, TOP_PHRASES);
+        let (weakness, phrases) = measure_and_phrases(&results, notes_per_measure);
         WeakMap {
             weakness,
             phrases,
@@ -678,6 +758,27 @@ impl History {
             }
         }
     }
+}
+
+/// 苦手な小節を、記録を使わず今回の演奏の判定 `results` だけから（練習の「曲を通して」の結果に出す）
+pub fn weak_in_this_play(results: &[NoteResult], notes_per_measure: &[usize]) -> WeakMap {
+    let (weakness, phrases) = measure_and_phrases(&[results.to_vec()], notes_per_measure);
+    WeakMap {
+        weakness,
+        phrases,
+        plays: 1,
+        practice_laps: 0,
+    }
+}
+
+/// 周ごとの判定から、小節ごとの苦手度と苦手なフレーズ
+fn measure_and_phrases(
+    laps: &[Vec<NoteResult>],
+    notes_per_measure: &[usize],
+) -> (Vec<Option<f64>>, Vec<WeakPhrase>) {
+    let weakness = measure_weakness(laps, notes_per_measure.len());
+    let phrases = weak_phrases(&weakness, notes_per_measure, TOP_PHRASES);
+    (weakness, phrases)
 }
 
 /// 遊んだ時間の記録が無いセッションに、譜面から見積もった長さを入れる。

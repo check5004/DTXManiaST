@@ -20,7 +20,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use dtx::{DrumLane, KindSet, SoundKind};
-use egui::Color32;
+use egui::{Color32, Rect};
 use engine::input::{Preset, Target};
 use engine::practice::{
     LoopStyle, PassRule, SPEED_MAX, SPEED_MIN, SPEED_STEP, STEP_LAPS_CHOICES, STEP_SPEED,
@@ -29,7 +29,9 @@ use engine::practice::{
 use library::Progress;
 use winit::keyboard::KeyCode;
 
-use crate::config::{Config, MASTER_VOLUME_STEP};
+use crate::config::{
+    Config, MASTER_VOLUME_STEP, PLAYER_NAME_MAX, SCROLL_STEPS, scroll_step, scroll_text,
+};
 use crate::gfx::{Canvas, Gfx, Opt};
 use crate::inputs::{LaneSource, keyboard, lane_label, target_label};
 use crate::model_check::{self, Check, Outcome};
@@ -40,6 +42,7 @@ use crate::sound_kinds::{self, KindCount};
 use crate::stretch::Pitch;
 use crate::takeover::{self, Part};
 use crate::text::Style;
+use crate::text_field::{self, TextField};
 use crate::title_view::draw_scanning;
 use crate::update::{self, Asked, UpdateMode};
 use crate::version;
@@ -148,8 +151,8 @@ impl Cat {
                 "曲のフォルダ、曲の再読み込み、譜面エディタ。",
             ),
             Cat::App => t(
-                "Language, updates, credits, and importing from other DTXMania.",
-                "言語、アップデート、クレジット、他の DTXMania からの引き継ぎ。",
+                "Language, player name, updates, credits, and importing from other DTXMania.",
+                "言語、プレイヤー名、アップデート、クレジット、他の DTXMania からの引き継ぎ。",
             ),
             Cat::View => t(
                 "Scroll speed and direction, note hiding, lanes and notes, and screen elements.",
@@ -262,6 +265,8 @@ pub enum ItemId {
     Table(&'static str),
     /// 練習の決めごとの既定
     Practice(Drill),
+    /// 練習の「曲を通して」のメトロノーム（その演奏の一時停止だけに出す）
+    ThroughMetronome,
     AddSongDir,
     SongDir(usize),
     /// ドロップした曲を写す先（決定で次の曲のフォルダへ）
@@ -320,12 +325,18 @@ pub enum ItemId {
     Sync,
     /// 初めての案内（言語・電子ドラム・曲・遅れ）をもう一度開く
     Guide,
+    /// 演奏と結果の画面に出すプレイヤー名（決定で打つ欄を開く）
+    PlayerName,
     /// 開発者モードを OFF にする
     DevOff,
     /// 簡易設定から、選んでいる曲の区間練習へ
     PracticeSong,
     /// 簡易設定から、選んでいる曲の上達の記録へ
     SongRecords,
+    /// 選んでいる曲（難易度すべて）をお気に入りにする
+    SongFavorite,
+    /// 選んでいる曲のフォルダを開く
+    OpenSongFolder,
     /// 簡易設定から、選んでいる曲の特殊な音の扱いへ
     SongSounds,
     /// 選んでいる曲（難易度すべて）の、特殊な音の種類ごとの扱い（全部の曲の設定は変えない）
@@ -403,7 +414,7 @@ pub enum ItemId {
 /// 数の見せ方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fmt {
-    /// 20 で割って小数 2 桁（譜面の速さ）
+    /// 譜面の速さの段（[`crate::config::scroll_text`]）
     Speed,
     /// 符号つきのミリ秒
     Ms,
@@ -422,7 +433,7 @@ pub enum Fmt {
 impl Fmt {
     pub fn show(self, v: i64) -> String {
         match self {
-            Fmt::Speed => format!("{:.2}", v as f64 / 20.0),
+            Fmt::Speed => scroll_text(v),
             Fmt::Ms => format!("{v:+} ms"),
             Fmt::Channel if v == 0 => t("All", "すべて").to_owned(),
             Fmt::OffZero if v == 0 => "OFF".to_owned(),
@@ -666,13 +677,13 @@ fn action(id: ItemId, name: &str, value: String, desc: String, confirm: Option<S
     }
 }
 
-/// 設定の値を一覧の数にする（ON / OFF は 1 と 0、選択肢は何番目か、譜面の速さは 20 倍）
+/// 設定の値を一覧の数にする（ON / OFF は 1 と 0、選択肢は何番目か、譜面の速さは段）
 pub fn get(s: Setting, c: &Config) -> i64 {
     match s {
         Setting::MasterVolume => i64::from(c.master_volume()),
         Setting::InputAdjust => c.input_offset_ms.round() as i64,
         Setting::VisualAdjust => c.visual_offset_ms.round() as i64,
-        Setting::ScrollSpeed => (f64::from(c.scroll_px_per_ms) * 20.0).round() as i64,
+        Setting::ScrollSpeed => c.scroll_step(),
         Setting::StageFailed => i64::from(c.stage_failed()),
         Setting::HitSound => i64::from(c.drum_sounds),
         Setting::ShowLagTime => i64::from(c.show_lag_time.min(2)),
@@ -693,7 +704,7 @@ pub fn set(s: Setting, c: &mut Config, v: i64) {
         Setting::MasterVolume => c.set_master_volume(v),
         Setting::InputAdjust => c.input_offset_ms = v.clamp(-r, r) as f64,
         Setting::VisualAdjust => c.visual_offset_ms = v.clamp(-r, r) as f64,
-        Setting::ScrollSpeed => c.scroll_px_per_ms = (v.clamp(2, 60) as f64 / 20.0) as f32,
+        Setting::ScrollSpeed => c.set_scroll_step(v),
         Setting::StageFailed => c.stage_failed = Some(v != 0),
         Setting::HitSound => c.drum_sounds = v != 0,
         Setting::ShowLagTime => c.show_lag_time = v.clamp(0, 2) as u8,
@@ -724,7 +735,7 @@ fn value_row(s: Setting, c: &Config) -> Row {
             id,
             t("Scroll Speed", "譜面の速さ"),
             at,
-            (2, 60, 1),
+            (SCROLL_STEPS.0, SCROLL_STEPS.1, 1),
             Some(def),
             Fmt::Speed,
             t("How fast notes scroll. Higher is faster, with more space between notes.\nYou can also change it with ↑↓ during play.", "音符の流れる速さです。大きいほど速く流れ、音符の間が広がります。\n演奏中は ↑↓ キーでも変えられます。")
@@ -1256,6 +1267,8 @@ pub struct ConfigInfo<'a> {
     pub song_quiet: bool,
     /// 選んでいる曲のドラムの音のバランスを、この曲だけ変えている
     pub song_mixed: bool,
+    /// 選んでいる曲がお気に入り
+    pub song_favorite: bool,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1517,10 +1530,7 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64, page: Pa
         }
     });
     // 簡易設定でこの曲を選んでいれば、この曲の補正はこの曲の組の終わり（全部の曲の見出しの前）に
-    let song_end = rows
-        .iter()
-        .position(|r| matches!(r.ctl, Ctl::Heading) && r.name == all_songs_heading())
-        .filter(|&end| page == Page::Quick && end < i);
+    let song_end = song_rows_end(rows).filter(|&end| page == Page::Quick && end < i);
     match (song_end, song_row) {
         (Some(end), Some(song_row)) => {
             // うしろから入れる（前に入れると i がずれる）
@@ -1567,7 +1577,10 @@ fn kit_row(k: &KitInfo) -> Row {
 /// 一時停止しているところ
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayPos {
+    /// 区間の練習
     pub practice: bool,
+    /// 練習の「曲を通して」（普通の演奏と同じように流れるが、飛ばせず、最後まで叩いたときだけ記録に残る）
+    pub through: bool,
     /// 基礎練習（決まった長さで終わる。位置を飛ばさず、クリックは切らない）
     pub drill: bool,
     /// 曲の時刻（ミリ秒）
@@ -1955,6 +1968,16 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     .to_owned(),
                     None,
                 ));
+                r.push(toggle(
+                    ItemId::SongFavorite,
+                    t("Favorite", "お気に入り"),
+                    info.song_favorite,
+                    false,
+                    t(
+                        "Puts a heart on this song and adds it to the Favorites sort (F on the keyboard).",
+                        "ジャケットにハートの印が付き、並べ替えの Favorites にまとまります（キーボードなら F）。",
+                    ),
+                ));
                 if !info.song_kinds.is_empty() {
                     r.push(page_row(
                         ItemId::SongSounds,
@@ -2006,6 +2029,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
         Page::Pause if info.play.is_some_and(|p| p.drill) => drill_pause(&mut s, c),
         Page::Pause => {
             let practice = info.play.is_some_and(|p| p.practice);
+            let through = info.play.is_some_and(|p| p.through);
             let r = s.at("");
             let mut resume = action(
                 ItemId::Resume,
@@ -2015,10 +2039,18 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     t("Resume", "演奏に戻る")
                 },
                 String::new(),
-                t(
-                    "Unpause and continue from where you stopped (Space works too).",
-                    "一時停止をやめて、止めたところから続けます（Space でも戻ります）。",
-                )
+                if practice {
+                    t(
+                        "Unpause and continue from where you stopped (Space works too).",
+                        "一時停止をやめて、止めたところから続けます（Space でも戻ります）。",
+                    )
+                } else {
+                    t(
+                        "Counts 4-3-2-1 from a little before where you stopped, then continues \
+                         (Space works too).",
+                        "止めた所の少し前から流して、4・3・2・1 と数えてから続けます（Space でも戻ります）。",
+                    )
+                }
                 .to_owned(),
                 None,
             );
@@ -2048,22 +2080,29 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             ));
             // やめる行はやり直すのすぐ下に置く（設定の行の下だと遠い。ドラムなら LT 数回で届く）。
             // 練習は練習メニューへ戻る方をよく使うので、そちらを先に
-            if practice {
+            if practice || through {
                 r.push(action(
                     ItemId::Reselect,
                     t("Practice Menu", "練習メニューへ"),
                     String::new(),
-                    t(
-                        "Stops practice and goes back to the practice menu, where you can pick another spot or speed. Loops so far stay in your records.",
-                        "練習をやめて練習メニューに戻ります。ほかの所や速度を選べます。ここまでの周は記録に残します。",
-                    )
+                    if practice {
+                        t(
+                            "Stops practice and goes back to the practice menu, where you can pick another spot or speed. Loops so far stay in your records.",
+                            "練習をやめて練習メニューに戻ります。ほかの所や速度を選べます。ここまでの周は記録に残します。",
+                        )
+                    } else {
+                        t(
+                            "Stops here and goes back to the practice menu, where you can change the speed or mode. An unfinished play isn't saved.",
+                            "ここでやめて練習メニューに戻ります。速度ややり方を選び直せます。途中までの演奏は記録に残しません。",
+                        )
+                    }
                     .to_owned(),
                     None,
                 ));
             }
-            r.push(quit_row(practice));
+            r.push(quit_row(practice, through));
             let r = s.at(t("Change During Play", "演奏中に変えられる設定"));
-            if let Some(p) = info.play.filter(|p| !p.practice) {
+            if let Some(p) = info.play.filter(|p| !p.practice && !p.through) {
                 r.push(seek_row(p, v.number(settings::SKIP_MS)));
             }
             for x in [
@@ -2078,6 +2117,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             // メトロノームは、練習なら練習の決めごとの（この練習で鳴らしているかを出す）
             r.push(match info.play {
                 Some(p) if p.practice => drill_row_at(Drill::Metronome, c, i64::from(!p.metronome)),
+                Some(p) if p.through => through_metronome_row(p.metronome),
                 _ => table_row(settings::def(settings::METRONOME), v),
             });
             r.push(value_row(Setting::ShowLagTime, c));
@@ -2369,6 +2409,21 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
         }
         Page::Cat(Cat::App) => {
             s.at("").push(value_row(Setting::Language, c));
+            s.at("").push(action(
+                ItemId::PlayerName,
+                player_name_label(),
+                if c.player_name.is_empty() {
+                    t("None", "なし").to_owned()
+                } else {
+                    c.player_name.clone()
+                },
+                t(
+                    "Your name at the top of the left panel on the play and results screens. Leave it blank to show nothing.\nIt stays on this computer and is never sent anywhere.",
+                    "演奏と結果の画面の、左のパネルのいちばん上に出す名前です。空にすると、何も出ません。\nこのパソコンの中だけで使い、どこにも送りません。",
+                )
+                .to_owned(),
+                None,
+            ));
             s.at("").push(value_row(Setting::Update, c));
             s.table(Group::App, v);
             s.at("").push(check_update_row(&info.update));
@@ -2776,7 +2831,35 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
     {
         add_timing_rows(&mut out, t, get(Setting::InputAdjust, c), page);
     }
+    // この曲の組の一番下（補正の行の下）
+    if page == Page::Quick
+        && info.song
+        && let Some(end) = song_rows_end(&out)
+    {
+        out.insert(end, song_folder_row());
+    }
     out
+}
+
+/// 選んでいる曲のフォルダを開く行
+fn song_folder_row() -> Row {
+    action(
+        ItemId::OpenSongFolder,
+        t("Open Song Folder", "曲のフォルダを開く"),
+        String::new(),
+        t(
+            "Shows this song's files in a file window, for when you want to check, move or delete them.",
+            "この曲のファイルの入ったフォルダを開きます。中身を確かめたり、移したり消したりしたいときに使います。",
+        )
+        .to_owned(),
+        None,
+    )
+}
+
+/// 簡易設定の、この曲の組の終わり（全部の曲の見出しの前）
+fn song_rows_end(rows: &[Row]) -> Option<usize> {
+    rows.iter()
+        .position(|r| matches!(r.ctl, Ctl::Heading) && r.name == all_songs_heading())
 }
 
 /// 基礎練習の一時停止の板。続ける・やり直す・基礎練習の画面へ・やめて結果へと、演奏中に変えられる設定。
@@ -3076,10 +3159,10 @@ fn import_items(s: &mut Sections, info: &ConfigInfo<'_>) {
 }
 
 /// 一時停止の「演奏をやめる」「練習をやめる」の行
-fn quit_row(practice: bool) -> Row {
+fn quit_row(practice: bool, through: bool) -> Row {
     let mut quit = action(
         ItemId::Quit,
-        if practice {
+        if practice || through {
             t("Quit Practice", "練習をやめる")
         } else {
             t("Quit Song", "演奏をやめる")
@@ -3090,10 +3173,15 @@ fn quit_row(practice: bool) -> Row {
                 "Stop practicing and go to the results (Esc on the keyboard).",
                 "練習をやめて、結果の画面へ（キーボードなら Esc）。",
             )
+        } else if through {
+            t(
+                "Stop practicing and go back to song select. An unfinished play isn't saved (Esc on the keyboard).",
+                "練習をやめて選曲に戻ります。途中までの演奏は記録に残しません（キーボードなら Esc）。",
+            )
         } else {
             t(
-                "Stop playing and go back to song select. Your play so far is still saved to your records (Esc on the keyboard).",
-                "演奏をやめて選曲に戻ります。ここまでの演奏は記録に残ります（キーボードなら Esc）。",
+                "Stop playing and go back to song select. An unfinished play isn't saved (Esc on the keyboard).",
+                "演奏をやめて選曲に戻ります。途中までの演奏は記録に残しません（キーボードなら Esc）。",
             )
         }
         .to_owned(),
@@ -3101,6 +3189,22 @@ fn quit_row(practice: bool) -> Row {
     );
     quit.tone = Tone::Danger;
     quit
+}
+
+/// 練習の「曲を通して」のメトロノーム（この演奏で鳴らしているか）。区間の練習のメトロノームとは別に覚える
+fn through_metronome_row(on: bool) -> Row {
+    let default = crate::practice::ThroughPrefs::default().metronome;
+    choice(
+        ItemId::ThroughMetronome,
+        t("Metronome", "メトロノーム"),
+        &["ON", "OFF"],
+        usize::from(!on),
+        Some(usize::from(!default)),
+        t(
+            "ON: plays a click on every beat (higher on the first beat of each measure).\nOnly for Full Song in the practice menu. To change how loud it is, use Metronome under Volume.",
+            "ON: 拍ごとにクリックを鳴らします（小節の頭は高い音）。\n練習メニューの「曲を通して」だけの設定です。大きさは「音量」の「メトロノーム」で変えられます。",
+        ),
+    )
 }
 
 fn favorites(c: &Config) -> Vec<Row> {
@@ -3436,6 +3540,8 @@ pub enum ConfigAction {
     Set(ItemId, i64),
     /// 動かす（曲のフォルダを足す・外す、探し直す、割り当てを戻す）
     Run(ItemId),
+    /// 打った名前（[`ConfigView::take_name`]）に決める
+    Name,
     /// MIDI のポート（何番目か）のノートを、レーンか特殊な音に足す。もう割り当ててあれば外す
     TogglePad(Target, usize, u8),
     /// キーボードのキーを、レーンに足す。もう割り当ててあれば外す
@@ -3521,6 +3627,10 @@ pub struct ConfigView {
     /// 決定してから叩くのを待っているレーンと、待ち始めた時刻
     wait: Option<(Target, Instant)>,
     flow: Option<Flow>,
+    /// プレイヤー名を打っている欄
+    name: Option<TextField>,
+    /// その欄と、カーソルを描いた場所（日本語入力の候補を出す所）
+    name_at: Option<(Rect, Rect)>,
     toast: Option<(String, Instant)>,
     entered: Instant,
     /// 出ると決めた（あとは操作を受け付けない）
@@ -3552,6 +3662,8 @@ impl ConfigView {
             confirm: None,
             wait: None,
             flow: None,
+            name: None,
+            name_at: None,
             toast: None,
             entered: Instant::now(),
             leaving: false,
@@ -3752,6 +3864,19 @@ impl ConfigView {
         if self.confirm.is_some() {
             return self.confirm_input(input);
         }
+        if let Some(f) = &self.name {
+            return match input {
+                // 変換を決める Enter では閉じない
+                ConfigInput::Decide if !f.composing() => {
+                    Response::action(Se::Decide, ConfigAction::Name)
+                }
+                ConfigInput::Cancel => {
+                    self.name = None;
+                    Response::se(Se::Cancel)
+                }
+                _ => Response::default(),
+            };
+        }
         if self.picker.is_some() {
             return self.picker_input(input, rows);
         }
@@ -3760,6 +3885,34 @@ impl ConfigView {
         }
         self.sync(rows);
         self.list_input(input, rows)
+    }
+
+    /// プレイヤー名を打つ欄を開く
+    pub fn open_name(&mut self, now: &str) {
+        self.name = Some(TextField::new(now, PLAYER_NAME_MAX));
+    }
+
+    /// 名前を打っている（字のキーを操作に使わない）
+    pub fn typing(&self) -> bool {
+        self.name.is_some()
+    }
+
+    /// 打った字を欄に渡す
+    pub fn feed_text(&mut self, events: &[egui::Event]) {
+        if let Some(f) = &mut self.name {
+            f.feed(events);
+        }
+    }
+
+    /// 欄を閉じて、打った名前を受け取る
+    pub fn take_name(&mut self) -> Option<String> {
+        Some(self.name.take()?.word().trim().to_owned())
+    }
+
+    /// 名前を打っているあいだ、日本語入力の候補を出す所
+    pub fn ime(&self) -> Option<egui::output::IMEOutput> {
+        let (field, cursor) = self.name_at.filter(|_| self.typing())?;
+        Some(text_field::ime(field, cursor))
     }
 
     fn rail_input(&mut self, input: ConfigInput) -> Response {
@@ -4249,6 +4402,12 @@ fn hints_for(view: &ConfigView, row: Option<&Row>) -> Vec<ui::Hint<'static>> {
             ),
         )];
     }
+    if view.typing() {
+        return vec![
+            (&[Pad::CY, Pad::RD], t("Confirm (Enter)", "決める（Enter）")),
+            (&[Pad::LC], t("Cancel (Esc)", "やめる（Esc）")),
+        ];
+    }
     if view.confirm.is_some() {
         return vec![
             (&[Pad::HT, Pad::LT], t("Choose", "選ぶ")),
@@ -4294,6 +4453,9 @@ fn hints_for(view: &ConfigView, row: Option<&Row>) -> Vec<ui::Hint<'static>> {
     let decide = match row.map(|r| &r.ctl) {
         _ if row.is_some_and(|r| matches!(r.id, Some(ItemId::ModelChoice(..)))) => {
             t("Use This Model (Enter)", "この機種にする（Enter）")
+        }
+        _ if row.is_some_and(|r| r.id == Some(ItemId::PlayerName)) => {
+            t("Type (Enter)", "入力する（Enter）")
         }
         Some(Ctl::Toggle { .. } | Ctl::Check { .. }) => t("Toggle (Enter)", "切り替え（Enter）"),
         Some(Ctl::Choice { .. } | Ctl::Number { .. }) => t("Choose (Enter)", "選ぶ（Enter）"),
@@ -4362,6 +4524,7 @@ impl ConfigView {
         if let Some(f) = &self.flow {
             draw_flow(c, g, f, info);
         }
+        self.name_at = self.name.as_ref().map(|f| draw_name(c, g, f));
         let checking = info.check.filter(|ch| ch.running());
         if let Some(ch) = checking {
             draw_check(c, g, ch);
@@ -5428,6 +5591,7 @@ fn preview_scroll(
     let judge = y + h - 34.0;
     // 本当の速さの 3 割（見本の窓は演奏の画面より短いので）
     let px_per_ms = speed * 0.3;
+    let shown = scroll_text(scroll_step(speed));
     let now = since.elapsed().as_secs_f32() * 1000.0;
     let beat = 250.0;
     for i in 0..lanes {
@@ -5465,7 +5629,7 @@ fn preview_scroll(
     ui::text(
         c,
         g,
-        &tf!("Speed {speed:.2}", "速さ {speed:.2}"),
+        &tf!("Speed {shown}", "速さ {shown}"),
         x + 10.0,
         y + h - 22.0,
         &ui::plain(13.0, ui::MUTED),
@@ -5854,6 +6018,47 @@ fn draw_confirm(c: &Canvas, g: &mut Gfx, cf: &Confirm) {
     }
 }
 
+/// プレイヤー名を打つ欄。返すのは欄とカーソルの場所
+fn draw_name(c: &Canvas, g: &mut Gfx, f: &TextField) -> (Rect, Rect) {
+    const X: f32 = 410.0;
+    const Y: f32 = 236.0;
+    const W: f32 = 460.0;
+    c.cover(Color32::from_black_alpha(140));
+    ui::pick_panel(c, X - 20.0, Y, W + 40.0, 158.0);
+    ui::text(
+        c,
+        g,
+        player_name_label(),
+        X,
+        Y + 18.0,
+        &ui::bold(20.0, Color32::WHITE),
+        W,
+    );
+    let box_y = Y + 56.0;
+    TextField::draw_frame(c, X, box_y, W);
+    let hint = t("Type a name", "名前を入力");
+    let cursor = f.draw(c, g, (X + 16.0, box_y, W - 32.0), hint);
+    ui::paragraph(
+        c,
+        g,
+        t(
+            "Type with the keyboard. Leave it blank to show no name.",
+            "キーボードで入力します。空のまま決めると、名前を出しません。",
+        ),
+        X,
+        box_y + text_field::H + 14.0,
+        W,
+        22.0,
+        Y + 152.0,
+        &ui::plain(15.0, ui::DIM),
+    );
+    (c.rect(X, box_y, W, text_field::H), cursor)
+}
+
+fn player_name_label() -> &'static str {
+    t("Player Name", "プレイヤー名")
+}
+
 /// 残りの時間の帯
 fn countdown(c: &Canvas, x: f32, y: f32, w: f32, h: f32, left: f32) {
     ui::round_fill(c, x, y, w, h, h / 2.0, Color32::from_white_alpha(30));
@@ -6162,6 +6367,7 @@ mod tests {
             song_base: None,
             song_quiet: false,
             song_mixed: false,
+            song_favorite: false,
             kinds: BTreeMap::new(),
             all_kinds: Vec::new(),
             extras: Default::default(),
@@ -6597,8 +6803,10 @@ mod tests {
         let quick = rows(Page::Quick, &i);
         assert_eq!(quick[0].name, "この曲");
         let all = quick.iter().position(|r| r.name == "全部の曲").unwrap();
-        assert_eq!(quick[all - 2].id, Some(ItemId::SongOffset));
-        assert_eq!(quick[all - 1].id, Some(ItemId::ApplyAdvice));
+        assert_eq!(quick[all - 3].id, Some(ItemId::SongOffset));
+        assert_eq!(quick[all - 2].id, Some(ItemId::ApplyAdvice));
+        // 曲のフォルダを開く行は、組の一番下
+        assert_eq!(quick[all - 1].id, Some(ItemId::OpenSongFolder));
         let at = pos(&quick, ItemId::Value(Setting::InputAdjust)).unwrap();
         assert!(at > all);
         assert_ne!(quick[at + 1].id, Some(ItemId::SongOffset));
@@ -6629,7 +6837,7 @@ mod tests {
         assert_eq!(quick[at + 1].id, Some(ItemId::ApplyAdvice));
         assert_eq!(quick[at + 1].value, "全体 +3 → +12、この曲 +0 → -4 ms");
         let all = quick.iter().position(|r| r.name == "全部の曲").unwrap();
-        assert_eq!(quick[all - 1].id, Some(ItemId::SongOffset));
+        assert_eq!(quick[all - 2].id, Some(ItemId::SongOffset));
         for page in [Page::Cat(Cat::Fav), Page::Cat(Cat::Timing)] {
             let list = rows(page, &i);
             assert!(pos(&list, ItemId::SongOffset).is_none(), "{page:?}");
@@ -6660,7 +6868,7 @@ mod tests {
     fn values_round_trip_through_the_list_numbers() {
         let mut c = Config::default();
         for (s, v) in [
-            (Setting::ScrollSpeed, 25),
+            (Setting::ScrollSpeed, 14),
             (Setting::InputAdjust, -12),
             (Setting::VisualAdjust, 7),
             (Setting::MasterVolume, 35),
@@ -6675,12 +6883,12 @@ mod tests {
             set(s, &mut c, v);
             assert_eq!(get(s, &c), v, "{s:?}");
         }
-        assert_eq!(c.scroll_px_per_ms, 1.25);
+        assert_eq!(Fmt::Speed.show(get(Setting::ScrollSpeed, &c)), "7.0");
         // 範囲の外は端に
         set(Setting::InputAdjust, &mut c, 999);
         assert_eq!(c.input_offset_ms, OFFSET_RANGE);
         set(Setting::ScrollSpeed, &mut c, 0);
-        assert_eq!(c.scroll_px_per_ms, 0.1);
+        assert_eq!(Fmt::Speed.show(get(Setting::ScrollSpeed, &c)), "0.5");
     }
 
     #[test]
@@ -6691,11 +6899,11 @@ mod tests {
         let mut v = at(Page::Cat(Cat::Fav), &list, speed);
         assert_eq!(
             v.input(ConfigInput::Right, &list).action,
-            Some(ConfigAction::Set(speed, 13))
+            Some(ConfigAction::Set(speed, 8))
         );
         assert_eq!(
             v.input(ConfigInput::Left, &list).action,
-            Some(ConfigAction::Set(speed, 11))
+            Some(ConfigAction::Set(speed, 6))
         );
         // ON / OFF は左が ON。ON のまま左は何もしない
         let hit = ItemId::Value(Setting::HitSound);
@@ -6718,6 +6926,49 @@ mod tests {
         };
         let list2 = rows(Page::Cat(Cat::Fav), &info(&c2));
         assert_eq!(v.input(ConfigInput::Right, &list2), Response::default());
+    }
+
+    #[test]
+    fn a_name_is_typed_and_kept_only_when_decided() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let mut c = Config::default();
+        let list = rows(Page::Cat(Cat::App), &info(&c));
+        let row = list
+            .iter()
+            .find(|r| r.id == Some(ItemId::PlayerName))
+            .unwrap();
+        assert_eq!(row.value, "なし");
+        let mut v = at(Page::Cat(Cat::App), &list, ItemId::PlayerName);
+        assert_eq!(
+            v.input(ConfigInput::Decide, &list).action,
+            Some(ConfigAction::Run(ItemId::PlayerName))
+        );
+        v.open_name("");
+        assert!(v.typing());
+        // Space で開いたときの空白は入らず、打っているあいだは一覧が動かない
+        let cursor = v.level().cursor;
+        for s in [" ", "T", "a", "r", "o", " "] {
+            v.feed_text(&[egui::Event::Text(s.to_owned())]);
+        }
+        assert_eq!(v.input(ConfigInput::Down, &list), Response::default());
+        assert_eq!(v.level().cursor, cursor);
+        assert_eq!(
+            v.input(ConfigInput::Decide, &list).action,
+            Some(ConfigAction::Name)
+        );
+        c.player_name = v.take_name().unwrap();
+        assert_eq!(c.player_name, "Taro");
+        assert!(!v.typing());
+        // やめれば、打った字は使わない
+        v.open_name(&c.player_name);
+        v.feed_text(&[egui::Event::Text("x".to_owned())]);
+        assert_eq!(
+            v.input(ConfigInput::Cancel, &list),
+            Response::se(Se::Cancel)
+        );
+        assert_eq!(v.take_name(), None);
+        let list = rows(Page::Cat(Cat::App), &info(&c));
+        assert!(list.iter().any(|r| r.value == "Taro"));
     }
 
     #[test]
@@ -6770,8 +7021,8 @@ mod tests {
         };
         let list = rows(Page::Quick, &with_kit);
         let i = find(&list, ItemId::SongKit);
-        // 曲の行（区間練習・記録）のすぐ下
-        assert_eq!(list[i - 1].id, Some(ItemId::SongRecords));
+        // 曲の行（区間練習・記録・お気に入り）のすぐ下
+        assert_eq!(list[i - 1].id, Some(ItemId::SongFavorite));
         assert_eq!(list[i].value, "12 Kit");
         // 項目名と説明はつないでいる機種の名前
         assert_eq!(list[i].name, "V31 のキット");
@@ -6852,8 +7103,8 @@ mod tests {
         };
         let list = rows(Page::Quick, &with_kinds);
         let i = find(&list, ItemId::SongSounds);
-        // 曲の行（区間練習・記録）のすぐ下に、今の扱いを出す
-        assert_eq!(list[i - 1].id, Some(ItemId::SongRecords));
+        // 曲の行（区間練習・記録・お気に入り）のすぐ下に、今の扱いを出す
+        assert_eq!(list[i - 1].id, Some(ItemId::SongFavorite));
         assert_eq!(list[i].name, "この曲の特殊な音");
         assert_eq!(list[i].value, "チャイナ 叩く・クラップ 自動");
         // 開くと、この曲にある種類と「この曲は次から聞かずに始める」（どれもこの曲の行。全部の曲の設定の行は無い）
@@ -7707,6 +7958,7 @@ mod tests {
         let mut info = info(&config);
         info.play = Some(PlayPos {
             practice: false,
+            through: false,
             drill: false,
             at_ms: 0.0,
             end_ms: 1000.0,
@@ -7784,13 +8036,19 @@ mod tests {
         let mut info = info(&config);
         let fav = ids(&rows(Page::Cat(Cat::Fav), &info));
         let quick = ids(&rows(Page::Quick, &info));
-        // 区間練習が一番上（開いたときに選んでいる）、その下に記録とこの曲の音のバランス
+        // 区間練習が一番上（開いたときに選んでいる）、その下に記録・お気に入り・この曲の音のバランス
         assert_eq!(
-            quick[..3],
-            [ItemId::PracticeSong, ItemId::SongRecords, ItemId::DrumMix]
+            quick[..5],
+            [
+                ItemId::PracticeSong,
+                ItemId::SongRecords,
+                ItemId::SongFavorite,
+                ItemId::DrumMix,
+                ItemId::OpenSongFolder
+            ]
         );
-        assert_eq!(quick[3..fav.len() + 3], fav[..]);
-        assert_eq!(quick[fav.len() + 3..], [ItemId::AllSettings]);
+        assert_eq!(quick[5..fav.len() + 5], fav[..]);
+        assert_eq!(quick[fav.len() + 5..], [ItemId::AllSettings]);
         let list = rows(Page::Quick, &info);
         let mut v = ConfigView::panel(Page::Quick);
         assert_eq!(
@@ -7809,7 +8067,7 @@ mod tests {
             v.input(ConfigInput::Right, &list),
             Response::action(
                 Se::Move,
-                ConfigAction::Set(ItemId::Value(Setting::ScrollSpeed), 13)
+                ConfigAction::Set(ItemId::Value(Setting::ScrollSpeed), 8)
             )
         );
         v.input(ConfigInput::Decide, &list);
@@ -7837,6 +8095,7 @@ mod tests {
         // 演奏の一時停止も設定のメトロノーム（1 行だけ）
         info.play = Some(PlayPos {
             practice: false,
+            through: false,
             drill: false,
             at_ms: 0.0,
             end_ms: 1000.0,
@@ -7857,6 +8116,7 @@ mod tests {
         // 練習の一時停止は、練習の決めごとのメトロノーム。この練習で鳴らしているかを出す
         info.play = Some(PlayPos {
             practice: true,
+            through: false,
             drill: false,
             at_ms: 0.0,
             end_ms: 1000.0,
@@ -7879,6 +8139,7 @@ mod tests {
         let mut info = info(&config);
         info.play = Some(PlayPos {
             practice: false,
+            through: false,
             drill: false,
             at_ms: 83_400.0,
             end_ms: 200_000.0,
@@ -7925,6 +8186,7 @@ mod tests {
         // 練習では曲の位置の行が無い（←→ は区間をずらすキー）
         info.play = Some(PlayPos {
             practice: true,
+            through: false,
             drill: false,
             at_ms: 0.0,
             end_ms: 1000.0,
@@ -7944,9 +8206,40 @@ mod tests {
             ]
         );
         assert_eq!(ids(&list).iter().filter(|&&i| i == ItemId::Quit).count(), 1);
+        // 「曲を通して」は普通の演奏の言い方で、位置を飛ばす行が無く、練習メニューへ戻れる
+        info.play = Some(PlayPos {
+            practice: false,
+            through: true,
+            drill: false,
+            at_ms: 0.0,
+            end_ms: 1000.0,
+            metronome: false,
+        });
+        let list = rows(Page::Pause, &info);
+        let all = ids(&list);
+        assert_eq!(
+            all[..4],
+            [
+                ItemId::Resume,
+                ItemId::Retry,
+                ItemId::Reselect,
+                ItemId::Quit
+            ]
+        );
+        assert_eq!(list[0].name, "演奏に戻る");
+        assert_eq!(list[3].name, "練習をやめる");
+        assert!(list[3].desc.contains("記録に残しません"));
+        assert!(!all.contains(&ItemId::Seek));
+        assert!(!all.contains(&ItemId::Table(settings::METRONOME)));
+        let row = &list[find(&list, ItemId::ThroughMetronome)];
+        assert_eq!(
+            (row.name.as_str(), row.value.as_str()),
+            ("メトロノーム", "OFF")
+        );
         // 基礎練習は決まった長さで終わるので位置を飛ばさず、クリックが練習そのものなのでメトロノームも出さない
         info.play = Some(PlayPos {
             practice: false,
+            through: false,
             drill: true,
             at_ms: 0.0,
             end_ms: 1000.0,

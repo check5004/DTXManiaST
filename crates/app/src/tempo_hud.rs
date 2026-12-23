@@ -15,12 +15,13 @@
 //! 練習では、数字は実際に鳴るテンポ（周の速度を掛ける）。周の切れ目で区間の頭に戻るときにテンポが違えば、そこも知らせる。
 
 use egui::Color32;
-use i18n::t;
+use i18n::{t, tf};
 
 use crate::game::Play;
 use crate::gfx::Canvas;
 use crate::gfx::Gfx;
 use crate::practice_hud::{Align, bold, dot, put_mid};
+use crate::settings_ui as ui;
 
 /// 速くなる・遅くなるの色
 pub const UP_COLOR: Color32 = Color32::from_rgb(0xFF, 0x80, 0x40);
@@ -289,6 +290,18 @@ fn beat_dots(c: &Canvas, x: f32, cy: f32, r: f32, step: f32, left: usize, color:
         }
     }
     x + 2.0 * r + (n - 1) as f32 * step
+}
+
+/// 練習の「曲を通して」の速度。BPM の見出しの右に（BPM を出さない設定なら、その場所の左の端に）
+pub fn draw_speed(c: &Canvas, g: &mut Gfx, percent: u32, beside_bpm: bool) {
+    let (x, y, ..) = COLUMN;
+    let left = x + if beside_bpm { 56.0 } else { 0.0 };
+    let cy = y + 14.0;
+    let text = tf!("Speed {percent}%", "速度 {percent}%");
+    let style = ui::bold(13.0, Color32::from_rgb(40, 20, 0));
+    let w = ui::text_width(g, &text, &style) + 20.0;
+    ui::round_fill(c, left, cy - 10.0, w, 20.0, 10.0, ui::ORANGE);
+    put_mid(c, g, &text, &style, left + 10.0, cy, Align::Left, w);
 }
 
 /// 左の列の BPM（ふつうの演奏）。地はずれのバーと同じ黒

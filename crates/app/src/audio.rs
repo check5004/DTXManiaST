@@ -492,6 +492,15 @@ impl Voice {
         }
     }
 
+    /// 出力の `start` フレーム目から鳴らす音。出力を始める前（マイナス）の部分は飛ばす。全部が前なら None
+    fn piece(sound: Sound, start: i64, bus: Bus) -> Option<Self> {
+        let mut v = Self::whole(sound, start.max(0) as u64, 1.0, bus);
+        v.skip = (-start).max(0) as u64;
+        v.len = v.len.checked_sub(v.skip).filter(|&n| n > 0)?;
+        v.fade_in = v.skip > 0;
+        Some(v)
+    }
+
     fn end(&self) -> u64 {
         self.start + self.len
     }
@@ -1002,6 +1011,15 @@ impl AudioOut {
         }));
     }
 
+    /// 1 本の長い音を切り分けたうちの 1 つを鳴らす。`base_ms` は 1 本の音の頭の時刻、`offset` は `sound` がその何フレーム目からか。
+    /// 同じ `base_ms` で呼んだ音どうしは、切れ目なくつながる
+    pub fn play_piece(&mut self, sound: &Sound, base_ms: f64, offset: usize, bus: Bus) {
+        let start = self.frame_at(base_ms).round() as i64 + offset as i64;
+        if let Some(v) = Voice::piece(sound.clone(), start, bus) {
+            let _ = self.tx.push(Command::At(v));
+        }
+    }
+
     /// 曲の時刻 `song_ms` 以後に鳴り始める予定の音を取りやめる（もう鳴り始めた音はそのまま）
     pub fn cancel_from(&mut self, song_ms: f64) {
         let frame = self.frame_at(song_ms).max(0.0).round() as u64;
@@ -1184,6 +1202,27 @@ mod tests {
         let mut out = vec![0.0; 2 * 2];
         v.mix(&mut out, 2, (3, 2), 0, (1.0, 1.0));
         assert_eq!(out, vec![4., 4., 0., 0.]);
+    }
+
+    #[test]
+    fn pieces_of_one_sound_play_back_to_back() {
+        // 1, 2, 3, … の値のフレームを 4 フレームずつ 3 つに切り、出力の -2 フレーム目から続けて鳴らす
+        let piece = |k: usize| {
+            Sound(Arc::from(
+                (0..4)
+                    .flat_map(|i| [(k * 4 + i + 1) as f32; 2])
+                    .collect::<Vec<_>>(),
+            ))
+        };
+        let mut out = vec![0.0; 10 * 2];
+        for k in 0..3 {
+            let v = Voice::piece(piece(k), -2 + k as i64 * 4, Bus::Song).unwrap();
+            v.mix(&mut out, 2, (0, 10), 0, (1.0, 1.0));
+        }
+        let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+        assert_eq!(left, vec![3., 4., 5., 6., 7., 8., 9., 10., 11., 12.]);
+        // 全部が出力を始める前なら、鳴らすものが無い
+        assert!(Voice::piece(piece(0), -4, Bus::Song).is_none());
     }
 
     /// `frames` フレームの無音の音

@@ -53,7 +53,7 @@ pub enum Se {
 }
 
 impl Se {
-    pub const ALL: [Se; 26] = [
+    pub const ALL: [Se; 27] = [
         Se::Move,
         Se::Decide,
         Se::Cancel,
@@ -80,6 +80,7 @@ impl Se {
         Se::Sort(SortKind::ALL[6]),
         Se::Sort(SortKind::ALL[7]),
         Se::Sort(SortKind::ALL[8]),
+        Se::Sort(SortKind::ALL[9]),
     ];
 
     /// 難易度（0〜4）を変えたときの音
@@ -115,12 +116,14 @@ impl Se {
             Se::Sort(k) => match k.icon() {
                 "allmusic" => "Graphics/Sorting/allmusic.wav",
                 "artist" => "Graphics/Sorting/artist.wav",
+                "box" => "Graphics/Sorting/box.wav",
                 "difficulty" => "Graphics/Sorting/difficulty.wav",
+                "favorite" => "Graphics/Sorting/favorite.wav",
                 "level" => "Graphics/Sorting/level.wav",
                 "player" => "Graphics/Sorting/player.wav",
                 "skill" => "Graphics/Sorting/skill.wav",
                 "title" => "Graphics/Sorting/title.wav",
-                _ => "Graphics/Sorting/recommended.wav",
+                _ => "Graphics/Sorting/folder.wav",
             },
         }
     }

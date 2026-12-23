@@ -14,12 +14,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use egui::{Color32, Pos2};
+use egui::{Color32, Pos2, Rect};
 use i18n::{t, tf};
 use library::{LEVELS, Node, Song, SongChart, SortKind};
 
 use crate::gfx::{Canvas, Gfx, Glyphs, Opt, Tex, src};
 use crate::jobs::Jobs;
+use crate::no_songs::{self, NoSongs};
+use crate::search_box::SearchBox;
+use crate::select_hud::{self, Bpm, SongFacts};
 use crate::settings_ui as ui;
 use crate::songs::{Entry, SongList};
 use crate::text::{Style, Text};
@@ -40,6 +43,8 @@ const TEXT_MAX_W: f32 = 460.0;
 /// 長い文字を流す速さ（ピクセル毎秒）と、流れる文字のつなぎ目の間
 const SCROLL_SPEED: f32 = 50.0;
 const SCROLL_GAP: f32 = 60.0;
+/// ドラムの譜面が無い曲の帯の濃さ
+const NO_DRUMS_ALPHA: f32 = 0.45;
 /// 大きなジャケット
 const ART_X: f32 = 320.0;
 const ART_Y: f32 = 35.0;
@@ -102,6 +107,10 @@ struct Row {
     skill: Option<(f64, f64)>,
     /// ドロップして追加したばかりの曲（NEW の印を付ける）
     fresh: bool,
+    /// お気に入りの曲（ハートの印を付ける）
+    favorite: bool,
+    /// ドラムの譜面が無い曲（始められないので、暗くする）
+    no_drums: bool,
 }
 
 #[derive(Clone)]
@@ -118,6 +127,8 @@ struct Details {
     /// レーン（LC, HH, LP, SD, HT, BD, LT, FT, CY と、最後に左バスドラム）ごと、
     /// 曲の頭から終わりまでを `BINS` に分けた音符の数。左バスドラムは描くときに LP か BD の列に足す
     bins: Box<[[u16; BINS]; 10]>,
+    /// 上の帯に出す、BPM と曲の長さ
+    facts: SongFacts,
 }
 
 /// グラフの列の数（graph_fg_drums.png の下のアイコンの数）
@@ -163,7 +174,14 @@ fn read_details(path: &Path) -> Option<Details> {
     let chart = dtx::load(&bytes);
     let tempo = dtx::TempoMap::build(&chart);
     let notes = tempo.drum_notes(&chart);
-    Some(details_of(&notes))
+    let length_ms = crate::game::song_length_ms(&chart, &tempo);
+    Some(Details {
+        facts: SongFacts {
+            bpm: Bpm::of(&tempo, length_ms),
+            length_ms: Some(length_ms),
+        },
+        ..details_of(&notes)
+    })
 }
 
 fn details_of(notes: &[dtx::DrumNote]) -> Details {
@@ -179,6 +197,7 @@ fn details_of(notes: &[dtx::DrumNote]) -> Details {
     Details {
         total: notes.len(),
         bins,
+        facts: SongFacts::default(),
     }
 }
 
@@ -211,6 +230,17 @@ pub struct SelectView {
     pub left_bass_apart: bool,
     /// ドロップして追加した曲のフォルダ（起動しているあいだ、帯に NEW の印を付ける）
     pub fresh: Vec<PathBuf>,
+    /// 操作の説明をパッドの名前で出す（そうでなければキーの名前で）
+    pub by_pads: bool,
+    /// 簡易設定や練習メニューを上に重ねている（下の説明は、重ねたもののほうが出す）
+    pub covered: bool,
+    /// 右上に FPS と遅延を出している
+    pub monitored: bool,
+    /// 曲が 1 つも無いときの案内
+    pub no_songs: NoSongs,
+    /// 検索の欄（開いているあいだ）と、その中のカーソルの場所（egui の座標）
+    pub search: Option<SearchBox>,
+    pub search_cursor: Option<Rect>,
 }
 
 impl Default for SelectView {
@@ -236,6 +266,12 @@ impl SelectView {
             details_jobs: Jobs::new("chart details", 1, |path: &PathBuf| read_details(path)),
             left_bass_apart: true,
             fresh: Vec::new(),
+            by_pads: false,
+            covered: false,
+            monitored: false,
+            no_songs: NoSongs::default(),
+            search: None,
+            search_cursor: None,
         }
     }
 
@@ -394,6 +430,8 @@ impl SelectView {
                 lamp: None,
                 skill: None,
                 fresh: false,
+                favorite: false,
+                no_drums: false,
             },
             Entry::Random => Row {
                 title: t("< Random >", "< ランダムに選ぶ >").into(),
@@ -407,6 +445,8 @@ impl SelectView {
                 lamp: None,
                 skill: None,
                 fresh: false,
+                favorite: false,
+                no_drums: false,
             },
             Entry::Node(Node::Box(b)) => {
                 let name = b.preimage.trim();
@@ -428,6 +468,8 @@ impl SelectView {
                     lamp: None,
                     skill: None,
                     fresh: false,
+                    favorite: false,
+                    no_drums: false,
                 }
             }
             Entry::Node(Node::Song(s)) => {
@@ -457,9 +499,14 @@ impl SelectView {
                     let max = s.charts[i].as_ref()?.head.level? * 20.0;
                     Some((v, (v / max).clamp(0.0, 1.0)))
                 });
+                let no_drums = s.no_drums();
                 Row {
                     title: s.title.clone(),
-                    sub: artist,
+                    sub: if no_drums {
+                        no_drums_text().to_owned()
+                    } else {
+                        artist
+                    },
                     bar: Bar::Song,
                     preimage: file.map_or(
                         Preimage::Skin("Graphics/5_preimage default.png"),
@@ -468,6 +515,8 @@ impl SelectView {
                     lamp: Some(lamp),
                     skill,
                     fresh: self.fresh.iter().any(|d| s.dir.starts_with(d)),
+                    favorite: library::sort::favorite(s, songs.all_stats()).is_some(),
+                    no_drums,
                 }
             }
         }
@@ -491,7 +540,12 @@ impl SelectView {
         }
         self.draw_graph(c, g, songs);
         self.draw_status(c, g, songs);
-        self.draw_sort_menu(c, g, songs);
+        self.search_cursor = None;
+        if let Some(search) = &self.search {
+            self.search_cursor = Some(search.draw(c, g, songs.hits()));
+        } else {
+            self.draw_sort_menu(c, g, songs);
+        }
         self.draw_art(c, g, songs);
         if let Some(t) = g.skin.tex("Graphics/SongSelect/top_bar.png") {
             c.draw_opt(
@@ -504,23 +558,89 @@ impl SelectView {
                 },
             );
         }
+        self.draw_band(c, g, songs);
+        if self.covered {
+            return;
+        }
+        let hints = if songs.none_found() {
+            no_songs::hints()
+        } else {
+            select_hud::hints(self.search.is_some())
+        };
+        select_hud::legend(c, g, &hints, self.by_pads);
+    }
+
+    /// 上の黒い帯の、選んでいる曲の BPM と長さ、今いる場所
+    fn draw_band(&mut self, c: &Canvas, g: &mut Gfx, songs: &SongList) {
+        let chart = match songs.selected_entry() {
+            Some(Entry::Node(Node::Song(s))) => chart_for(songs, s),
+            _ => None,
+        };
+        let facts = chart.and_then(|ch| self.details(&ch.path)).map(|d| d.facts);
+        let (name, count) = select_hud::place(songs);
+        select_hud::band(c, g, facts, (&name, &count), self.monitored);
+    }
+
+    /// 並ぶ曲が無いときの文
+    fn draw_empty(&self, c: &Canvas, g: &mut Gfx, songs: &SongList) {
+        let (title, note) = if let Some(p) = songs.scanning() {
+            let note = match p.songs {
+                0 => String::new(),
+                n => tf!("{n} so far", "{n} 曲見つかりました"),
+            };
+            (t("Looking for songs…", "曲を探しています…"), note)
+        } else if songs.hits().is_some() {
+            (
+                t("No Matches", "合う曲がありません"),
+                t(
+                    "Try a shorter word or a different spelling.",
+                    "短い言葉や、別の書き方で試してください。",
+                )
+                .to_owned(),
+            )
+        } else {
+            match songs.sort() {
+                SortKind::Favorite => (
+                    t("No Favorites Yet", "お気に入りはまだありません"),
+                    if self.by_pads {
+                        t(
+                            "Pick a song, hit RD and turn Favorite ON. It will show up here.",
+                            "曲を選んで RD を叩き、「お気に入り」を ON にすると、ここに並びます。",
+                        )
+                    } else {
+                        t(
+                            "Pick a song and press F. It will show up here.",
+                            "曲を選んで F を押すと、ここに並びます。",
+                        )
+                    }
+                    .to_owned(),
+                ),
+                SortKind::Skill => (
+                    t("No Skill Songs Yet", "スキルのある曲はまだありません"),
+                    t(
+                        "Play a song to the end and it will show up here.",
+                        "曲を最後まで遊ぶと、ここに並びます。",
+                    )
+                    .to_owned(),
+                ),
+                _ => (t("No songs found", "曲が見つかりません"), String::new()),
+            }
+        };
+        let (x, w) = (LIST_X - 40.0, 1280.0 - LIST_X + 10.0);
+        ui::text(c, g, title, x, LIST_Y, &ui::edged(24.0), w);
+        let style = Style::edged(17.0, ui::TEXT, Color32::BLACK, 1.5);
+        ui::paragraph(c, g, &note, x, LIST_Y + 42.0, w, 27.0, 600.0, &style);
     }
 
     /// 曲の帯の並び（v2 `SongSelectionContainer.Draw`）
     fn draw_list(&mut self, c: &Canvas, g: &mut Gfx, songs: &SongList) {
         let n = songs.len();
+        if songs.none_found() {
+            self.no_songs.draw(c, g, songs.dirs());
+            return;
+        }
         if n == 0 {
-            let msg = if songs.scanning().is_some() {
-                t("Looking for songs…", "曲を探しています…")
-            } else {
-                t("No songs found", "曲が見つかりません")
-            };
-            if let Some(t) = g.texts.get(
-                msg,
-                &Style::edged(24.0, Color32::BLACK, Color32::WHITE, 2.0),
-            ) {
-                t.draw(c, LIST_X + 78.0, LIST_Y + 38.0 - t.h / 2.0, 1.0, 1.0);
-            }
+            self.draw_empty(c, g, songs);
             return;
         }
         let row_of = |view: &mut Self, k: i64| {
@@ -557,6 +677,9 @@ impl SelectView {
 
     /// 帯 1 本（v2 `SongSelectionElement`。(x, y) は要素の左上）
     fn draw_row(&mut self, c: &Canvas, g: &mut Gfx, row: &Row, x: f32, y: f32, selected: bool) {
+        // 下の小さい文字（始められないわけ）は、暗くしない
+        let clear = c;
+        let c = &c.faded(if row.no_drums { NO_DRUMS_ALPHA } else { 1.0 });
         let bar = match row.bar {
             Bar::Song => g.skin.tex("Graphics/5_bar.png"),
             Bar::Box => g.skin.tex("Graphics/5_box_closed.png"),
@@ -621,12 +744,16 @@ impl SelectView {
         if !row.sub.trim().is_empty()
             && let Some(t) = g.texts.ready(&row.sub, &SUB_STYLE)
         {
-            draw_clipped(c, &t, x + 80.0, y + 60.0 - t.h / 2.0, scroll);
+            draw_clipped(clear, &t, x + 80.0, y + 60.0 - t.h / 2.0, scroll);
         }
         if let Some(lamp) = row.lamp
             && let Some(t) = g.skin.tex(&format!("Graphics/Lamp/{lamp:02}.png"))
         {
             c.draw(&t, x - 40.0 - t.w / 2.0, y + 40.0 - t.h / 2.0);
+        }
+        if row.favorite {
+            // ジャケットの右上に重ねる
+            ui::heart(c, x + 66.0, y + 17.0, 10.5, ui::HEART);
         }
         if row.fresh {
             // ジャケットの左下に重ねる（帯の右の端は、選んでいない帯だと画面の外にかかる）
@@ -636,7 +763,9 @@ impl SelectView {
 
     /// 画面の点（NX の座標）にある曲の帯が、選んでいる帯から何本先か（上は負）
     pub fn row_at(&self, p: Pos2) -> Option<isize> {
-        if p.x < LIST_X - 40.0 || !(36.0..720.0).contains(&p.y) || Self::sort_at(p).is_some() {
+        // 下の操作の説明の帯は、曲の帯の上に重なっている
+        if p.x < LIST_X - 40.0 || !(36.0..ui::LEGEND_Y).contains(&p.y) || Self::sort_at(p).is_some()
+        {
             return None;
         }
         Some(((p.y - LIST_Y - self.scroll) / SPACING).floor() as isize)
@@ -767,6 +896,7 @@ impl SelectView {
             let text = chart
                 .head
                 .level
+                .filter(|_| !chart.head.no_drums)
                 .map_or_else(|| "-.--".to_owned(), |l| format!("{l:.2}"));
             draw_level_number(c, numbers.as_ref(), tx, ty, 1.0, &text);
             let Some(st) = songs.stats(&chart.path) else {
@@ -824,6 +954,11 @@ const SKILL_STYLE: Style = Style {
     edge: Some((Color32::from_black_alpha(160), 1.0)),
     gradient: None,
 };
+
+/// ドラムの譜面が無い曲の、アーティストの代わりに出す文
+fn no_drums_text() -> &'static str {
+    t("No drum chart", "ドラムの譜面がありません")
+}
 
 /// ドロップして追加したばかりの曲の印
 fn draw_new_badge(c: &Canvas, g: &mut Gfx, x: f32, y: f32) {
@@ -1069,12 +1204,13 @@ mod tests {
         assert_eq!(v.row_at(pos2(900.0, 404.0)), Some(0));
         assert_eq!(v.row_at(pos2(900.0, 300.0)), Some(-1));
         assert_eq!(v.row_at(pos2(900.0, 410.0)), Some(1));
-        assert_eq!(v.row_at(pos2(900.0, 700.0)), Some(4));
+        assert_eq!(v.row_at(pos2(900.0, 680.0)), Some(4));
         assert_eq!(v.row_at(pos2(900.0, 200.0)), Some(-2));
-        // 帯の外、上の帯、並べ替えメニュー
+        // 帯の外、上の帯、並べ替えメニュー、下の操作の説明
         assert_eq!(v.row_at(pos2(400.0, 330.0)), None);
         assert_eq!(v.row_at(pos2(900.0, 20.0)), None);
         assert_eq!(v.row_at(pos2(900.0, 80.0)), None);
+        assert_eq!(v.row_at(pos2(900.0, 700.0)), None);
         // 動いている途中は、ずれた位置の帯
         v.scroll = 30.0;
         assert_eq!(v.row_at(pos2(900.0, 330.0)), Some(-1));
