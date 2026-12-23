@@ -29,7 +29,6 @@ use crate::lane_layout::{
     Layout,
 };
 use crate::movie::Movies;
-use crate::pause_care::GaugeLeft;
 use crate::rim_look::{CHIP_H, CHIP_W, PAD_SIZE, RimLook, rim_chips, rim_ring};
 use crate::text::Style;
 
@@ -1095,11 +1094,6 @@ impl PlayView {
     /// ゲージが尽きた（上流 `IsFailed`。Risky なら残りの回数が尽きた）
     pub fn gauge_empty(&self) -> bool {
         self.gauge.empty()
-    }
-
-    /// あと `misses` 個 MISS を出したときの、ゲージの残り
-    pub fn gauge_left(&self, misses: usize) -> GaugeLeft {
-        self.gauge.left_after(misses)
     }
 
     /// STAGE FAILED を始める。`now_ms` は今の曲の時刻（譜面をそこで止める）
@@ -2510,15 +2504,17 @@ impl PlayView {
         let Some((at, _)) = self.failed else {
             return;
         };
+        let Some(t) = g.skin.tex("Graphics/7_stage_failed.jpg") else {
+            c.cover(Color32::from_black_alpha(200));
+            return;
+        };
         let v = now.saturating_duration_since(at).as_secs_f64() * 1000.0 / FAIL_CLOSE;
-        if v < 1.0
-            && let Some(t) = g.skin.tex(FAILED_PICTURE)
-        {
+        if v < 1.0 {
             let x = (640.0 * (std::f64::consts::FRAC_PI_2 * v).cos()) as f32;
             c.part(&t, 0.0, 0.0, src(x, 0.0, 640.0 - x, 720.0));
             c.part(&t, 640.0 + x, 0.0, src(640.0, 0.0, 640.0 - x, 720.0));
         } else {
-            draw_failed_picture(c, g);
+            c.draw(&t, 0.0, 0.0);
         }
     }
 
@@ -2860,25 +2856,12 @@ impl PlayView {
     }
 }
 
-/// 閉じきった STAGE FAILED の画像
-pub fn draw_failed_picture(c: &Canvas, g: &Gfx) {
-    match g.skin.tex(FAILED_PICTURE) {
-        Some(t) => c.draw(&t, 0.0, 0.0),
-        None => c.cover(Color32::from_black_alpha(200)),
-    }
-}
-
 /// ゲージがここまで減ったら STAGE FAILED（上流 `GAUGE_MIN`。0 を少し下回るまでは耐える）
 const GAUGE_MIN: f64 = -0.1;
-/// 叩くのをやめたときに、早めに一時停止する残り（[`GaugeLeft::Low`]）
-const GAUGE_LOW: f64 = 0.25;
-/// STAGE FAILED の画像
-const FAILED_PICTURE: &str = "Graphics/7_stage_failed.jpg";
 /// STAGE FAILED の画像が閉じきるまで（上流は 2 ミリ秒 × 100）
 const FAIL_CLOSE: f64 = 200.0;
-/// STAGE FAILED だけを出しておく時間。上流は 2 秒で選曲へ戻る。ここではそのまま次にすることを選ぶ画面
-/// （`failed_view`）になるので、短くする
-const FAIL_FOR: Duration = Duration::from_millis(1000);
+/// STAGE FAILED を出しておく時間（上流は 2 ミリ秒 × 1000）
+const FAIL_FOR: Duration = Duration::from_millis(2000);
 
 /// 小さく流して見せるレーンのチョーク（[`draw_mini_lanes`]）
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -3283,20 +3266,6 @@ impl Gauge {
             self.risky_left == 0
         } else {
             self.value <= GAUGE_MIN
-        }
-    }
-
-    /// あと `misses` 個 MISS を出したときの残り
-    fn left_after(mut self, misses: usize) -> GaugeLeft {
-        for _ in 0..misses.min(200) {
-            self.apply(Judgement::Miss);
-        }
-        if self.empty() {
-            GaugeLeft::Last
-        } else if self.value <= GAUGE_LOW {
-            GaugeLeft::Low
-        } else {
-            GaugeLeft::Plenty
         }
     }
 
@@ -3793,12 +3762,6 @@ mod tests {
         // POOR には減り方をかけない
         small.apply(Judgement::Poor);
         assert!((small.value - (2.0 / 3.0 - 0.01025 - 0.017)).abs() < 1e-9);
-        // 始めの 2/3 から、続けて 38 回 MISS を出すと尽きる
-        let start = Gauge::new(GaugeRule::default());
-        let first = |left: GaugeLeft| (0..100).find(|&n| start.left_after(n) == left);
-        assert_eq!(first(GaugeLeft::Plenty), Some(0));
-        assert_eq!(first(GaugeLeft::Low), Some(21));
-        assert_eq!(first(GaugeLeft::Last), Some(38));
     }
 
     #[test]

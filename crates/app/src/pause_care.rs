@@ -1,100 +1,14 @@
-//! 一時停止の気づかい（普通の演奏）。
+//! 一時停止から続けるとき（普通の演奏と「曲を通して」）、止めた所の少し前から流して 4・3・2・1 と数える
+//! （[`LeadIn`]）。いきなり止めた所から流れると、構える前に次の音符が来てしまう。止めた所より前の音符は
+//! 判定が済んでいるので、叩かなくてもよい。
 //!
-//! - 叩くのをやめたら自動で一時停止する（[`Away`]）。演奏中は両手がスティックでふさがっていて、急に手を離したいとき
-//!   （電話や来客、スティックを落としたなど）にキーボードへ手を伸ばせない。止まっているあいだに見逃した音符は MISS のまま
-//! - 一時停止から続けるときは、止めた所の少し前から流して 4・3・2・1 と数える（[`LeadIn`]）。いきなり止めた所から
-//!   流れると、構える前に次の音符が来てしまう。止めた所より前の音符は判定が済んでいるので、叩かなくてもよい
-//!
-//! 区間練習と基礎練習は、叩かない周で休みにするので、どちらも使わない。
+//! 区間練習と基礎練習は、続けると周の頭から始め直すので使わない。
 
 use egui::Color32;
 use i18n::t;
 
 use crate::gfx::{Canvas, Gfx};
 use crate::settings_ui as ui;
-
-/// 叩かないまま、これだけ過ぎたら一時停止する（ミリ秒。最初に見逃した音符から数える）
-const AWAY_MS: f64 = 5000.0;
-/// ゲージが残り少ないとき（[`GaugeLeft::Low`]）と、すぐ無くなるとき（[`GaugeLeft::Last`]）は、これだけで止める
-/// （ミリ秒）。続けたときに、すぐ STAGE FAILED にならないように
-const AWAY_LOW_MS: f64 = 2500.0;
-const AWAY_LAST_MS: f64 = 1500.0;
-/// 叩くのをやめたとみなす、見逃した音符の数（いっしょに叩く音符は 1 つに数える）。
-/// 音符がまばらな所で、休みを長めに取っただけのときに止めないように
-const AWAY_NOTES: u32 = 4;
-/// いっしょに叩く音符とみなす時刻の差（ミリ秒）
-const CHORD_MS: f64 = 5.0;
-/// 最後に見逃した音符からこれより過ぎていれば、音符が流れていない（休みや曲の終わり）とみなす（ミリ秒）
-const FLOWING_MS: f64 = 1000.0;
-
-/// ゲージの残り（ゲージが尽きたら途中で終わる設定のとき）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GaugeLeft {
-    /// 十分ある（尽きても終わらない設定のときも）
-    Plenty,
-    /// 残り少ない
-    Low,
-    /// 今来ている音符を見逃すと無くなる
-    Last,
-}
-
-/// 叩くのをやめたかの見張り
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Away {
-    /// 最後に叩いてから、最初に見逃した音符と、最後に見逃した音符の時刻
-    missed_ms: Option<(f64, f64)>,
-    /// 最後に叩いてから見逃した音符の数
-    missed: u32,
-    /// もう止めた。叩かずに続けたのなら見ているだけなので、次に叩くまで止めない
-    paused: bool,
-}
-
-impl Away {
-    /// 叩いた（空打ちも）
-    pub fn on_hit(&mut self) {
-        *self = Self::default();
-    }
-
-    /// 時刻 `note_ms` の、自分で叩く音符を見逃した
-    pub fn on_miss(&mut self, note_ms: f64) {
-        let Some((_, last)) = self.missed_ms.as_mut() else {
-            self.missed_ms = Some((note_ms, note_ms));
-            self.missed = 1;
-            return;
-        };
-        if note_ms > *last + CHORD_MS {
-            self.missed += 1;
-            *last = note_ms;
-        }
-    }
-
-    /// 別の所へ飛んだ（早送り・巻き戻し）。見逃した分を忘れる
-    pub fn jumped(&mut self) {
-        self.missed_ms = None;
-        self.missed = 0;
-    }
-
-    /// 時刻 `now_ms` に一時停止するか。止めるなら、次に叩くまでもう止めない
-    pub fn check(&mut self, now_ms: f64, gauge: GaugeLeft) -> bool {
-        let Some((first, last)) = self.missed_ms else {
-            return false;
-        };
-        let wait = match gauge {
-            GaugeLeft::Plenty => AWAY_MS,
-            GaugeLeft::Low => AWAY_LOW_MS,
-            GaugeLeft::Last => AWAY_LAST_MS,
-        };
-        if self.paused
-            || self.missed < AWAY_NOTES
-            || now_ms - first < wait
-            || now_ms - last > FLOWING_MS
-        {
-            return false;
-        }
-        self.paused = true;
-        true
-    }
-}
 
 /// 数える数
 const COUNTS: usize = 4;
@@ -232,81 +146,6 @@ mod tests {
     /// 1 拍 `beat` ミリ秒の拍の列
     fn beats(beat: f64) -> Vec<f64> {
         (0..200).map(|i| f64::from(i) * beat).collect()
-    }
-
-    #[test]
-    fn stops_after_a_while_without_hits() {
-        let mut a = Away::default();
-        // 0.5 秒ごとの音符を見逃し続ける
-        for i in 0..10 {
-            let ms = 1000.0 + f64::from(i) * 500.0;
-            a.on_miss(ms);
-            // いっしょに叩く音符は数えない
-            a.on_miss(ms + 1.0);
-            assert!(!a.check(ms, GaugeLeft::Plenty), "{ms}");
-        }
-        assert_eq!(a.missed, 10);
-        a.on_miss(6000.0);
-        assert!(a.check(6050.0, GaugeLeft::Plenty));
-        // 叩かずに続けたら、次に叩くまで止めない
-        a.jumped();
-        for i in 0..40 {
-            let ms = 7000.0 + f64::from(i) * 500.0;
-            a.on_miss(ms);
-            assert!(!a.check(ms + 100.0, GaugeLeft::Plenty));
-        }
-        a.on_hit();
-        for i in 0..6 {
-            a.on_miss(31_000.0 + f64::from(i) * 1000.0);
-        }
-        assert!(!a.check(35_900.0, GaugeLeft::Plenty));
-        assert!(a.check(36_100.0, GaugeLeft::Plenty));
-    }
-
-    #[test]
-    fn a_long_rest_or_a_few_misses_do_not_stop() {
-        let mut a = Away::default();
-        assert!(!a.check(60_000.0, GaugeLeft::Plenty));
-        // まばらな音符を 3 つ見逃しただけ
-        for ms in [10_000.0, 13_000.0, 16_000.0] {
-            a.on_miss(ms);
-        }
-        assert!(!a.check(16_100.0, GaugeLeft::Plenty));
-        // 叩けば数え直す
-        a.on_hit();
-        a.on_miss(18_000.0);
-        assert!(!a.check(18_100.0, GaugeLeft::Plenty));
-        // 続けて見逃したあと、音符が無くなった（休みか、曲の終わり）
-        for ms in [18_500.0, 19_000.0, 19_500.0] {
-            a.on_miss(ms);
-        }
-        assert!(!a.check(24_000.0, GaugeLeft::Plenty));
-        // 休みのあとの音符も見逃したら止める
-        a.on_miss(24_500.0);
-        assert!(a.clone().check(24_600.0, GaugeLeft::Plenty));
-        // 飛んだら、飛ぶ前の見逃しは忘れる
-        for ms in [31_000.0, 32_000.0, 33_000.0, 34_000.0] {
-            a.on_miss(ms);
-        }
-        a.jumped();
-        a.on_miss(39_000.0);
-        assert!(!a.check(39_100.0, GaugeLeft::Plenty));
-    }
-
-    #[test]
-    fn stops_sooner_when_the_gauge_is_about_to_run_out() {
-        let mut a = Away::default();
-        for i in 0..20 {
-            a.on_miss(1000.0 + f64::from(i) * 100.0);
-        }
-        assert!(!a.clone().check(2450.0, GaugeLeft::Last));
-        assert!(a.clone().check(2950.0, GaugeLeft::Last));
-        assert!(!a.check(2950.0, GaugeLeft::Low));
-        for i in 0..6 {
-            a.on_miss(3000.0 + f64::from(i) * 100.0);
-        }
-        assert!(!a.check(3550.0, GaugeLeft::Plenty));
-        assert!(a.check(3550.0, GaugeLeft::Low));
     }
 
     #[test]

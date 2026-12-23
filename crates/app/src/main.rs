@@ -39,7 +39,6 @@ mod drill_menu;
 mod drop_view;
 mod drum_mix;
 mod editor;
-mod failed_view;
 mod fonts;
 mod frames;
 mod game;
@@ -148,7 +147,6 @@ use crate::config::Config;
 use crate::config_view::{
     ConfigAction, ConfigInfo, ConfigInput, ConfigView, Drill, ItemId, PlayPos, Setting,
 };
-use crate::failed_view::{FailedView, Next};
 use crate::game::{GaugeRule, HitSoundRule, Outcome, Play, Rules};
 use crate::gfx::{Canvas, Gfx, Press};
 use crate::history::History;
@@ -159,7 +157,6 @@ use crate::loading::{Job, Loading};
 use crate::midi::MidiIn;
 use crate::mixer_view::MixerInput;
 use crate::pad_guard::PadGuard;
-use crate::pause_care::GaugeLeft;
 use crate::play_view::PlayView;
 use crate::practice::{PracticeOptions, PracticeSetup};
 use crate::practice_menu::{Done, Finished, MenuInput, MenuMouse, PracticeMenu, Spot};
@@ -483,8 +480,6 @@ enum Screen {
     Loading(Box<Loading>),
     /// 遊んでいる（練習中も）。NX の演奏画面の動きと一緒に持つ
     Play(Box<Play>, Box<PlayView>),
-    /// ゲージが尽きて曲が中断したあと（次にすることを選ぶ）
-    Failed(Box<FailedView>),
     /// 結果。NX の結果の画面の動きと一緒に持つ
     Result(Box<Outcome>, Box<ResultView>),
     /// 記録したプレイのリプレイ
@@ -618,8 +613,6 @@ struct App {
     pads_again: bool,
     /// 選曲の画面で最後に HH を叩いた時刻（2 回で難易度を変える）
     last_hh_us: Option<i64>,
-    /// 選曲で HT・LT を速く叩き続けているか
-    fast_hits: select::FastHits,
     /// 簡易設定を開いたときに数えた、選んでいる曲の特殊な音
     song_kinds: Vec<sound_kinds::KindCount>,
     /// 選んでいる曲の特殊な音の扱いが、全部の曲の設定と違えば（この曲だけの扱いか、譜面の追加レーン）その扱い
@@ -1081,7 +1074,6 @@ impl App {
             reopen_tries: 0,
             pads_again: false,
             last_hh_us: None,
-            fast_hits: select::FastHits::default(),
             song_kinds: Vec::new(),
             song_places: None,
             song_base: None,
@@ -2365,8 +2357,7 @@ impl App {
         }
         let path = play.path.clone();
         let practice = play.practice_options();
-        let no_fail = play.no_fail;
-        self.restart(path, practice, no_fail);
+        self.restart(path, practice);
     }
 
     /// 終わる前の画面を出す（終わりの音が鳴り終えたら閉じる）
@@ -2439,7 +2430,6 @@ impl App {
                     Screen::Title
                         | Screen::Config(..)
                         | Screen::Select
-                        | Screen::Failed(_)
                         | Screen::Result(..)
                         | Screen::Records(_)
                         | Screen::Drills(_)
@@ -2873,17 +2863,13 @@ impl App {
         self.kits.mute_kit(on);
     }
 
-    /// 演奏中のやり直し。読み込みの画面を出さずにすぐ始める。`no_fail` ならゲージが尽きても中断しない
-    fn restart(&mut self, path: PathBuf, practice: Option<PracticeOptions>, no_fail: bool) {
+    /// 演奏中のやり直し。読み込みの画面を出さずにすぐ始める
+    fn restart(&mut self, path: PathBuf, practice: Option<PracticeOptions>) {
         self.save_unfinished();
         // 前の曲の音を止めてから読む
         self.screen = Screen::Select;
         match self.load_play(&path, practice) {
-            Ok(mut p) => {
-                // 「曲を通して」はいつも中断しない
-                p.no_fail |= no_fail;
-                self.enter_play(p);
-            }
+            Ok(p) => self.enter_play(p),
             Err(e) => self.load_failed(&e),
         }
     }
@@ -2893,46 +2879,6 @@ impl App {
         self.sfx.stop_loading();
         self.message = Some(tf!("Could not load: {e:#}", "読み込めませんでした: {e:#}"));
         self.go_to_select();
-    }
-
-    /// ゲージが尽きて曲が中断した。記録を残して、次にすることを選ぶ画面へ
-    fn open_failed(&mut self) {
-        let Screen::Play(play, view) = &self.screen else {
-            return;
-        };
-        let at_ms = view.frozen_ms().unwrap_or_else(|| play.now_ms());
-        let failed = FailedView::new(play, view, at_ms);
-        self.save_unfinished();
-        self.screen = Screen::Failed(Box::new(failed));
-    }
-
-    /// 曲が中断したあとの画面で、行を選ぶ
-    fn failed_step(&mut self, by: i32) {
-        if let Screen::Failed(view) = &mut self.screen
-            && view.step(by)
-        {
-            self.sfx.play(Se::Move);
-        }
-    }
-
-    /// 曲が中断したあとの画面で、次にすることを決めた
-    fn failed_next(&mut self, next: Next) {
-        let Screen::Failed(view) = &self.screen else {
-            return;
-        };
-        let path = view.path.clone();
-        self.sfx.play(match next {
-            Next::Select => Se::Cancel,
-            _ => Se::Decide,
-        });
-        match next {
-            Next::Retry | Next::NoFail => self.restart(path, None, next == Next::NoFail),
-            Next::Practice(section) => {
-                let options = self.practice_options(section);
-                self.close_then(AfterClose::Setup(path, Some(options), None), Duration::ZERO);
-            }
-            Next::Select => self.close_then(AfterClose::Select, Duration::ZERO),
-        }
     }
 
     /// 読み込みの画面を進める。読み終えた曲を受け取り、音が鳴り終えたら演奏へ
@@ -3514,7 +3460,6 @@ impl App {
                 }
             }
             Screen::Loading(l) => (line(l.song()), playing, None),
-            Screen::Failed(view) => (line(view.song()), playing, None),
             Screen::Result(_, view) => match view.song() {
                 Some(song) => (
                     line(song),
@@ -3788,7 +3733,7 @@ impl App {
         let mut finished = false;
         // セットの合間で「やめる」を選んだ（その時刻）
         let mut quit_at = None;
-        // 叩くのをやめた。練習なら 1 周叩かなかった（一時停止の板を出す）
+        // 練習で 1 周叩かなかった（一時停止の板を出す）
         let mut rested = false;
         let lp_held = self.lp_held();
         if let Screen::Play(play, view) = &mut self.screen
@@ -3812,26 +3757,19 @@ impl App {
                     }
                 }
                 view.feed(play);
-                let stage_failed = stage_failed && !play.no_fail;
                 if stage_failed
                     && play.practice.is_none()
                     && play.drill.is_none()
+                    && play.through.is_none()
                     && !play.skipped()
                     && view.gauge_empty()
                 {
-                    // 上流と同じく音を止めて STAGE FAILED を出し、そのまま次にすることを選ぶ画面へ
+                    // 上流と同じく、音を止めて STAGE FAILED を出し、選曲に戻る（記録は残す）
                     view.start_failure(play.view_ms(self.config.visual_offset_ms));
                     play.silence();
                     self.sfx.play(Se::StageFailed);
                 } else {
                     finished = play.finished();
-                    // 普通の演奏で叩くのをやめた（ゲージが残り少なければ、無くなる前に早めに止める）
-                    let gauge = if stage_failed && !play.skipped() {
-                        view.gauge_left(play.due_notes())
-                    } else {
-                        GaugeLeft::Plenty
-                    };
-                    rested |= play.stopped_hitting(gauge);
                 }
             }
         }
@@ -3841,7 +3779,8 @@ impl App {
             run.tick(play_view::view_ahead_ms(self.config.scroll_px_per_ms));
         }
         if failed_out {
-            self.open_failed();
+            self.save_unfinished();
+            self.go_to_select();
         } else if finished {
             self.finish_play(None);
         } else if let Some(at_ms) = quit_at {
@@ -3849,13 +3788,11 @@ impl App {
             self.close_then(AfterClose::Result { at_ms }, Duration::ZERO);
         } else if rested && self.quick.is_none() && self.after_close.is_none() {
             // ドラムだけで止められるように、叩くのをやめたら一時停止する（叩かなかった周は数えない）
-            // 普通の演奏には周が無く、基礎練習と待ちモードは周を捨てないので、「この周は数えません」は出さない
-            let no_loop = matches!(
-                &self.screen,
-                Screen::Play(p, _) if p.practice.is_none() || p.drill.is_some() || p.waits()
-            );
+            // 基礎練習と待ちモードは周を捨てないので、「この周は数えません」は出さない
+            let drill =
+                matches!(&self.screen, Screen::Play(p, _) if p.drill.is_some() || p.waits());
             self.open_pause();
-            let text = if no_loop {
+            let text = if drill {
                 t(
                     "Paused because you stopped playing",
                     "叩いていないので一時停止しました",
@@ -5523,23 +5460,6 @@ impl App {
                 }
                 self.on_play_key(code);
             }
-            Screen::Failed(view) => match code {
-                KeyCode::ArrowUp => self.failed_step(-1),
-                KeyCode::ArrowDown => self.failed_step(1),
-                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
-                    let next = view.next();
-                    self.failed_next(next);
-                }
-                KeyCode::Escape | KeyCode::Backspace => self.failed_next(Next::Select),
-                // 演奏中のやり直しと、結果の画面の区間練習と同じキー
-                KeyCode::KeyR => self.failed_next(Next::Retry),
-                KeyCode::KeyP => {
-                    if let Some(s) = view.section() {
-                        self.failed_next(Next::Practice(s));
-                    }
-                }
-                _ => {}
-            },
             Screen::Select => self.on_select_key(code),
             Screen::Drills(_) => {
                 let input = match code {
@@ -5707,7 +5627,7 @@ impl App {
                     .filter(|o| !o.way.tours())
                 {
                     o.section = o.section.shifted(d, play.notes_per_measure().len());
-                    self.restart(path, Some(o), false);
+                    self.restart(path, Some(o));
                 }
                 return;
             }
@@ -6090,7 +6010,7 @@ impl App {
                 // 遅れを測り終えて結果を出した直後も（叩いた続きで選ばないように）
                 || matches!(&self.screen, Screen::Sync(v, _) if !v.tapping()),
             confirm: self.confirm.is_some(),
-            result: matches!(self.screen, Screen::Result(..) | Screen::Failed(_)),
+            result: matches!(self.screen, Screen::Result(..)),
             check: self.checking(),
             step: match &self.screen {
                 Screen::Welcome(v, _) => v.scene(),
@@ -6594,11 +6514,9 @@ impl App {
                     return;
                 }
                 match lane {
-                    // 速く叩き続けると、何曲かずつ進む
                     DrumLane::HT | DrumLane::LT => {
                         self.gate.release_decide(Instant::now());
-                        let n = self.fast_hits.step(lane, at_us);
-                        self.move_cursor(if lane == DrumLane::HT { -n } else { n });
+                        self.move_cursor(if lane == DrumLane::HT { -1 } else { 1 });
                     }
                     // v2 と同じく SD と FT で並べ替え
                     DrumLane::SD => self.change_sort(-1),
@@ -6672,16 +6590,6 @@ impl App {
                 };
                 self.drills_input(input);
             }
-            Screen::Failed(view) => match lane {
-                DrumLane::HT => self.failed_step(-1),
-                DrumLane::LT => self.failed_step(1),
-                DrumLane::CY | DrumLane::RD => {
-                    let next = view.next();
-                    self.failed_next(next);
-                }
-                DrumLane::LC => self.failed_next(Next::Select),
-                _ => {}
-            },
             Screen::Loading(_) | Screen::Play(..) => {}
         }
     }
@@ -7469,11 +7377,6 @@ impl App {
             return;
         }
         match &mut self.screen {
-            Screen::Failed(view) => {
-                view.pick(i);
-                let next = view.next();
-                self.failed_next(next);
-            }
             // 詳しい結果の練習するとよい所。1 回目で選び、選んでいる行をもう一度押すと練習メニューへ
             Screen::Result(_, view) if view.choosing() => {
                 if view.detail.pick(i) {
@@ -7572,11 +7475,7 @@ impl App {
             }
             Screen::Title | Screen::End(_) => Corner::BottomRight(1264.0, 704.0),
             // 遅れを測っているあいだは、叩くのに集中できるよう出さない
-            Screen::Loading(_)
-            | Screen::Play(..)
-            | Screen::Failed(_)
-            | Screen::Replay(_)
-            | Screen::Sync(..) => return,
+            Screen::Loading(_) | Screen::Play(..) | Screen::Replay(_) | Screen::Sync(..) => return,
         };
         drop_view::adding_chip(c, &mut self.gfx, &w, corner);
     }
@@ -7798,13 +7697,6 @@ impl App {
                     let rows = config_view::rows(q.page(), &info);
                     q.draw_panel(&c, &mut self.gfx, &rows, &info);
                 }
-            }
-            Screen::Failed(view) => {
-                let ctx = ui.ctx().clone();
-                let painter = ctx.layer_painter(egui::LayerId::background());
-                let c = Canvas::new(&painter, ctx.content_rect());
-                self.gfx.begin(&c, ctx.pixels_per_point());
-                view.draw(&c, &mut self.gfx);
             }
             Screen::Replay(run) => {
                 let ctx = ui.ctx().clone();
