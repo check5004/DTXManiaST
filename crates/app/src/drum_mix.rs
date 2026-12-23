@@ -241,17 +241,19 @@ pub struct Measured {
     pub notes: usize,
     /// 一番多く使う音の大きさ（[`loudness`]、譜面の音量込み）
     pub loudness_db: f32,
-    /// その音の山（dBFS、譜面の音量込み）
+    /// その音の山（dBFS、譜面の音量と曲ごとの音量をそろえる上げ下げ込み）
     pub peak_db: f32,
 }
 
 /// 曲の音符の音とパート `uses` と、読んだ音 `sounds` から、パートの大きさをそろえる倍率を決める。
-/// `volume` は音の番号ごとの譜面の音量（0〜1）
+/// `volume` は音の番号ごとの譜面の音量（0〜1）。`song_db` は曲ごとの音量をそろえる上げ下げ（[`crate::song_level`]。
+/// パート全部にかかるので、上げるときの山の上限はそれも込みで見る）
 pub fn even_out(
     uses: &[(u16, Part)],
     sounds: &HashMap<u16, Sound>,
     volume: impl Fn(u16) -> f32,
     rate: u32,
+    song_db: f32,
 ) -> (Gains, Vec<Measured>) {
     let counts = count(uses);
     // パートごとに、一番多く使う音（同じ数なら番号の小さいほう）と、パートの音符の数
@@ -278,7 +280,7 @@ pub fn even_out(
                 part,
                 notes,
                 loudness_db: loud + v,
-                peak_db: peak + v,
+                peak_db: peak + v + song_db,
             })
         })
         .collect();
@@ -332,7 +334,7 @@ fn weighted_median(values: &mut [(f32, usize)]) -> Option<f32> {
 }
 
 /// 倍率を dB に（0 は -120 dB）
-fn db(gain: f32) -> f32 {
+pub fn db(gain: f32) -> f32 {
     20.0 * gain.max(1e-6).log10()
 }
 
@@ -381,7 +383,7 @@ pub fn loudness(sound: &Sound, rate: u32) -> Option<(f32, f32)> {
 
 /// 2 次のフィルター（直接形 I）
 #[derive(Debug, Clone, Copy)]
-struct Biquad {
+pub(crate) struct Biquad {
     b: [f64; 3],
     a: [f64; 3],
     x: [f64; 2],
@@ -398,7 +400,7 @@ impl Biquad {
         }
     }
 
-    fn run(&mut self, x: f64) -> f64 {
+    pub(crate) fn run(&mut self, x: f64) -> f64 {
         let y = self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1]
             - self.a[1] * self.y[0]
             - self.a[2] * self.y[1];
@@ -409,7 +411,7 @@ impl Biquad {
 }
 
 /// K 特性（高い音を少し上げる棚と、低い音を切るフィルター）。サンプリング周波数 `rate` に合わせて作る
-fn k_weighting(rate: f64) -> [Biquad; 2] {
+pub(crate) fn k_weighting(rate: f64) -> [Biquad; 2] {
     let (f0, g, q) = (1681.974450955533, 3.999843853973347, 0.7071752369554196);
     let k = (PI * f0 / rate).tan();
     let vh = 10f64.powf(g / 20.0);
@@ -560,13 +562,37 @@ mod tests {
         uses.extend([(2, Part::Bd); 20]);
         uses.extend([(3, Part::Cy); 3]);
         uses.extend([(4, Part::Special); 30]);
-        let (gains, measured) = even_out(&uses, &sounds, |_| 1.0, rate);
+        let (gains, measured) = even_out(&uses, &sounds, |_| 1.0, rate, 0.0);
         assert_eq!(
             measured.iter().map(|m| m.part).collect::<Vec<_>>(),
             vec![Part::Sd, Part::Bd]
         );
         assert_eq!(gains[Part::Cy.index()], 1.0);
         assert_eq!(gains[Part::Special.index()], 1.0);
+    }
+
+    #[test]
+    fn a_song_turned_down_leaves_room_to_raise_a_part() {
+        let rate = 48_000;
+        // ハイタムは山が -0.9 dBFS と大きいのに、低い音なので小さく聞こえる（目安まで上げたい）
+        let sounds: HashMap<u16, Sound> = [
+            (1, sine(rate, 200.0, 0.5, 0.3)),
+            (2, sine(rate, 200.0, 0.5, 0.3)),
+            (3, sine(rate, 20.0, 0.9, 0.3)),
+        ]
+        .into();
+        let mut uses = vec![(1, Part::Sd); 20];
+        uses.extend([(2, Part::Bd); 20]);
+        uses.extend([(3, Part::Ht); 20]);
+        let ht = |song_db| {
+            20.0 * even_out(&uses, &sounds, |_| 1.0, rate, song_db).0[Part::Ht.index()].log10()
+        };
+        // 曲をそのまま鳴らすなら、山が上限を超えるので上げない
+        assert_eq!(ht(0.0), 0.0);
+        // 曲ごとの音量をそろえて 6 dB 下げるなら、山が上限（-1 dBFS）に届くまでは上げる
+        let up = ht(-6.0);
+        let room = -1.0 - (20.0 * 0.9f32.log10() - 6.0);
+        assert!((up - room).abs() < 0.05, "{up} {room}");
     }
 
     #[test]
@@ -579,7 +605,13 @@ mod tests {
         .into();
         let mut uses = vec![(1, Part::Sd); 20];
         uses.extend([(2, Part::Bd); 20]);
-        let (_, measured) = even_out(&uses, &sounds, |w| if w == 2 { 0.5 } else { 1.0 }, rate);
+        let (_, measured) = even_out(
+            &uses,
+            &sounds,
+            |w| if w == 2 { 0.5 } else { 1.0 },
+            rate,
+            0.0,
+        );
         let diff = measured[0].loudness_db - measured[1].loudness_db;
         assert!((diff - 6.02).abs() < 0.05, "{diff}");
     }

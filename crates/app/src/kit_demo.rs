@@ -130,7 +130,18 @@ pub fn prepare(path: &Path, preview: Option<&Path>, rate: u32, opts: &Options) -
     let (parts, how) = medley::choose(preview, &bgm, &bar_ms, &marks, MIN_HITS)
         .ok_or_else(|| anyhow!("no measures"))?;
     let medley = Medley::new(&bar_ms, &parts).ok_or_else(|| anyhow!("no measures"))?;
-    let samples = medley.render(rate, |from, to| bgm.mix(from, to));
+    let mut samples = medley.render(rate, |from, to| bgm.mix(from, to));
+    // 曲ごとの音量をそろえる（音源で叩くときの演奏と同じ大きさで、音源のドラムと聞き比べられるように）
+    if opts.auto_mix.evens_song() {
+        let song = crate::drum_mix::gain(crate::song_level::song_shift_db(
+            path,
+            &voices,
+            [],
+            &sounds,
+            rate,
+        ));
+        samples.iter_mut().for_each(|s| *s *= song);
+    }
     let mut hits: Vec<Hit> = played
         .iter()
         .filter_map(|n| {
