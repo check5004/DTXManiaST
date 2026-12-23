@@ -30,6 +30,8 @@ pub struct Compare {
     best: Option<f64>,
     /// 直近の達成率（古い順。最後が今回）
     plays: Vec<f64>,
+    /// 練習の「曲を通して」なら、その速度（%）。同じ速度で叩いたものとだけくらべる
+    speed: Option<u32>,
 }
 
 impl Compare {
@@ -45,7 +47,21 @@ impl Compare {
             .copied()
             .collect();
         plays.push(rate);
-        Self { rate, best, plays }
+        Self {
+            rate,
+            best,
+            plays,
+            speed: None,
+        }
+    }
+
+    /// 練習の「曲を通して」。`earlier` は同じ速度 `percent`（%）で最後まで叩いた、これまでの達成率すべて（新しい順）
+    pub fn at_speed(percent: u32, rate: f64, earlier: &[f64]) -> Self {
+        let best = earlier.iter().copied().reduce(f64::max);
+        Self {
+            speed: Some(percent),
+            ..Self::new(rate, best, earlier)
+        }
     }
 
     /// 前回の達成率
@@ -76,23 +92,35 @@ impl Compare {
         let h = if rows.is_empty() { FIRST_H } else { H };
         c.fill(X, Y, W, h, Color32::from_rgba_unmultiplied(8, 8, 16, 225));
         c.frame(X, Y, W, h, Color32::from_gray(150));
+        let title = match self.speed {
+            Some(s) => tf!("Accuracy at {s}% Speed", "達成率の変化（速度 {s}%）"),
+            None => t("Accuracy", "達成率の変化").to_owned(),
+        };
         ui::text(
             c,
             g,
-            t("Accuracy", "達成率の変化"),
+            &title,
             X + 14.0,
             Y + 8.0,
             &ui::plain(13.0, ui::MUTED),
             200.0,
         );
         if rows.is_empty() {
+            let first = match self.speed {
+                Some(s) => tf!(
+                    "First clear at {s}%! Your progress shows here from now on.",
+                    "{s}% では初めてのクリアです。次からは、前回との差が出ます。"
+                ),
+                None => t(
+                    "First clear! From the next play, your progress shows here.",
+                    "初めてのクリアです。次からは、前回との差がここに出ます。",
+                )
+                .to_owned(),
+            };
             ui::text(
                 c,
                 g,
-                t(
-                    "First clear! From the next play, your progress shows here.",
-                    "初めてのクリアです。次からは、前回との差がここに出ます。",
-                ),
+                &first,
                 X + 14.0,
                 Y + 36.0,
                 &ui::plain(15.0, ui::TEXT),
@@ -244,6 +272,17 @@ mod tests {
         assert_eq!(k.rows()[0], ("前のベスト", 85.0, 5.0));
         // 初めてなら、くらべるものは無い
         assert!(Compare::new(90.0, None, &[]).rows().is_empty());
+    }
+
+    #[test]
+    fn slowed_plays_take_the_best_from_every_earlier_one() {
+        let mut earlier = vec![70.0; 20];
+        earlier.push(88.0);
+        let k = Compare::at_speed(80, 75.0, &earlier);
+        // 折れ線に出ない古いものでも、自己ベストになる
+        assert_eq!((k.best, k.last()), (Some(88.0), Some(70.0)));
+        assert_eq!(k.plays.len(), Compare::PLAYS);
+        assert!(Compare::at_speed(80, 75.0, &[]).rows().is_empty());
     }
 
     #[test]

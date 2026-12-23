@@ -52,7 +52,7 @@ Every note you play is recorded.
 <ul>
 <li>Your weak bars and phrases after every song</li>
 <li>Loop them from a slower speed up to 100 %</li>
-<li>Ten ways to practice a song</li>
+<li>Eleven ways to practice a song</li>
 <li>118 drills that need no song</li>
 </ul>
 <a href="#practice-the-parts-you-miss">More about practice</a>
@@ -157,6 +157,7 @@ Every note you play is recorded, so the game knows where you slip. Press <kbd>P<
 - **Clear the top step** and the section is marked as cleared. When you later play the whole song and that part is no longer weak, the result says so.
 - Slowing down keeps the pitch of the music. Timing windows stay in real milliseconds, so slow laps aren't easier to judge.
 - When you finish, you're back in the practice menu with the next weak spot selected.
+- **Slow down the whole song.** Set **Mode** to **Full Song** to play from start to end once at 80 %, or any speed you like. An empty gauge won't stop you, and the result compares you with your last run at that speed.
 
 <table>
 <tr>
@@ -182,11 +183,12 @@ Every note you play is recorded, so the game knows where you slip. Press <kbd>P<
 </table>
 
 <details>
-<summary><b>Ten ways to practice</b> (the <b>Mode</b> row in the practice menu)</summary>
+<summary><b>Eleven ways to practice</b> (the <b>Mode</b> row in the practice menu)</summary>
 
 | Mode | What it does |
 | --- | --- |
 | Step Up | Climbs from the start speed to your target, one step at a time. |
+| Full Song | Play the whole song once at the speed you choose. An empty gauge won't stop you, and the results stay separate from your normal scores. |
 | Part Practice | You play one part (hands, feet, hi-hat, snare, toms or cymbals) and the rest plays itself. |
 | Watch, Then Play | Watch and listen to one loop played for you, then play the next loop yourself. |
 | Build Up | Starts with one bar and makes it longer each time you clear it. |

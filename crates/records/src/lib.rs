@@ -10,6 +10,7 @@ use dtx::{DrumLane, NotePos};
 use engine::analysis::{NoteResult, TimedHit};
 use engine::input::Articulation;
 use engine::judge::{Judgement, Tally};
+use engine::practice_way::Way;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
 mod progress;
@@ -575,6 +576,40 @@ impl Records {
         )?;
         q.query_map(params![chart_path, before, limit as i64], |row| row.get(0))?
             .collect()
+    }
+
+    /// 譜面を、練習の「曲を通して」で速さ `speed`（0.8 なら 80%）にして最後まで叩いたときの、判定の数。新しい順。
+    /// 自動で叩くレーンがあったものは入れない。`before`（セッションの番号）があれば、それより前のものだけから
+    pub fn through_tallies(
+        &self,
+        chart_path: &str,
+        speed: f64,
+        before: Option<i64>,
+    ) -> Result<Vec<Tally>> {
+        let mut q = self.conn.prepare(
+            "SELECT l.perfect, l.great, l.good, l.poor, l.miss, l.max_combo
+             FROM laps l
+             JOIN sessions s ON s.id = l.session_id
+             JOIN charts c ON c.id = s.chart_id
+             WHERE c.path = ?1 AND s.kind = 'practice' AND l.completed
+                 AND abs(l.speed - ?2) < 1e-6
+                 AND instr(s.settings, ?3) > 0 AND instr(s.settings, '\"auto\":[') = 0
+                 AND (?4 IS NULL OR s.id < ?4)
+             ORDER BY s.started_at DESC, s.id DESC",
+        )?;
+        let way = format!("\"way\":\"{}\"", Way::Through.key());
+        q.query_map(params![chart_path, speed, way, before], |row| {
+            Ok(Tally {
+                perfect: row.get(0)?,
+                great: row.get(1)?,
+                good: row.get(2)?,
+                poor: row.get(3)?,
+                miss: row.get(4)?,
+                max_combo: row.get(5)?,
+                ..Default::default()
+            })
+        })?
+        .collect()
     }
 
     /// 最後まで遊んだ普通のプレイ。すべての譜面の
@@ -2017,6 +2052,41 @@ mod tests {
         );
         assert_eq!(r.cleared_rates(path, None, 2).unwrap(), [80.0, 70.0]);
         assert!(r.cleared_rates("other.dtx", None, 9).unwrap().is_empty());
+    }
+
+    #[test]
+    fn whole_song_practice_is_compared_at_the_same_speed_only() {
+        let mut r = Records::open_in_memory().unwrap();
+        let path = "songs/a/master.dtx";
+        // 判定の数で見分けられるよう、1 件ごとに PERFECT の数を変える
+        let through = |speed: f64, perfect: u32, settings: &str| {
+            let mut s = play(i64::from(perfect) * 100, speed, Vec::new());
+            s.kind = SessionKind::Practice;
+            s.settings = settings.to_owned();
+            s.laps[0].tally.perfect = perfect;
+            s
+        };
+        let way = "{\"section\":[0,8],\"way\":\"through\"}";
+        r.save(&chart(1), &through(0.8, 1, way)).unwrap();
+        r.save(&chart(1), &through(0.8, 2, way)).unwrap();
+        // 速さの違うもの、自動で叩くレーンがあったもの、区間の練習、ふつうのプレイ、途中までのものは数えない
+        r.save(&chart(1), &through(0.7, 3, way)).unwrap();
+        let auto = "{\"auto\":[\"BD\"],\"way\":\"through\"}";
+        r.save(&chart(1), &through(0.8, 4, auto)).unwrap();
+        r.save(&chart(1), &through(0.8, 5, "{}")).unwrap();
+        r.save(&chart(1), &play(600, 0.8, Vec::new())).unwrap();
+        let mut stopped = through(0.8, 7, way);
+        stopped.laps[0].completed = false;
+        r.save(&chart(1), &stopped).unwrap();
+        let now = r.save(&chart(1), &through(0.8, 8, way)).unwrap();
+        let perfects = |before| -> Vec<u32> {
+            let all = r.through_tallies(path, 0.8, before).unwrap();
+            all.iter().map(|t| t.perfect).collect()
+        };
+        assert_eq!(perfects(Some(now)), [2, 1]);
+        assert_eq!(perfects(None), [8, 2, 1]);
+        // 等速の記録（苦手な小節など）には、ゆっくり叩いたものは入らない
+        assert!(r.recent_results(path, 10, 10, None).unwrap().is_empty());
     }
 
     #[test]

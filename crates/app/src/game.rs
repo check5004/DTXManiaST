@@ -19,7 +19,7 @@ use i18n::tf;
 use records::{Lap, NoteHit, SectionClear, Session, SessionKind, StrayHit};
 
 use crate::audio::{AudioOut, Bus, HitTiming, Sound, click, click_gain, drum_voice, load_sound};
-use crate::chart_sound::{AutoMix, ChartSounds, Hat};
+use crate::chart_sound::{AutoMix, AutoVoice, ChartSounds, Hat};
 use crate::choke_pick::ChokePicker;
 use crate::drill::{DrillOutcome, DrillPlay};
 use crate::history::OvercomeCheck;
@@ -32,6 +32,7 @@ use crate::practice::{
 };
 use crate::replay::{Feed, Take};
 use crate::result_detail::{PadTally, pad_tallies};
+use crate::song_audio::SongAudio;
 use crate::stretch::{SectionAudio, mix_bgm};
 use crate::time::host_us;
 
@@ -58,7 +59,11 @@ const PRACTICE_LEAD_IN_MS: f64 = 1000.0;
 /// 基礎練習で、最後の小節が終わってから結果へ移るまで（ミリ秒）
 const DRILL_TAIL_MS: f64 = 1000.0;
 /// 曲の最後のチップから、結果へ移るまで（ミリ秒）
-const SONG_TAIL_MS: f64 = 2000.0;
+pub const SONG_TAIL_MS: f64 = 2000.0;
+/// 「曲を通して」で、始める前に伸ばしておく曲の音（演奏の時刻のはじめからの長さ、ミリ秒）。残りは演奏しながら伸ばす
+const THROUGH_READY_MS: f64 = 6000.0;
+/// 「曲を通して」で、曲の終わりのあとまで伸ばしておく曲の音（ミリ秒）。結果へ移るシャッターのあいだも鳴っているので
+const THROUGH_TAIL_MS: f64 = 5000.0;
 /// 間違えて始めた曲から戻れるのは、最初の叩く音符のこれだけ前まで（[`Play::before_first_note`]）
 pub const FIRST_NOTE_MARGIN_MS: f64 = 300.0;
 /// 限界チャレンジで 3 つ落としてから結果へ移るまで（ミリ秒）
@@ -430,6 +435,8 @@ pub struct Outcome {
     pub started_at: i64,
     /// 練習なら、その決めごとと周ごとの成績
     pub practice: Option<PracticeOutcome>,
+    /// 練習の「曲を通して」なら、その決めごと（ほかは普通の演奏と同じように出す）
+    pub through: Option<PracticeOptions>,
     /// 基礎練習なら、段ごとの出来と手ごとのずれ
     pub drill: Option<DrillOutcome>,
     /// スネアの打ち分け（譜面にリムの音符があり、電子ドラムで叩いたときだけ）
@@ -442,6 +449,18 @@ pub struct Outcome {
     pub session_id: Option<i64>,
     /// 今日のメニューの 1 つなら、その進み具合（結果の画面で CY で次へ）
     pub today: Option<crate::today::Mark>,
+}
+
+impl Outcome {
+    /// 選曲から始めた普通の演奏（練習でも基礎練習でもない）
+    pub fn plain(&self) -> bool {
+        self.practice.is_none() && self.through.is_none() && self.drill.is_none()
+    }
+
+    /// 練習なら、その決めごと（「曲を通して」も）
+    pub fn practice_options(&self) -> Option<PracticeOptions> {
+        self.practice.as_ref().map(|p| p.options).or(self.through)
+    }
 }
 
 /// 練習 1 回の成績
@@ -567,7 +586,7 @@ struct KindSource {
     /// 自動で叩くレーン
     auto_lanes: Vec<DrumLane>,
     /// 自動で叩くレーンと特殊な音を足す前の、自動で鳴らす音
-    base_auto: Vec<crate::chart_sound::AutoVoice>,
+    base_auto: Vec<AutoVoice>,
     /// 自動で鳴らすハイハットの音を止める（上流の Muting LP）
     muting_lp: bool,
 }
@@ -648,8 +667,15 @@ pub struct Play {
     notes_per_measure: Vec<usize>,
     /// 小節の頭の拍（曲頭から）。音符の拍の中の位置を出すのに使う
     measure_beats: Vec<f64>,
-    /// 練習なら周の並びと集計
+    /// 練習なら周の並びと集計（「曲を通して」は周回しないので None。[`Self::through`]）
     pub practice: Option<Practice>,
+    /// 練習の「曲を通して」なら、その決めごと。普通の演奏と同じように頭から 1 回流し、時刻はすべて
+    /// 選んだ速度にしたもの（演奏の時刻）で持つ。ゲージが尽きても中断せず、記録は練習として残す
+    pub through: Option<PracticeOptions>,
+    /// 「曲を通して」の速さ（0.8 なら 80%。ほかは 1）。演奏の時刻に掛けると曲の時刻になる
+    speed: f64,
+    /// 「曲を通して」で鳴らす、選んだ速度に伸ばした曲の音（BGM や効果音など、自動で叩く音符のほか）。等速なら使わない
+    song_audio: Option<SongAudio>,
     /// 基礎練習なら、段と手順とクリックの消える小節
     pub drill: Option<DrillPlay>,
     /// 練習の区間の BGM（速度ごとに伸ばしたもの）。音が出ないときは None
@@ -894,6 +920,12 @@ impl Play {
         practice: Option<PracticeOptions>,
         drill: Option<engine::drill::Run>,
     ) -> Result<Self> {
+        // 「曲を通して」は周回しない。譜面ぜんたいを選んだ速度にして、普通の演奏と同じように流す
+        let through = practice.filter(|o| o.way == Way::Through);
+        let practice = practice.filter(|o| o.way != Way::Through);
+        let speed = through.map_or(1.0, |o| f64::from(o.speed.first_speed()) / 100.0);
+        // 好きに叩いて記録に挑む、普通の演奏
+        let plain = practice.is_none() && drill.is_none() && through.is_none();
         // パート練習は、選んだパートの外のレーンも自動で叩く
         let mut auto = rules.auto.clone();
         if let Some(o) = practice.filter(|o| o.way == Way::Part) {
@@ -908,10 +940,11 @@ impl Play {
         for w in &chart.warnings {
             log::warn!("{}:{}: {}", path.display(), w.line, w.message);
         }
-        let tempo = TempoMap::build(&chart);
+        let song_tempo = TempoMap::build(&chart);
+        let tempo = song_tempo.at_speed(speed);
         let notes = tempo.drum_notes(&chart);
         // 自分で握ったチョークを拾う（普通の演奏だけ）。譜面にもとからあるチョークは、使わない設定でも除く
-        let pick = (rules.pick_chokes && practice.is_none() && drill.is_none()).then(|| {
+        let pick = (rules.pick_chokes && plain).then(|| {
             let chart_chokes = tempo
                 .chokes(&chart)
                 .into_iter()
@@ -944,7 +977,6 @@ impl Play {
             )
         };
         // 普通の演奏は、曲を始める前に特殊な音の扱いを選び直せるよう、分ける前の音符を取っておく
-        let plain = practice.is_none() && drill.is_none();
         let all_notes = (plain && !all_kinds.is_empty()).then(|| notes.clone());
         let rim_strokes = rim_strokes(
             &chart,
@@ -969,7 +1001,12 @@ impl Play {
             Some(run) => tempo.measure_start_ms(run.measure_count() as usize) + DRILL_TAIL_MS,
             None => last_chip_ms + SONG_TAIL_MS,
         };
-        let mut chart_sounds = ChartSounds::mixed(&chart, &tempo, rules.auto_mix);
+        // BGM をずらす時間は曲の時刻の長さなので、速度に合わせて伸ばす
+        let auto_mix = AutoMix {
+            shift_ms: rules.auto_mix.shift_ms / speed,
+            ..rules.auto_mix
+        };
+        let mut chart_sounds = ChartSounds::mixed(&chart, &tempo, auto_mix);
         chart_sounds.set_parts(&note_parts);
         let kind_source = all_notes.map(|notes| KindSource {
             notes,
@@ -1043,7 +1080,7 @@ impl Play {
                 .collect(),
             None => lines.clone(),
         };
-        let tight = rules.tight && practice.is_none();
+        let tight = rules.tight && practice.is_none() && through.is_none();
         let start_ms = practice
             .as_ref()
             .map_or(-LEAD_IN_MS, |p| p.first_audio_ms() - PRACTICE_LEAD_IN_MS);
@@ -1138,23 +1175,62 @@ impl Play {
                 started.elapsed().as_secs_f64() * 1000.0
             );
         }
+        // 「曲を通して」は、曲の音を 1 本にまとめ、演奏しながら選んだ速度に伸ばして鳴らす。自動で叩く音符の音は
+        // 叩いた音と同じ響きになるよう、伸ばさずに時刻どおり鳴らす（等速なら曲の音もそのまま。`lay_auto`）
+        let song_audio = match (&audio, through) {
+            (Some(a), Some(o)) if o.speed.first_speed() != 100 => {
+                let started = std::time::Instant::now();
+                let percent = o.speed.first_speed();
+                let voices: Vec<AutoVoice> = chart_sounds
+                    .auto
+                    .iter()
+                    .filter(|v| v.lane.is_none())
+                    .map(|v| AutoVoice {
+                        ms: v.ms * speed,
+                        len_ms: v.len_ms.map(|l| l * speed),
+                        ..v.clone()
+                    })
+                    .collect();
+                let mix = mix_bgm(
+                    &crate::drum_mix::scaled(&voices, &part_gains),
+                    &sounds,
+                    a.rate(),
+                    start_ms * speed,
+                    (end_ms + THROUGH_TAIL_MS) * speed,
+                );
+                let mut sa = SongAudio::new(mix, start_ms, a.rate(), percent, o.pitch);
+                sa.wait_for(start_ms + THROUGH_READY_MS);
+                log::info!(
+                    "whole song at {percent}%: ready to start in {:.0}ms",
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+                Some(sa)
+            }
+            _ => None,
+        };
         // メトロノームの音は NX のスキンに無いので、数え始めと同じ作った音を使う
         let clicks = audio
             .as_ref()
             .map(|a| (click(a.rate(), true), click(a.rate(), false)));
-        let metronome = practice
-            .as_ref()
-            .map_or(rules.metronome, |p| p.options.metronome && !waits);
+        let metronome = match (&practice, &through) {
+            (Some(p), _) => p.options.metronome && !waits,
+            (None, Some(o)) => o.metronome,
+            (None, None) => rules.metronome,
+        };
 
         log::info!(
             "{}: {} notes, {:.1}s{}",
             path.display(),
             judge.notes().len(),
             end_ms / 1000.0,
-            practice.as_ref().map_or(String::new(), |p| format!(
-                ", practice measures {}-{} from {start_ms:.0}ms",
-                p.options.section.first, p.options.section.last
-            ))
+            match (&practice, &through) {
+                (Some(p), _) => format!(
+                    ", practice measures {}-{} from {start_ms:.0}ms",
+                    p.options.section.first, p.options.section.last
+                ),
+                (None, Some(o)) => format!(", the whole song at {}%", o.speed.first_speed()),
+                (None, None) => String::new(),
+            }
         );
         let note_count = judge.notes().len();
         let mut play = Self {
@@ -1191,13 +1267,13 @@ impl Play {
             last_chip_ms,
             lost_bgm,
             preimage: preimage_path(&chart, path),
-            movies: movie_cues(&chart, &tempo, path),
+            movies: movie_cues(&chart, &song_tempo, path),
             last_input: None,
             hh_pedal: None,
             hit_offsets: Vec::new(),
             chart_hash: records::chart_hash(bytes),
             started_at: unix_now(),
-            time_kind: if practice.is_some() {
+            time_kind: if practice.is_some() || through.is_some() {
                 records::time_kind::PRACTICE
             } else {
                 records::time_kind::PLAY
@@ -1207,6 +1283,9 @@ impl Play {
                 .map(|m| tempo.measure_start_beat(m))
                 .collect(),
             practice,
+            through,
+            speed,
+            song_audio,
             drill,
             section_audio,
             view_ahead_ms: 2000.0,
@@ -1243,7 +1322,7 @@ impl Play {
             pick,
             away: Away::default(),
             lead_in: None,
-            no_fail: false,
+            no_fail: through.is_some(),
         };
         play.refresh_chokes();
         play.lay_laps(start_ms);
@@ -1259,6 +1338,7 @@ impl Play {
             log::warn!("audio is off: {e:#}");
             self.audio = None;
             self.section_audio.clear();
+            self.song_audio = None;
         }
         self.fallback_origin_us = host_us();
     }
@@ -1451,6 +1531,12 @@ impl Play {
             return;
         };
         let until = now_ms + AUTO_AHEAD_MS;
+        let stretched = self.song_audio.is_some();
+        if let Some(sa) = self.song_audio.as_mut() {
+            for (s, offset) in sa.due(now_ms, until) {
+                a.play_piece(&s, sa.from_ms, offset, Bus::Song);
+            }
+        }
         while let Some(v) = self.chart_sounds.auto.get(self.auto_next) {
             if v.ms >= until {
                 break;
@@ -1460,6 +1546,10 @@ impl Play {
             // （叩いた音も）を止める。自動で鳴らすハイハットの音どうしは `mute_hats` で止めてある
             if self.hit_sounds.muting_lp && v.hat.is_some_and(Hat::mutes) {
                 a.stop_at(HH_TAG, v.ms);
+            }
+            // 伸ばした曲の音に入れてある音は、ここでは鳴らさない
+            if stretched && v.lane.is_none() {
+                continue;
             }
             if let Some(s) = self.sounds.get(&v.wav) {
                 let route = (Bus::Song, hat_tag(v.hat), v.part);
@@ -1512,6 +1602,9 @@ impl Play {
         self.metronome = on;
         if let Some(p) = self.practice.as_mut() {
             p.options.metronome = on;
+        }
+        if let Some(o) = self.through.as_mut() {
+            o.metronome = on;
         }
         let now = self.now_ms();
         if !on {
@@ -1720,11 +1813,12 @@ impl Play {
         }
     }
 
-    /// 画面の時刻 `now_ms` の、譜面の中の時刻。練習は周の速さと並びをほどく（ふつうはそのまま）
+    /// 画面の時刻 `now_ms` の、譜面の中の時刻。練習は周の速さと並びをほどき、「曲を通して」は等速に戻す
+    /// （ふつうはそのまま）
     pub fn chart_ms(&self, now_ms: f64) -> f64 {
         self.practice
             .as_ref()
-            .map_or(now_ms, |p| p.chart_ms(now_ms))
+            .map_or(now_ms * self.speed, |p| p.chart_ms(now_ms))
     }
 
     /// 曲の時刻 `song_ms` を判定の時刻にする（入力の補正とこの曲の補正を引く）
@@ -1893,9 +1987,10 @@ impl Play {
     }
 
     /// 曲の時刻を `delta_ms` だけ先へ（マイナスなら前へ）飛ぶ（上流 SkipForward / SkipBackward）。
-    /// 練習では使わない（None）。飛んだプレイは上流と同じく練習扱いで、記録に残さない。飛んだ先の時刻を返す
+    /// 練習では使わない（None。「曲を通して」も、伸ばした音がまだ無い所へは飛べないので）。
+    /// 飛んだプレイは上流と同じく練習扱いで、記録に残さない。飛んだ先の時刻を返す
     pub fn seek(&mut self, delta_ms: f64) -> Option<f64> {
-        if self.practice.is_some() || self.drill.is_some() {
+        if self.practice.is_some() || self.drill.is_some() || self.through.is_some() {
             return None;
         }
         let now = self.now_ms();
@@ -1958,9 +2053,16 @@ impl Play {
         self.auto_next = self.chart_sounds.auto.partition_point(|v| v.ms < to);
         self.click_next = self.click_lines.partition_point(|l| l.ms < to);
         self.choke_next = self.chokes.notes().partition_point(|c| c.ms < to);
+        if let Some(sa) = self.song_audio.as_mut() {
+            sa.jump_to(to);
+        }
+        let stretched = self.song_audio.is_some();
         if let Some(a) = self.audio.as_mut() {
             let rate = f64::from(a.rate());
             for v in &self.chart_sounds.auto[..self.auto_next] {
+                if stretched && v.lane.is_none() {
+                    continue;
+                }
                 let Some(s) = self.sounds.get(&v.wav) else {
                     continue;
                 };
@@ -2960,6 +3062,19 @@ impl Play {
         self.judge.has_auto()
     }
 
+    /// 選曲から始めた普通の演奏（練習でも基礎練習でもない）
+    pub fn plain(&self) -> bool {
+        self.practice.is_none() && self.through.is_none() && self.drill.is_none()
+    }
+
+    /// 練習なら、同じ練習をもう一度始める（練習メニューで選んでおく）決めごと。「曲を通して」も
+    pub fn practice_options(&self) -> Option<PracticeOptions> {
+        self.practice
+            .as_ref()
+            .map(Practice::restart_options)
+            .or(self.through)
+    }
+
     /// 音符を 1 つでも自分で叩いた
     fn touched(&self) -> bool {
         self.note_hits
@@ -3077,6 +3192,7 @@ impl Play {
                 offset: p.offset_mean(),
                 picture: p.picture.clone(),
             }),
+            through: self.through,
             drill: self.drill_outcome(),
         }
     }
@@ -3190,6 +3306,10 @@ impl Play {
         {
             return None;
         }
+        // 「曲を通して」も練習の周と同じく、最後まで叩いたときだけ残す
+        if self.through.is_some() && !self.finished() {
+            return None;
+        }
         let w = self.judge.windows();
         // 設定は JSON で残す（数は有限なので Display のままで JSON の数になる）
         let mut settings = format!(
@@ -3245,6 +3365,17 @@ impl Play {
                 .map(|i| format!("\"{}\"", self.extra_lanes.value(i)))
                 .collect();
             settings += &format!(",\"extra_lanes\":[{}]", lanes.join(","));
+        }
+        if let Some(o) = &self.through {
+            settings += &format!(
+                ",\"section\":[{},{}],\"speed\":{{\"plan\":\"fixed\",\"speed\":{}}},\"pitch\":\"{}\",\"metronome\":{},\"way\":\"{}\"",
+                o.section.first,
+                o.section.last,
+                o.speed.first_speed(),
+                o.pitch.name(),
+                o.metronome,
+                o.way.key()
+            );
         }
         if let Some(p) = &self.practice {
             let o = p.options;
@@ -3332,7 +3463,7 @@ impl Play {
                 }
                 let o = self.outcome();
                 vec![Lap {
-                    speed: 1.0,
+                    speed: self.speed,
                     completed: o.cleared,
                     passed: None,
                     tally: o.tally,
@@ -3370,7 +3501,7 @@ impl Play {
             return None;
         }
         Some(Session {
-            kind: if self.practice.is_some() {
+            kind: if self.practice.is_some() || self.through.is_some() {
                 SessionKind::Practice
             } else {
                 SessionKind::Play
@@ -5047,6 +5178,84 @@ mod tests {
         set_clock(&mut play, first + 3000.0);
         play.update();
         assert!(!play.nothing_to_show());
+    }
+
+    /// 「曲を通して」：周回せず、譜面ぜんたいを選んだ速度で 1 回だけ流す
+    #[test]
+    fn the_whole_song_runs_once_at_the_chosen_speed() {
+        let text = "#BPM 120\n#00011: 01010101\n#00112: 02020202\n";
+        let path = std::env::temp_dir().join(format!("nxt-through-{}.dtx", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let options = PracticeOptions {
+            section: engine::practice::Section::new(0, 1),
+            style: Default::default(),
+            rule: Default::default(),
+            speed: SpeedPlan::Fixed(50),
+            pitch: Default::default(),
+            metronome: true,
+            step_laps: 2,
+            time_box_s: None,
+            way: Way::Through,
+            part: Default::default(),
+            build: Default::default(),
+            hide: Default::default(),
+            stops: Default::default(),
+        };
+        let rules = Rules::default();
+        let plain = Play::load(&path, 0.0, false, &rules);
+        let slow = Play::load_practice(&path, 0.0, false, &rules, options);
+        std::fs::remove_file(&path).unwrap();
+        let (plain, mut play) = (plain.unwrap(), slow.unwrap());
+        play.audio = None;
+        assert!(plain.plain() && !play.plain());
+        assert!(play.practice.is_none());
+        assert_eq!(play.practice_options(), Some(options));
+        // ゲージが尽きても中断しない。メトロノームは練習メニューで選んだとおり（設定は OFF）
+        assert!(play.no_fail && !plain.no_fail);
+        assert!(play.metronome() && !plain.metronome());
+        assert_eq!(play.time_kind, records::time_kind::PRACTICE);
+        // 時刻はすべて倍。BPM は鳴っているテンポ、終わりの余韻と始まる前の間は変わらない
+        let ms = |p: &Play| p.judge.notes().iter().map(|n| n.ms).collect::<Vec<_>>();
+        let twice: Vec<f64> = ms(&plain).iter().map(|m| m * 2.0).collect();
+        assert_eq!(ms(&play), twice);
+        assert_eq!(play.tempo_guide.bpm_at(0.0), 60.0);
+        assert_eq!(play.start_ms, plain.start_ms);
+        assert_eq!(
+            play.end_ms - play.last_chip_ms,
+            plain.end_ms - plain.last_chip_ms
+        );
+        // 動画は曲の時刻で出す
+        assert_eq!(play.chart_ms(3000.0), 1500.0);
+        // 位置は飛ばせない
+        assert_eq!(play.seek(5000.0), None);
+        assert!(!play.skipped());
+        // 途中でやめたら記録に残さない
+        set_clock(&mut play, 1.0);
+        play.update();
+        play.on_key(DrumLane::HH, host_us());
+        assert_eq!(play.judge.tally().perfect, 1);
+        assert!(play.session().is_none());
+        // 最後まで流したら、練習の 1 周として、その速さで残す
+        let end = play.end_ms;
+        set_clock(&mut play, end + 10.0);
+        play.update();
+        assert!(play.finished());
+        let s = play.session().unwrap();
+        assert_eq!((s.kind, s.laps.len()), (SessionKind::Practice, 1));
+        assert_eq!((s.laps[0].speed, s.laps[0].completed), (0.5, true));
+        assert_eq!(s.laps[0].tally.perfect, 1);
+        assert!(s.clear.is_none() && s.score.is_none());
+        for part in [
+            "\"section\":[0,1]",
+            "\"speed\":{\"plan\":\"fixed\",\"speed\":50}",
+            "\"way\":\"through\"",
+        ] {
+            assert!(s.settings.contains(part), "{part} in {}", s.settings);
+        }
+        // 結果は普通の演奏と同じように出し、同じ決めごとで始め直せる
+        let o = play.outcome();
+        assert!(o.practice.is_none() && !o.plain());
+        assert_eq!(o.practice_options(), Some(options));
     }
 
     #[test]

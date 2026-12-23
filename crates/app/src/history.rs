@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use dtx::TempoMap;
 
 use engine::analysis::{
-    HISTORY_PLAYS, NoteResult, Tendency, measure_weakness, overcome, play_section_score,
-    section_weakness, tendencies, weak_phrases,
+    HISTORY_PLAYS, NoteResult, Tendency, WeakPhrase, measure_weakness, overcome,
+    play_section_score, section_weakness, tendencies, weak_phrases,
 };
 use engine::lag::{Advice, LagSample, advise};
 use engine::practice::Section;
@@ -132,8 +132,9 @@ impl History {
     pub fn save(&mut self, play: &Play, score: Option<PlayScore>, end_ms: f64) -> Option<i64> {
         let records = self.records.as_mut()?;
         let id = play.session().and_then(|mut session| {
-            // 自動で叩くレーンがあるプレイは、ベストの記録（スコア）に入れない。練習と基礎練習はスコアを付けない
-            if play.practice.is_none() && play.drill.is_none() && !play.has_auto() {
+            // 自動で叩くレーンがあるプレイは、ベストの記録（スコア）に入れない。練習（「曲を通して」も）と
+            // 基礎練習はスコアを付けない
+            if play.plain() && !play.has_auto() {
                 session.score = score;
             }
             let path = play.path.to_string_lossy();
@@ -451,6 +452,21 @@ impl History {
             .unwrap_or_default()
     }
 
+    /// 練習の「曲を通して」で、この譜面を速度 `percent`（%）で最後まで叩いた達成率。新しい順
+    /// （`before` は [`Self::best_score`] と同じ）
+    pub fn through_rates(&self, path: &Path, percent: u32, before: Option<i64>) -> Vec<f64> {
+        let Some(records) = self.records.as_ref() else {
+            return Vec::new();
+        };
+        records
+            .through_tallies(&path.to_string_lossy(), f64::from(percent) / 100.0, before)
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .unwrap_or_default()
+            .iter()
+            .map(crate::result_view::finished_rate)
+            .collect()
+    }
+
     /// 譜面のスコアの順位（選曲のランキング）。高い順に `limit` 件まで。記録が読めなければ空
     pub fn ranking(&self, path: &Path, limit: usize) -> Vec<RankEntry> {
         let Some(records) = self.records.as_ref() else {
@@ -607,8 +623,7 @@ impl History {
                     laps.into_iter().map(|l| l.results).collect(),
                 ),
             };
-        let weakness = measure_weakness(&results, notes_per_measure.len());
-        let phrases = weak_phrases(&weakness, notes_per_measure, TOP_PHRASES);
+        let (weakness, phrases) = measure_and_phrases(&results, notes_per_measure);
         WeakMap {
             weakness,
             phrases,
@@ -733,6 +748,27 @@ impl History {
             }
         }
     }
+}
+
+/// 苦手な小節を、記録を使わず今回の演奏の判定 `results` だけから（練習の「曲を通して」の結果に出す）
+pub fn weak_in_this_play(results: &[NoteResult], notes_per_measure: &[usize]) -> WeakMap {
+    let (weakness, phrases) = measure_and_phrases(&[results.to_vec()], notes_per_measure);
+    WeakMap {
+        weakness,
+        phrases,
+        plays: 1,
+        practice_laps: 0,
+    }
+}
+
+/// 周ごとの判定から、小節ごとの苦手度と苦手なフレーズ
+fn measure_and_phrases(
+    laps: &[Vec<NoteResult>],
+    notes_per_measure: &[usize],
+) -> (Vec<Option<f64>>, Vec<WeakPhrase>) {
+    let weakness = measure_weakness(laps, notes_per_measure.len());
+    let phrases = weak_phrases(&weakness, notes_per_measure, TOP_PHRASES);
+    (weakness, phrases)
 }
 
 /// 遊んだ時間の記録が無いセッションに、譜面から見積もった長さを入れる。

@@ -11,7 +11,7 @@ use engine::practice_way::{Build, Hide, Part, Way};
 use i18n::Lang;
 use serde::{Deserialize, Serialize};
 
-use crate::practice::PracticePrefs;
+use crate::practice::{PracticePrefs, ThroughPrefs};
 use crate::settings::{DisplayMode, Values};
 use crate::stretch::Pitch;
 use crate::update::UpdateMode;
@@ -109,6 +109,9 @@ pub struct Config {
     /// 音符を隠すで隠す音符（[`engine::practice_way::Hide::key`]。空なら全部）
     #[serde(skip_serializing_if = "String::is_empty")]
     pub practice_hide: String,
+    /// 「曲を通して」の速度（%）とメトロノーム。区間の練習のものとは分けて覚える
+    pub practice_through_speed: u32,
+    pub practice_through_metronome: bool,
     /// 基礎練習で最後に選んだドリル（[`engine::drill::Drill::id`]）
     #[serde(skip_serializing_if = "String::is_empty")]
     pub drill: String,
@@ -288,6 +291,8 @@ impl Default for Config {
             practice_part: String::new(),
             practice_build: String::new(),
             practice_hide: String::new(),
+            practice_through_speed: ThroughPrefs::DEFAULT_SPEED,
+            practice_through_metronome: false,
             drill: String::new(),
             drill_rise: engine::drill::DEFAULT_RISE,
             drill_way: String::new(),
@@ -671,6 +676,10 @@ impl Config {
             part: Part::from_key(&self.practice_part).unwrap_or_default(),
             build: Build::from_key(&self.practice_build).unwrap_or_default(),
             hide: Hide::from_key(&self.practice_hide).unwrap_or_default(),
+            through: ThroughPrefs {
+                speed: snap_speed(i64::from(self.practice_through_speed)),
+                metronome: self.practice_through_metronome,
+            },
         }
     }
 
@@ -729,6 +738,8 @@ impl Config {
         self.practice_part = key(p.part.key(), Part::default().key());
         self.practice_build = key(p.build.key(), Build::default().key());
         self.practice_hide = key(p.hide.key(), Hide::default().key());
+        self.practice_through_speed = p.through.speed;
+        self.practice_through_metronome = p.through.metronome;
     }
 
     /// 練習の 1 段の周の数（選べる数のうち一番近いもの）
@@ -925,6 +936,10 @@ mod tests {
             part: Part::Toms,
             build: Build::Backward,
             hide: Hide::Part(Part::Feet),
+            through: ThroughPrefs {
+                speed: 65,
+                metronome: true,
+            },
         };
         c.set_practice_prefs(p);
         assert_eq!(c.practice_prefs(), p);

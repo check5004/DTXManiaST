@@ -1373,14 +1373,10 @@ impl PlayView {
 
     /// 演奏の達成率（上流 `tCalculatePlayingSkill`）。練習では出さない（上流のトレーニングと同じ）
     fn rate(&self, practice: bool) -> f64 {
-        if practice || self.notes == 0 {
+        if practice {
             return 0.0;
         }
-        let n = self.notes as f64;
-        let t = &self.tally;
-        100.0 * f64::from(t.perfect) / n * 0.85
-            + 100.0 * f64::from(t.great) / n * 0.35
-            + 100.0 * f64::from(t.max_combo) / n * 0.15
+        crate::result_view::play_rate(&self.tally, self.notes)
     }
 
     /// 1 フレーム描く。`now_ms` は曲の時刻（表示の補正を足したもの）
@@ -1453,10 +1449,14 @@ impl PlayView {
         if let Some(l) = play.lead_in() {
             // 数えているあいだは、BPM の場所に残りの数
             crate::pause_care::draw_count(c, g, l, play.now_ms());
-        } else if let Some(r) = &tempo
-            && play.practice.is_none()
-        {
-            crate::tempo_hud::draw_column(c, g, r);
+        } else if play.practice.is_none() {
+            if let Some(r) = &tempo {
+                crate::tempo_hud::draw_column(c, g, r);
+            }
+            if let Some(o) = &play.through {
+                let percent = o.speed.first_speed();
+                crate::tempo_hud::draw_speed(c, g, percent, tempo.is_some());
+            }
         }
         if let Some(p) = &play.practice {
             crate::practice_hud::draw(

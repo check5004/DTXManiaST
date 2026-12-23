@@ -103,6 +103,7 @@ mod sfx;
 mod shutter;
 mod skin;
 mod song_adder;
+mod song_audio;
 mod songs;
 mod sound_kinds;
 mod stretch;
@@ -2363,7 +2364,7 @@ impl App {
             return;
         }
         let path = play.path.clone();
-        let practice = play.practice.as_ref().map(|p| p.restart_options());
+        let practice = play.practice_options();
         let no_fail = play.no_fail;
         self.restart(path, practice, no_fail);
     }
@@ -2879,7 +2880,8 @@ impl App {
         self.screen = Screen::Select;
         match self.load_play(&path, practice) {
             Ok(mut p) => {
-                p.no_fail = no_fail;
+                // 「曲を通して」はいつも中断しない
+                p.no_fail |= no_fail;
                 self.enter_play(p);
             }
             Err(e) => self.load_failed(&e),
@@ -3089,10 +3091,7 @@ impl App {
         let Screen::Result(o, _) = &self.screen else {
             return;
         };
-        let Some(session) = o
-            .session_id
-            .filter(|_| o.practice.is_none() && o.drill.is_none())
-        else {
+        let Some(session) = o.session_id.filter(|_| o.plain()) else {
             return;
         };
         self.sfx.play(Se::Decide);
@@ -3288,8 +3287,10 @@ impl App {
         }
     }
 
-    /// 区間 `section` を、設定に残したほかの決めごとで練習する
+    /// 区間 `section` を、設定に残したほかの決めごとで練習する。前に「曲を通して」を選んでいても、区間を選んで
+    /// 練習するときは段をのぼる
     fn practice_options(&self, section: engine::practice::Section) -> PracticeOptions {
+        use engine::practice_way::Way;
         let p = self.config.practice_prefs();
         PracticeOptions {
             section,
@@ -3300,7 +3301,10 @@ impl App {
             metronome: p.metronome,
             step_laps: p.step_laps,
             time_box_s: None,
-            way: p.way,
+            way: match p.way {
+                Way::Through => Way::Climb,
+                way => way,
+            },
             part: p.part,
             build: p.build,
             hide: p.hide,
@@ -3322,6 +3326,8 @@ impl App {
         let end_ms = at_ms.unwrap_or_else(|| p.now_ms());
         let finish = view.finish(p, end_ms);
         let practice = p.practice.is_some();
+        // 練習の「曲を通して」は普通の演奏と同じように出すが、選んだ速度の演奏どうしでだけくらべる
+        let through = p.through.map(|o| o.speed.first_speed());
         let drill = p.drill.as_ref().map(|d| (d.run.drill.id, d.run.lefty));
         // 基礎練習の最高は、今回を残す前の記録（同じ手順）と比べる
         let best_before = drill.and_then(|k| self.history.drill_records().get(&k)?.best);
@@ -3338,8 +3344,8 @@ impl App {
         self.ranking.set_latest(session);
         let stats = self.history.chart_stats();
         // New Record と前回のベストのバーは、今回より前のプレイと比べる。自動で叩くレーンがあるときと、
-        // 早送りか巻き戻しをしたときは比べない
-        let best = if p.has_auto() || p.skipped() {
+        // 早送りか巻き戻しをしたとき、「曲を通して」では比べない
+        let best = if p.has_auto() || p.skipped() || through.is_some() {
             None
         } else {
             self.history.best_score(&p.path, session)
@@ -3373,18 +3379,23 @@ impl App {
             }
         }
         if !practice && drill.is_none() {
-            let weak = self.history.weak_map(
-                &outcome.path,
-                &outcome.notes_per_measure,
-                Some(&outcome.results),
-            );
-            outcome.overcome = self.history.check_overcome(
-                &outcome.path,
-                outcome.started_at,
-                &outcome.notes_per_measure,
-                &outcome.results,
-                &weak,
-            );
+            let weak = if through.is_some() {
+                history::weak_in_this_play(&outcome.results, &outcome.notes_per_measure)
+            } else {
+                let weak = self.history.weak_map(
+                    &outcome.path,
+                    &outcome.notes_per_measure,
+                    Some(&outcome.results),
+                );
+                outcome.overcome = self.history.check_overcome(
+                    &outcome.path,
+                    outcome.started_at,
+                    &outcome.notes_per_measure,
+                    &outcome.results,
+                    &weak,
+                );
+                weak
+            };
             outcome.weak = Some(weak);
             outcome.tendencies = self.history.tendencies();
             // 今回のプレイも入れて、補正のおすすめを出す
@@ -3406,12 +3417,20 @@ impl App {
             .show_lag_hit_count
             .then_some(self.config.show_lag_time_color == 1);
         let whole = cleared && !practice && drill.is_none();
-        let compare = best.as_ref().filter(|_| whole).map(|b| {
-            let earlier = self
-                .history
-                .cleared_rates(&p.path, session, Compare::PLAYS - 1);
-            Compare::new(finish.rate, b.rate, &earlier)
-        });
+        let compare = match (&best, through) {
+            _ if !whole => None,
+            (Some(b), _) => {
+                let earlier = self
+                    .history
+                    .cleared_rates(&p.path, session, Compare::PLAYS - 1);
+                Some(Compare::new(finish.rate, b.rate, &earlier))
+            }
+            (None, Some(percent)) if !p.has_auto() => {
+                let earlier = self.history.through_rates(&p.path, percent, session);
+                Some(Compare::at_speed(percent, finish.rate, &earlier))
+            }
+            (None, _) => None,
+        };
         let mut view = ResultView::new(ResultInfo {
             player: self.config.player_name.clone(),
             title: outcome.title.clone(),
@@ -3421,6 +3440,7 @@ impl App {
             tally: outcome.tally.clone(),
             notes: outcome.notes,
             practice,
+            through,
             drill: drill.is_some(),
             cleared: whole,
             finish,
@@ -3485,7 +3505,12 @@ impl App {
                 } else {
                     let left = (play.end_ms - play.now_ms()).max(0.0) as i64;
                     let end = discord::unix_ms() + left;
-                    (of(play, view), playing, Some(end))
+                    let state = if play.through.is_some() {
+                        t("Practicing the full song", "曲を通して練習中")
+                    } else {
+                        playing
+                    };
+                    (of(play, view), state, Some(end))
                 }
             }
             Screen::Loading(l) => (line(l.song()), playing, None),
@@ -4699,6 +4724,13 @@ impl App {
                     play.seek(d);
                 }
             }
+            ConfigAction::Set(ItemId::ThroughMetronome, v) => {
+                self.config.practice_through_metronome = v == 0;
+                self.config.save();
+                if let Screen::Play(play, _) = &mut self.screen {
+                    play.set_metronome(v == 0);
+                }
+            }
             ConfigAction::Set(id, v) => {
                 self.config_set(id, v);
                 // 演奏が持っている値も合わせる
@@ -4732,6 +4764,7 @@ impl App {
             ConfigAction::Run(ItemId::Quit) => {
                 if let Screen::Play(play, _) = &self.screen {
                     // 普通の演奏は、途中でやめたら結果を出さずに選曲へ（ここまでの記録は STAGE FAILED と同じく残す）。
+                    // 練習の「曲を通して」も選曲へ（途中までは記録に残らない。練習メニューへ戻る行は別にある）。
                     // 練習と基礎練習は、ここまでの周や段の結果へ（結果を出さずに戻る行は別にある）。
                     // まだ何も叩き終えていなければ、中身の無い結果を出さずに始めた画面へ戻る
                     let next = if play.practice.is_none() && play.drill.is_none() {
@@ -4761,7 +4794,7 @@ impl App {
             }
             ConfigAction::Run(ItemId::Reselect) => {
                 if let Screen::Play(play, _) = &self.screen
-                    && let Some(options) = play.practice.as_ref().map(|p| p.restart_options())
+                    && let Some(options) = play.practice_options()
                 {
                     // ここまでの周は記録に残し（open_setup）、今の決めごとを選んだ練習メニューを開く
                     let path = play.path.clone();
@@ -6113,7 +6146,7 @@ impl App {
             (Screen::Result(o, _), Guarded::Retry) => {
                 if o.drill.is_some() {
                     t("Run this drill again?", "このドリルをもう一度しますか？")
-                } else if o.practice.is_some() {
+                } else if o.practice_options().is_some() {
                     t(
                         "Practice again with the same settings?",
                         "同じ設定でもう一度練習しますか？",
@@ -6132,14 +6165,10 @@ impl App {
                     "この曲の練習メニューを開きますか？",
                 )
             }
-            (Screen::Result(o, _), Guarded::Replay)
-                if o.session_id.is_some() && o.practice.is_none() && o.drill.is_none() =>
-            {
-                t(
-                    "Watch the replay of this play?",
-                    "今のプレイのリプレイを見ますか？",
-                )
-            }
+            (Screen::Result(o, _), Guarded::Replay) if o.session_id.is_some() && o.plain() => t(
+                "Watch the replay of this play?",
+                "今のプレイのリプレイを見ますか？",
+            ),
             (Screen::Result(o, view), Guarded::Advice) if view.page == Page::Summary => {
                 let lag = o.lag.as_ref()?;
                 if lag.applied.is_some() {
@@ -6293,7 +6322,7 @@ impl App {
                     AfterClose::TodayMenu
                 } else if play.drill.is_some() {
                     AfterClose::Drills
-                } else if let Some(o) = play.practice.as_ref().map(|p| p.restart_options()) {
+                } else if let Some(o) = play.practice_options() {
                     AfterClose::Setup(play.path.clone(), Some(o), None)
                 } else {
                     AfterClose::Select
@@ -7105,15 +7134,15 @@ impl App {
             return;
         }
         let path = o.path.clone();
-        let options = o.practice.as_ref().map(|p| p.options);
+        let options = o.practice_options();
         let finished = o.practice.as_ref().map(|p| Finished {
             section: p.options.section,
             cleared: p.cleared,
             speed: p.options.speed.goal(),
         });
         match action {
-            // 練習の結果からは、選曲でなく練習メニューへ戻る（次の苦手な所を選べるように）
-            ui::ResultAction::Back | ui::ResultAction::Practice(None) if finished.is_some() => {
+            // 練習の結果からは、選曲でなく練習メニューへ戻る（次の苦手な所を選べるように。「曲を通して」は速度を）
+            ui::ResultAction::Back | ui::ResultAction::Practice(None) if options.is_some() => {
                 self.sfx.play(Se::Decide);
                 self.close_then(AfterClose::Setup(path, options, finished), Duration::ZERO);
             }
@@ -7848,6 +7877,7 @@ fn lost_bgm_text(lost: &game::LostSound) -> String {
 fn play_pos(play: &Play) -> PlayPos {
     PlayPos {
         practice: play.practice.is_some(),
+        through: play.through.is_some(),
         drill: play.drill.is_some(),
         at_ms: play.now_ms(),
         end_ms: play.end_ms,

@@ -150,6 +150,24 @@ impl TempoMap {
         map
     }
 
+    /// 曲ぜんたいを速さ `speed`（1.0 が等速、0.8 なら 80%）で流したときの地図。拍の並びはそのままで、
+    /// 曲頭からの時刻が 1 / `speed` 倍、BPM が `speed` 倍になる
+    pub fn at_speed(&self, speed: f64) -> Self {
+        let speed = speed.max(0.01);
+        Self {
+            events: self
+                .events
+                .iter()
+                .map(|e| BpmEvent {
+                    beat: e.beat,
+                    bpm: e.bpm * speed,
+                    ms: e.ms / speed,
+                })
+                .collect(),
+            ..self.clone()
+        }
+    }
+
     /// チップの位置（曲頭からの拍）
     pub fn beat_of(&self, chip: &Chip) -> f64 {
         let m = (chip.measure as usize).min(self.bar_len.len().saturating_sub(1));
@@ -299,6 +317,26 @@ mod tests {
         assert!((t.measure_start_ms(2) - 4000.0).abs() < 1e-6);
         // 最後の小節の次は曲の終わり
         assert!((t.measure_start_ms(3) - 6000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_slower_map_keeps_the_beats_and_stretches_the_times() {
+        // 小節 0 は BPM 120（2000 ms）、小節 1 から BPM 60
+        let c = parse("#BPM 120\n#00103: 3C\n#00011: 01\n#00111: 0101\n");
+        let t = TempoMap::build(&c);
+        let slow = t.at_speed(0.8);
+        // 80% なら、BPM 96 と 48、小節 0 は 2500 ms
+        let events: Vec<_> = slow.tempo_events().collect();
+        assert_eq!(events.len(), 2);
+        assert!((events[0].2 - 96.0).abs() < 1e-9 && (events[1].2 - 48.0).abs() < 1e-9);
+        assert!((slow.measure_start_ms(1) - 2500.0).abs() < 1e-6);
+        for (a, b) in t.drum_notes(&c).iter().zip(slow.drum_notes(&c)) {
+            assert_eq!((a.at, a.lane, a.wav), (b.at, b.lane, b.wav));
+            assert!((a.beat - b.beat).abs() < 1e-9);
+            assert!((a.ms / 0.8 - b.ms).abs() < 1e-6, "{} {}", a.ms, b.ms);
+        }
+        // 等速ならそのまま
+        assert!((t.at_speed(1.0).measure_start_ms(2) - t.measure_start_ms(2)).abs() < 1e-9);
     }
 
     #[test]

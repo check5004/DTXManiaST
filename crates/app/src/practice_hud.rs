@@ -994,7 +994,8 @@ fn way_line(p: &Practice, now: f64) -> Option<(String, Color32)> {
     let o = &p.options;
     let name = way_label(o.way);
     let text = match o.way {
-        Way::Climb => return None,
+        // 「曲を通して」は普通の演奏と同じ画面で、練習の欄は出さない
+        Way::Climb | Way::Through => return None,
         Way::Part => tf!(
             "{name}: {} (the rest plays itself)",
             "{name}：{}（ほかは自動）",
@@ -1581,7 +1582,7 @@ fn draw_banner(
 fn start_line(p: &Practice) -> Option<String> {
     let o = &p.options;
     Some(match o.way {
-        Way::Climb => return None,
+        Way::Climb | Way::Through => return None,
         Way::Part => tf!(
             "{}. The rest plays itself",
             "{}。ほかは自動で鳴ります",

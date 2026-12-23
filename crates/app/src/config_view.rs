@@ -265,6 +265,8 @@ pub enum ItemId {
     Table(&'static str),
     /// 練習の決めごとの既定
     Practice(Drill),
+    /// 練習の「曲を通して」のメトロノーム（その演奏の一時停止だけに出す）
+    ThroughMetronome,
     AddSongDir,
     SongDir(usize),
     /// ドロップした曲を写す先（決定で次の曲のフォルダへ）
@@ -1573,7 +1575,10 @@ fn kit_row(k: &KitInfo) -> Row {
 /// 一時停止しているところ
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayPos {
+    /// 区間の練習
     pub practice: bool,
+    /// 練習の「曲を通して」（普通の演奏と同じように流れるが、飛ばせず、最後まで叩いたときだけ記録に残る）
+    pub through: bool,
     /// 基礎練習（決まった長さで終わる。位置を飛ばさず、クリックは切らない）
     pub drill: bool,
     /// 曲の時刻（ミリ秒）
@@ -2022,6 +2027,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
         Page::Pause if info.play.is_some_and(|p| p.drill) => drill_pause(&mut s, c),
         Page::Pause => {
             let practice = info.play.is_some_and(|p| p.practice);
+            let through = info.play.is_some_and(|p| p.through);
             let r = s.at("");
             let mut resume = action(
                 ItemId::Resume,
@@ -2072,22 +2078,29 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             ));
             // やめる行はやり直すのすぐ下に置く（設定の行の下だと遠い。ドラムなら LT 数回で届く）。
             // 練習は練習メニューへ戻る方をよく使うので、そちらを先に
-            if practice {
+            if practice || through {
                 r.push(action(
                     ItemId::Reselect,
                     t("Practice Menu", "練習メニューへ"),
                     String::new(),
-                    t(
-                        "Stops practice and goes back to the practice menu, where you can pick another spot or speed. Loops so far stay in your records.",
-                        "練習をやめて練習メニューに戻ります。ほかの所や速度を選べます。ここまでの周は記録に残します。",
-                    )
+                    if practice {
+                        t(
+                            "Stops practice and goes back to the practice menu, where you can pick another spot or speed. Loops so far stay in your records.",
+                            "練習をやめて練習メニューに戻ります。ほかの所や速度を選べます。ここまでの周は記録に残します。",
+                        )
+                    } else {
+                        t(
+                            "Stops here and goes back to the practice menu, where you can change the speed or mode. An unfinished play isn't saved.",
+                            "ここでやめて練習メニューに戻ります。速度ややり方を選び直せます。途中までの演奏は記録に残しません。",
+                        )
+                    }
                     .to_owned(),
                     None,
                 ));
             }
-            r.push(quit_row(practice));
+            r.push(quit_row(practice, through));
             let r = s.at(t("Change During Play", "演奏中に変えられる設定"));
-            if let Some(p) = info.play.filter(|p| !p.practice) {
+            if let Some(p) = info.play.filter(|p| !p.practice && !p.through) {
                 r.push(seek_row(p, v.number(settings::SKIP_MS)));
             }
             for x in [
@@ -2102,6 +2115,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             // メトロノームは、練習なら練習の決めごとの（この練習で鳴らしているかを出す）
             r.push(match info.play {
                 Some(p) if p.practice => drill_row_at(Drill::Metronome, c, i64::from(!p.metronome)),
+                Some(p) if p.through => through_metronome_row(p.metronome),
                 _ => table_row(settings::def(settings::METRONOME), v),
             });
             r.push(value_row(Setting::ShowLagTime, c));
@@ -3132,10 +3146,10 @@ fn import_items(s: &mut Sections, info: &ConfigInfo<'_>) {
 }
 
 /// 一時停止の「演奏をやめる」「練習をやめる」の行
-fn quit_row(practice: bool) -> Row {
+fn quit_row(practice: bool, through: bool) -> Row {
     let mut quit = action(
         ItemId::Quit,
-        if practice {
+        if practice || through {
             t("Quit Practice", "練習をやめる")
         } else {
             t("Quit Song", "演奏をやめる")
@@ -3145,6 +3159,11 @@ fn quit_row(practice: bool) -> Row {
             t(
                 "Stop practicing and go to the results (Esc on the keyboard).",
                 "練習をやめて、結果の画面へ（キーボードなら Esc）。",
+            )
+        } else if through {
+            t(
+                "Stop practicing and go back to song select. An unfinished play isn't saved (Esc on the keyboard).",
+                "練習をやめて選曲に戻ります。途中までの演奏は記録に残しません（キーボードなら Esc）。",
             )
         } else {
             t(
@@ -3157,6 +3176,22 @@ fn quit_row(practice: bool) -> Row {
     );
     quit.tone = Tone::Danger;
     quit
+}
+
+/// 練習の「曲を通して」のメトロノーム（この演奏で鳴らしているか）。区間の練習のメトロノームとは別に覚える
+fn through_metronome_row(on: bool) -> Row {
+    let default = crate::practice::ThroughPrefs::default().metronome;
+    choice(
+        ItemId::ThroughMetronome,
+        t("Metronome", "メトロノーム"),
+        &["ON", "OFF"],
+        usize::from(!on),
+        Some(usize::from(!default)),
+        t(
+            "ON: plays a click on every beat (higher on the first beat of each measure).\nOnly for Full Song in the practice menu. To change how loud it is, use Metronome under Volume.",
+            "ON: 拍ごとにクリックを鳴らします（小節の頭は高い音）。\n練習メニューの「曲を通して」だけの設定です。大きさは「音量」の「メトロノーム」で変えられます。",
+        ),
+    )
 }
 
 fn favorites(c: &Config) -> Vec<Row> {
@@ -7895,6 +7930,7 @@ mod tests {
         let mut info = info(&config);
         info.play = Some(PlayPos {
             practice: false,
+            through: false,
             drill: false,
             at_ms: 0.0,
             end_ms: 1000.0,
@@ -8031,6 +8067,7 @@ mod tests {
         // 演奏の一時停止も設定のメトロノーム（1 行だけ）
         info.play = Some(PlayPos {
             practice: false,
+            through: false,
             drill: false,
             at_ms: 0.0,
             end_ms: 1000.0,
@@ -8051,6 +8088,7 @@ mod tests {
         // 練習の一時停止は、練習の決めごとのメトロノーム。この練習で鳴らしているかを出す
         info.play = Some(PlayPos {
             practice: true,
+            through: false,
             drill: false,
             at_ms: 0.0,
             end_ms: 1000.0,
@@ -8073,6 +8111,7 @@ mod tests {
         let mut info = info(&config);
         info.play = Some(PlayPos {
             practice: false,
+            through: false,
             drill: false,
             at_ms: 83_400.0,
             end_ms: 200_000.0,
@@ -8119,6 +8158,7 @@ mod tests {
         // 練習では曲の位置の行が無い（←→ は区間をずらすキー）
         info.play = Some(PlayPos {
             practice: true,
+            through: false,
             drill: false,
             at_ms: 0.0,
             end_ms: 1000.0,
@@ -8138,9 +8178,40 @@ mod tests {
             ]
         );
         assert_eq!(ids(&list).iter().filter(|&&i| i == ItemId::Quit).count(), 1);
+        // 「曲を通して」は普通の演奏の言い方で、位置を飛ばす行が無く、練習メニューへ戻れる
+        info.play = Some(PlayPos {
+            practice: false,
+            through: true,
+            drill: false,
+            at_ms: 0.0,
+            end_ms: 1000.0,
+            metronome: false,
+        });
+        let list = rows(Page::Pause, &info);
+        let all = ids(&list);
+        assert_eq!(
+            all[..4],
+            [
+                ItemId::Resume,
+                ItemId::Retry,
+                ItemId::Reselect,
+                ItemId::Quit
+            ]
+        );
+        assert_eq!(list[0].name, "演奏に戻る");
+        assert_eq!(list[3].name, "練習をやめる");
+        assert!(list[3].desc.contains("記録に残しません"));
+        assert!(!all.contains(&ItemId::Seek));
+        assert!(!all.contains(&ItemId::Table(settings::METRONOME)));
+        let row = &list[find(&list, ItemId::ThroughMetronome)];
+        assert_eq!(
+            (row.name.as_str(), row.value.as_str()),
+            ("メトロノーム", "OFF")
+        );
         // 基礎練習は決まった長さで終わるので位置を飛ばさず、クリックが練習そのものなのでメトロノームも出さない
         info.play = Some(PlayPos {
             practice: false,
+            through: false,
             drill: true,
             at_ms: 0.0,
             end_ms: 1000.0,

@@ -224,7 +224,7 @@ impl Detail {
             "棒が高く赤いほど、ミスや外れが多い所",
         );
         let nw = ui::text(c, g, note, tx, y + 12.0, &small, 320.0);
-        ui::text_right(c, g, &source(w), bx + bw, y + 12.0, &small, 230.0);
+        ui::text_right(c, g, &weak_source(o, w), bx + bw, y + 12.0, &small, 230.0);
         if !o.overcome.is_empty() {
             let kx = tx + nw + 22.0;
             c.fill(kx, y + 19.0, 14.0, 3.0, crate::band::CLEARED_COLOR);
@@ -558,8 +558,11 @@ fn level_text(difficulty: usize, level: Option<f64>) -> String {
     level.map_or(name.to_owned(), |l| format!("{name} {l:.2}"))
 }
 
-/// 棒をどの記録から出したか
-fn source(w: &WeakMap) -> String {
+/// 苦手な小節をどの記録から出したか。「曲を通して」は今回の演奏だけから出す（ふつうの演奏の記録と混ぜない）
+pub fn weak_source(o: &Outcome, w: &WeakMap) -> String {
+    if o.through.is_some() {
+        return t("Based on this play", "今回の演奏から").to_owned();
+    }
     let plays = count(w.plays, "play", "plays", "回");
     let laps = count(w.practice_laps, "practice loop", "practice loops", "周");
     match (w.plays, w.practice_laps) {
@@ -579,7 +582,7 @@ fn bar_height(weakness: f64, full: f32) -> f32 {
 }
 
 /// 小節の番号を何小節おきに書くか（文字が重ならないように）
-fn number_step(cell: f32) -> usize {
+pub fn number_step(cell: f32) -> usize {
     [1, 2, 4, 8, 16, 32, 64]
         .into_iter()
         .find(|&s| cell * s as f32 >= 32.0)
