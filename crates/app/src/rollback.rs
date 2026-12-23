@@ -26,13 +26,15 @@ pub const OLDEST: &str = "0.18.0";
 pub const RECORDS_FOLDER_AFTER: &str = "0.23.0";
 
 /// 設定のファイルの `[settings]` の表の外に足した項目と、足したバージョン（古い順）。
-/// [`crate::config::Config`] にじかに項目を足したら、ここにも足す（`[settings]` の表の項目は、前のバージョンでも残る）
+/// [`crate::config::Config`] にじかに項目を足したら、ここにも足す（`[settings]` の表の項目は、前のバージョンでも残る）。
+/// まだ出していない項目は、出ている一番新しいバージョンの次の番号（`0.23.1`。これより前のバージョンには無い）にしておく
 pub const LATER_SETTINGS: &[(&str, i18n::Tr)] = &[
     (
         "0.20.0",
         i18n::tr("Double Trigger Filter", "二度打ちを無視"),
     ),
     ("0.21.0", i18n::tr("Drum Mix", "ドラムの音のバランス")),
+    ("0.23.1", i18n::tr("Output Device", "出力デバイス")),
 ];
 
 /// 記録の置き場所を変えている（`chosen`）とき、`version` に戻すと記録が見えなくなるか
@@ -444,10 +446,13 @@ mod tests {
         let _ja = i18n::scoped(i18n::Lang::Ja);
         assert_eq!(
             settings_lost("0.19.0"),
-            ["二度打ちを無視", "ドラムの音のバランス"]
+            ["二度打ちを無視", "ドラムの音のバランス", "出力デバイス"]
         );
-        assert_eq!(settings_lost("0.20.0"), ["ドラムの音のバランス"]);
-        assert!(settings_lost("0.21.0").is_empty());
-        assert!(settings_lost("0.23.0").is_empty());
+        assert_eq!(
+            settings_lost("0.20.0"),
+            ["ドラムの音のバランス", "出力デバイス"]
+        );
+        assert_eq!(settings_lost("0.23.0"), ["出力デバイス"]);
+        assert!(settings_lost("0.24.0").is_empty());
     }
 }
