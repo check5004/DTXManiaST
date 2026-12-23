@@ -52,5 +52,5 @@ text{font-family:'Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic UI','Yu 
 <rect class="tk" style="animation-delay:-0.116s" x="494.7" y="104" width="3" height="32" fill="#5CE1E6"/>
 <g class="av"><path d="M472 86 h16 l-8 11 z" fill="#fff"/></g>
 <text x="480" y="170" font-size="14" fill="#E8EEF7" font-weight="700" text-anchor="middle">▼ 直近 20 打の平均: -3 ms（早め）</text>
-<text x="480" y="194" font-size="12" fill="#9AA8BC" font-weight="400" text-anchor="middle">色の帯は判定幅（PERFECT・GREAT・GOOD・POOR）。レーンには重ならず、スコアの下に表示します。</text>
+<text x="480" y="194" font-size="12" fill="#9AA8BC" font-weight="400" text-anchor="middle">色の帯は判定幅（PERFECT・GREAT・GOOD・OK）。レーンには重ならず、スコアの下に表示します。</text>
 </svg>

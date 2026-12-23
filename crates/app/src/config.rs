@@ -46,6 +46,12 @@ pub struct Config {
     pub master_volume: u8,
     /// 最後に選んだ難易度（0〜4）
     pub level: usize,
+    /// 最後に使っていた選曲の並べ替え（[`library::SortKind::key`]。空ならフォルダのまま）
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub select_sort: String,
+    /// 最後に選曲で選んでいた譜面のファイル。次に起動したら、選曲をこの曲から始める
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub select_chart: String,
     /// 練習の周のつなぎ方（"connect" か "restart"）
     pub practice_style: String,
     /// 練習の段の越え方（"easy"、"normal"、"strict"。同じ拍を 3・2・1 回落としたら「もう一度」）
@@ -220,6 +226,8 @@ impl Default for Config {
             drum_sounds: true,
             master_volume: crate::audio::DEFAULT_MASTER_VOLUME,
             level: 2,
+            select_sort: String::new(),
+            select_chart: String::new(),
             practice_style: LoopStyle::default().name().to_owned(),
             practice_rule: PassRule::default().name().to_owned(),
             practice_ladder: true,
@@ -481,7 +489,7 @@ impl Config {
     }
 
     /// 設定を入れたばかりの状態に戻したもの（設定の画面の「設定をすべて初めに戻す」）。
-    /// 曲のフォルダ、言語、パッドとキーの割り当て（MIDI の機器ごとの設定も）、選んでいた難易度、
+    /// 曲のフォルダ、言語、パッドとキーの割り当て（MIDI の機器ごとの設定も）、選んでいた曲と難易度、
     /// 基礎練習の進み具合と、アプリが覚えておくこと（前のバージョン、引き継ぎを勧めたか、開発者モード、ウィンドウの位置）は残す
     pub fn reset_settings(&self) -> Self {
         Self {
@@ -492,6 +500,8 @@ impl Config {
             midi_devices: self.midi_devices.clone(),
             keys: self.keys.clone(),
             level: self.level,
+            select_sort: self.select_sort.clone(),
+            select_chart: self.select_chart.clone(),
             drill: self.drill.clone(),
             drill_bpm: self.drill_bpm.clone(),
             drill_today_done: self.drill_today_done.clone(),

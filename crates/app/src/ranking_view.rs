@@ -45,6 +45,15 @@ pub enum RankInput {
     Cancel,
 }
 
+/// ランキングで決定した行
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picked {
+    /// この記録（セッションの番号）のリプレイを見る
+    Replay(i64),
+    /// ほかの DTXMania から引き継いだ記録。スコアだけで、リプレイは無い
+    ScoreOnly,
+}
+
 /// 選曲の左上のランキング
 #[derive(Default)]
 pub struct Ranking {
@@ -139,7 +148,8 @@ impl Ranking {
         self.hover = None;
     }
 
-    /// V：板に入る（行が無ければ入らない）。入っていれば出る
+    /// V：板に入る（行が無ければ入らない）。入っていれば出る。
+    /// 選んでいる行がリプレイを見られない記録なら、見られる一番上の行を選んでおく
     pub fn toggle_focus(&mut self) -> Option<Se> {
         if self.focus {
             self.focus = false;
@@ -150,12 +160,17 @@ impl Ranking {
         }
         self.focus = true;
         self.cursor = self.cursor.min(self.entries.len() - 1);
+        if !self.entries[self.cursor].replay
+            && let Some(i) = self.entries.iter().position(|e| e.replay)
+        {
+            self.cursor = i;
+        }
         self.follow();
         Some(Se::Decide)
     }
 
-    /// 板に入っているときのキー。返すのは鳴らす音と、再生する記録（セッションの番号）
-    pub fn input(&mut self, input: RankInput) -> (Option<Se>, Option<i64>) {
+    /// 板に入っているときのキー。返すのは鳴らす音と、決定した行
+    pub fn input(&mut self, input: RankInput) -> (Option<Se>, Option<Picked>) {
         let n = self.entries.len();
         match input {
             RankInput::Up | RankInput::Down if n > 0 => {
@@ -168,7 +183,7 @@ impl Ranking {
                 (Some(Se::Move), None)
             }
             RankInput::Up | RankInput::Down => (None, None),
-            RankInput::Decide => self.play(self.cursor),
+            RankInput::Decide => self.pick(self.cursor),
             RankInput::Cancel => {
                 self.focus = false;
                 (Some(Se::Cancel), None)
@@ -176,11 +191,11 @@ impl Ranking {
         }
     }
 
-    /// 行 `i` の記録を再生する。リプレイの無い記録（引き継いだもの）は再生できない
-    fn play(&self, i: usize) -> (Option<Se>, Option<i64>) {
+    /// 行 `i` の記録を選ぶ
+    fn pick(&self, i: usize) -> (Option<Se>, Option<Picked>) {
         match self.entries.get(i) {
-            Some(e) if e.replay => (Some(Se::Decide), Some(e.entry.session_id)),
-            Some(_) => (Some(Se::Cancel), None),
+            Some(e) if e.replay => (Some(Se::Decide), Some(Picked::Replay(e.entry.session_id))),
+            Some(_) => (Some(Se::Cancel), Some(Picked::ScoreOnly)),
             None => (None, None),
         }
     }
@@ -253,18 +268,18 @@ impl Ranking {
         }
     }
 
-    /// マウス：乗っている行を光らせ、押した行を再生する。返すのは鳴らす音と再生する記録
+    /// マウス：乗っている行を光らせ、押した行を選ぶ。返すのは鳴らす音と選んだ行
     pub fn mouse(
         &mut self,
         hover: Option<Pos2>,
         clicked: Option<Pos2>,
-    ) -> (Option<Se>, Option<i64>) {
+    ) -> (Option<Se>, Option<Picked>) {
         self.hover = hover.and_then(|p| self.row_at(p));
         let Some(i) = clicked.and_then(|p| self.row_at(p)) else {
             return (None, None);
         };
         self.cursor = i;
-        self.play(i)
+        self.pick(i)
     }
 
     /// ホイールで `lines` 行送る（上へ回すと正で、上の順位へ）
@@ -535,10 +550,16 @@ mod tests {
     fn only_plays_with_a_replay_can_be_played() {
         let mut r = loaded(vec![entry(7, true, Some(1)), entry(3, false, None)]);
         assert_eq!(r.toggle_focus(), Some(Se::Decide));
-        assert_eq!(r.input(RankInput::Decide), (Some(Se::Decide), Some(7)));
+        assert_eq!(
+            r.input(RankInput::Decide),
+            (Some(Se::Decide), Some(Picked::Replay(7)))
+        );
         r.input(RankInput::Down);
         // 引き継いだ記録はスコアだけ
-        assert_eq!(r.input(RankInput::Decide), (Some(Se::Cancel), None));
+        assert_eq!(
+            r.input(RankInput::Decide),
+            (Some(Se::Cancel), Some(Picked::ScoreOnly))
+        );
         assert_eq!(r.tag(1).map(|t| t.0), Some(t("Imported", "引き継ぎ")));
         // 上は一番下へ回る
         r.input(RankInput::Down);
@@ -547,6 +568,18 @@ mod tests {
         assert_eq!(r.cursor, 1);
         assert_eq!(r.input(RankInput::Cancel), (Some(Se::Cancel), None));
         assert!(!r.focus);
+        // 一番上が引き継いだ記録なら、リプレイを見られる行から始める
+        let mut r = loaded(vec![
+            entry(9, false, None),
+            entry(8, false, None),
+            entry(5, true, Some(1)),
+        ]);
+        r.toggle_focus();
+        assert_eq!(r.cursor, 2);
+        // どれも見られなければ一番上
+        let mut r = loaded(vec![entry(9, false, None)]);
+        r.toggle_focus();
+        assert_eq!(r.cursor, 0);
     }
 
     #[test]
@@ -590,7 +623,7 @@ mod tests {
         let second = pos2(X + 100.0, ROW_Y + ROW_H + 20.0);
         assert_eq!(
             r.mouse(Some(second), Some(second)),
-            (Some(Se::Decide), Some(1))
+            (Some(Se::Decide), Some(Picked::Replay(1)))
         );
         assert_eq!(r.hover, Some(1));
         // 行と行のすきまや板の外は何もしない
@@ -601,7 +634,7 @@ mod tests {
         // 下へ回すと送る（一番下で止まる）
         r.scroll(-5);
         assert_eq!(r.top, 3);
-        assert_eq!(r.mouse(None, Some(second)).1, Some(4));
+        assert_eq!(r.mouse(None, Some(second)).1, Some(Picked::Replay(4)));
         r.scroll(1);
         assert_eq!(r.top, 2);
         r.scroll(9);
@@ -627,7 +660,10 @@ mod tests {
             [0, 1, 2, 3, 4].map(Some)
         );
         r.toggle_focus();
-        assert_eq!(r.input(RankInput::Decide), (Some(Se::Decide), Some(3)));
+        assert_eq!(
+            r.input(RankInput::Decide),
+            (Some(Se::Decide), Some(Picked::Replay(3)))
+        );
         // 読み直しても選んでいる行は動かさない
         r.input(RankInput::Up);
         r.invalidate();
@@ -667,7 +703,10 @@ mod tests {
         );
         // 一番下の枠をクリックすると今回のリプレイ
         let last = pos2(X + 100.0, ROW_Y + (ROWS - 1) as f32 * ROW_H + 20.0);
-        assert_eq!(r.mouse(None, Some(last)), (Some(Se::Decide), Some(11)));
+        assert_eq!(
+            r.mouse(None, Some(last)),
+            (Some(Se::Decide), Some(Picked::Replay(11)))
+        );
         // V で入ると今回の行。↑ でその上の順位へ送り、今回の行は並びの中に入る
         r.toggle_focus();
         assert_eq!(r.cursor, 11);

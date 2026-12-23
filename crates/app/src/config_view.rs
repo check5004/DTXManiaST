@@ -841,7 +841,7 @@ fn drill_row_at(d: Drill, c: &Config, at: i64) -> Row {
         Drill::Rule => pick(
             t("Pass Rule", "合格の基準"),
             &[t("Lenient", "ゆるい"), t("Normal", "ふつう"), t("Strict", "きびしい")],
-            t("How many misses on the same beat (POOR or MISS) in one step send you back to play it again. Misses on different beats don't add up.\nLenient: 3.\nNormal: 2.\nStrict: just 1.", "1 つの段で、同じ拍を何回ミス（POOR か MISS）したら、その段をもう一度やるかです。違う拍のミスは合わせて数えません。\nゆるい: 3 回。\nふつう: 2 回。\nきびしい: 1 回でも。"),
+            t("How many misses on the same beat (OK or MISS) in one step send you back to play it again. Misses on different beats don't add up.\nLenient: 3.\nNormal: 2.\nStrict: just 1.", "1 つの段で、同じ拍を何回ミス（OK か MISS）したら、その段をもう一度やるかです。違う拍のミスは合わせて数えません。\nゆるい: 3 回。\nふつう: 2 回。\nきびしい: 1 回でも。"),
         ),
         Drill::StepLaps => pick(
             t("Loops per Step", "1 段の周回数"),

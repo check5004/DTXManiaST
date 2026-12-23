@@ -733,7 +733,7 @@ const COLUMNS: [(Tr, f32); 10] = [
     (tr("PERFECT", "PERFECT"), 116.0),
     (tr("GREAT", "GREAT"), 240.0),
     (tr("GOOD", "GOOD"), 312.0),
-    (tr("POOR", "POOR"), 378.0),
+    (tr("OK", "OK"), 378.0),
     (tr("MISS", "MISS"), 440.0),
     (tr("Stray", "空打ち"), 500.0),
     (tr("Timing", "ずれ"), 566.0),

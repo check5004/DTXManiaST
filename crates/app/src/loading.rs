@@ -20,7 +20,6 @@ use crate::game::Play;
 use crate::gfx::{Canvas, Gfx, Glyphs, Opt, fit_scale, src};
 use crate::kind_board::{self, BoardInput, BoardResult, BoardStart, KindBoard};
 use crate::kind_look::KindLook;
-use crate::play_view::difficulty_cell;
 use crate::settings_ui::Pad;
 use crate::sound_kinds::{self, KindCount, KindPlace, KindPlaces};
 use crate::text::Style;
@@ -73,8 +72,8 @@ pub struct KindAsk {
 pub struct Loading {
     head: ChartHead,
     preimage: Option<PathBuf>,
-    /// 6_Difficulty.png の切り出しの左上
-    diff_panel: (f32, f32),
+    /// 難易度の名前の絵の段（6_Difficulty.png）
+    difficulty: usize,
     started: Instant,
     /// 「Now loading」の音の長さ
     wait: Duration,
@@ -105,11 +104,11 @@ pub struct Loading {
 }
 
 impl Loading {
-    /// `path` は譜面、`label` は難易度の名前（選曲画面で選んだもの）。`job` は曲を読んでいるスレッド。
+    /// `path` は譜面、`difficulty` は難易度の名前の絵の段。`job` は曲を読んでいるスレッド。
     /// `kinds` があれば、特殊な音を数えて板か 1 行を出す（練習では渡さない）
     pub fn new(
         path: &Path,
-        label: &str,
+        difficulty: usize,
         wait: Duration,
         job: Job<Play>,
         kinds: Option<KindAsk>,
@@ -120,7 +119,6 @@ impl Loading {
             .zip(Some(head.preimage.trim()))
             .filter(|(_, name)| !name.is_empty())
             .and_then(|(dir, name)| library::scan::resolve(dir, name));
-        let diff_panel = difficulty_cell("6", label).unwrap_or((0.0, 0.0));
         let (state, look) = match &kinds {
             Some(k) => {
                 let path = path.to_owned();
@@ -134,7 +132,7 @@ impl Loading {
         Self {
             head,
             preimage,
-            diff_panel,
+            difficulty,
             started: Instant::now(),
             wait,
             job: Some(job),
@@ -306,8 +304,8 @@ impl Loading {
             c.part(&t, 191.0, 52.0, src(0.0, 0.0, 262.0, 50.0));
         }
         if let Some(t) = g.skin.tex("Graphics/6_Difficulty.png") {
-            let (x, y) = self.diff_panel;
-            c.part(&t, 191.0, 102.0, src(x, y, 262.0, 50.0));
+            let y = self.difficulty as f32 * 50.0;
+            c.part(&t, 191.0, 102.0, src(0.0, y, 262.0, 50.0));
         }
         // レベル（上流の XG 表示：整数の部分、点、小数の 2 桁）
         if let Some(level) = self.head.level.filter(|&l| l > 0.0) {
@@ -620,7 +618,7 @@ mod tests {
                 look: KindLook::Both,
                 lanes: 2,
             };
-            let mut l = Loading::new(&path, "", Duration::ZERO, job, Some(kinds));
+            let mut l = Loading::new(&path, 0, Duration::ZERO, job, Some(kinds));
             counted(&mut l);
             l
         };
@@ -697,7 +695,7 @@ mod tests {
             look: KindLook::Both,
             lanes: 2,
         };
-        let mut l = Loading::new(&path, "", Duration::ZERO, job, Some(kinds));
+        let mut l = Loading::new(&path, 0, Duration::ZERO, job, Some(kinds));
         counted(&mut l);
         std::fs::remove_file(&path).unwrap();
         assert!(!l.board_open());

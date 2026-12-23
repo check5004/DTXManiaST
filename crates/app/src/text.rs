@@ -115,7 +115,9 @@ impl Style {
 #[derive(Clone)]
 pub struct Text {
     tex: Tex,
-    /// NX の座標での幅と高さ
+    /// 画像の 1 ピクセルが NX の座標で何ピクセルか
+    scale: f32,
+    /// NX の座標での幅と高さ（g や y の下がフォントの下の端より下に出る分は、高さに数えない）
     pub w: f32,
     pub h: f32,
 }
@@ -128,8 +130,8 @@ impl Text {
             x,
             y,
             Opt {
-                sx: self.w / self.tex.w * sx,
-                sy: self.h / self.tex.h,
+                sx: self.scale * sx,
+                sy: self.scale,
                 alpha,
                 ..Default::default()
             },
@@ -210,7 +212,7 @@ pub struct Texts {
     /// 今の窓での NX の 1 ピクセルあたりの画面のピクセル数
     raster: f32,
     /// 別のスレッドで画像にする（フォントが無ければ無い）
-    jobs: Option<Jobs<Job, Option<egui::ColorImage>>>,
+    jobs: Option<Jobs<Job, Option<Picture>>>,
 }
 
 impl Texts {
@@ -231,12 +233,13 @@ impl Texts {
         }
     }
 
-    fn to_text(&self, img: egui::ColorImage, raster: f32) -> Text {
-        let (w, h) = (img.size[0] as f32 / raster, img.size[1] as f32 / raster);
+    fn to_text(&self, p: Picture, raster: f32) -> Text {
+        let [w, h] = p.image.size;
         Text {
-            tex: Tex::new(&self.ctx, "text", img),
-            w,
-            h,
+            tex: Tex::new(&self.ctx, "text", p.image),
+            scale: 1.0 / raster,
+            w: w as f32 / raster,
+            h: (h - p.below) as f32 / raster,
         }
     }
 
@@ -383,11 +386,20 @@ fn wrap_with(text: &str, max_w: f32, advance: impl Fn(char) -> f32) -> Vec<Strin
     lines
 }
 
-/// 文字の形（0〜1 の濃さ）を並べる。`ascent` の位置に基準線
-fn coverage(font: &FontArc, text: &str, px: f32) -> (Vec<f32>, usize, usize) {
+/// 文字の形（0〜1 の濃さ）と大きさ
+struct Coverage {
+    cov: Vec<f32>,
+    w: usize,
+    h: usize,
+    /// `h` のうち、フォントの下の端より下の高さ。g や y の下がそこまで出るフォント（IPA P ゴシックなど）で 0 でなくなる
+    below: usize,
+}
+
+/// 文字の形を並べる。`ascent` の位置に基準線
+fn coverage(font: &FontArc, text: &str, px: f32) -> Coverage {
     let sf = font.as_scaled(PxScale::from(px));
     let ascent = sf.ascent();
-    let h = (ascent - sf.descent()).ceil().max(1.0) as usize;
+    let line = (ascent - sf.descent()).ceil().max(1.0) as usize;
     let mut glyphs = Vec::new();
     let mut x = 0.0f32;
     let mut prev = None;
@@ -404,11 +416,18 @@ fn coverage(font: &FontArc, text: &str, px: f32) -> (Vec<f32>, usize, usize) {
         prev = Some(id);
     }
     let w = x.ceil().max(1.0) as usize + 1;
+    let outlines: Vec<_> = glyphs
+        .into_iter()
+        .filter_map(|g| font.outline_glyph(g))
+        .collect();
+    let bottom = outlines
+        .iter()
+        .map(|o| o.px_bounds().max.y.ceil() as usize)
+        .max()
+        .unwrap_or(0);
+    let h = line.max(bottom);
     let mut cov = vec![0.0f32; w * h];
-    for g in glyphs {
-        let Some(o) = font.outline_glyph(g) else {
-            continue;
-        };
+    for o in outlines {
         let b = o.px_bounds();
         o.draw(|gx, gy, c| {
             let px = b.min.x as i64 + i64::from(gx);
@@ -419,7 +438,12 @@ fn coverage(font: &FontArc, text: &str, px: f32) -> (Vec<f32>, usize, usize) {
             }
         });
     }
-    (cov, w, h)
+    Coverage {
+        cov,
+        w,
+        h,
+        below: h - line,
+    }
 }
 
 /// 楕円（横の半径 `rx`、縦の半径 `ry`）の、縦に `dy` 離れた行での横の半径
@@ -488,10 +512,22 @@ fn over(dst: [f32; 4], c: Color32, a: f32) -> [f32; 4] {
     ]
 }
 
+/// 画像にした文字
+struct Picture {
+    image: egui::ColorImage,
+    /// 画像の高さのうち、文字の高さに数えない下の分（[`Coverage::below`]）
+    below: usize,
+}
+
 /// 文字を画像にする。大きさは `raster` 倍（画面の細かさ）
-fn render(font: &FontArc, text: &str, s: &Style, raster: f32) -> Option<egui::ColorImage> {
+fn render(font: &FontArc, text: &str, s: &Style, raster: f32) -> Option<Picture> {
     let px = s.px * raster;
-    let (mut cov, w0, h0) = coverage(font, text, px);
+    let Coverage {
+        mut cov,
+        w: w0,
+        h: h0,
+        below,
+    } = coverage(font, text, px);
     // 縁取りと影の分だけ周りを空ける
     let edge = s.edge.map_or(0.0, |(_, e)| e * raster).ceil() as usize;
     let shadow = s.shadow.map_or(0.0, |(_, o)| o * raster).round() as usize;
@@ -552,7 +588,7 @@ fn render(font: &FontArc, text: &str, s: &Style, raster: f32) -> Option<egui::Co
         if a > 0.0 {
             let color = match s.gradient {
                 Some(bottom) => {
-                    let t = (i / w) as f32 / (h.max(2) - 1) as f32;
+                    let t = ((i / w) as f32 / ((h - below).max(2) - 1) as f32).min(1.0);
                     s.color.lerp_to_gamma(bottom, t)
                 }
                 None => s.color,
@@ -567,7 +603,10 @@ fn render(font: &FontArc, text: &str, s: &Style, raster: f32) -> Option<egui::Co
             Color32::from_rgba_premultiplied(f(p[0]), f(p[1]), f(p[2]), f(p[3]))
         })
         .collect();
-    Some(egui::ColorImage::new([w, h], pixels))
+    Some(Picture {
+        image: egui::ColorImage::new([w, h], pixels),
+        below,
+    })
 }
 
 #[cfg(test)]
@@ -580,6 +619,27 @@ mod tests {
         assert_eq!(p, [0.5, 0.0, 0.0, 0.5]);
         let p = over(p, Color32::WHITE, 1.0);
         assert_eq!(p, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    /// g や y の下がフォントの下の端より下に出ても切らない。行の高さ（並べるのに使う）は変えない
+    #[test]
+    fn descenders_are_not_cut() {
+        // フォントの無い環境（CI の Windows など、候補のフォントがどれも無いとき）では確かめない
+        let Some(font) = load_font() else { return };
+        let (tall, flat) = (coverage(&font, "gyjpq", 40.0), coverage(&font, "HE", 40.0));
+        assert_eq!(tall.h - tall.below, flat.h - flat.below);
+        let sf = font.as_scaled(PxScale::from(40.0));
+        let lowest = "gyjpq"
+            .chars()
+            .filter_map(|ch| {
+                let g = sf
+                    .glyph_id(ch)
+                    .with_scale_and_position(sf.scale(), point(0.0, sf.ascent()));
+                font.outline_glyph(g)
+            })
+            .map(|o| o.px_bounds().max.y)
+            .fold(0.0, f32::max);
+        assert!(tall.h as f32 >= lowest, "{} < {lowest}", tall.h);
     }
 
     #[test]

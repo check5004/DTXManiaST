@@ -52,5 +52,5 @@ text{font-family:'Segoe UI','Inter','Helvetica Neue',Arial,'Hiragino Sans','Yu G
 <rect class="tk" style="animation-delay:-0.116s" x="494.7" y="104" width="3" height="32" fill="#5CE1E6"/>
 <g class="av"><path d="M472 86 h16 l-8 11 z" fill="#fff"/></g>
 <text x="480" y="170" font-size="14" fill="#E8EEF7" font-weight="700" text-anchor="middle">▼ average of the last 20 hits: -3 ms (early)</text>
-<text x="480" y="194" font-size="12" fill="#9AA8BC" font-weight="400" text-anchor="middle">Bands = judgement windows (PERFECT / GREAT / GOOD / POOR). Shown under the score, never over the lanes.</text>
+<text x="480" y="194" font-size="12" fill="#9AA8BC" font-weight="400" text-anchor="middle">Bands = judgement windows (PERFECT / GREAT / GOOD / OK). Shown under the score, never over the lanes.</text>
 </svg>

@@ -16,16 +16,7 @@ use crate::game::{Outcome, Play, WeakMap};
 use crate::gfx::{Canvas, Gfx};
 use crate::history::{OvercomeCheck, TENDENCY_MIN_HITS, TENDENCY_SESSIONS};
 use crate::inputs::lane_label;
-
-fn judgement_label(j: Judgement) -> (&'static str, Color32) {
-    match j {
-        Judgement::Perfect => ("PERFECT", Color32::from_rgb(0xFF, 0xE0, 0x60)),
-        Judgement::Great => ("GREAT", Color32::from_rgb(0x70, 0xE0, 0x90)),
-        Judgement::Good => ("GOOD", Color32::from_rgb(0x70, 0xB0, 0xF0)),
-        Judgement::Poor => ("POOR", Color32::from_rgb(0xB0, 0xB0, 0xB0)),
-        Judgement::Miss => ("MISS", Color32::from_rgb(0xF0, 0x60, 0x60)),
-    }
-}
+use crate::lag_view::{judgement_color, judgement_name};
 
 /// 選曲の画面で押されたもの
 #[derive(Debug, Clone, PartialEq)]
@@ -54,10 +45,65 @@ pub enum ResultAction {
     Review(crate::choke_review::Input),
 }
 
-pub fn draw_result(ui: &mut egui::Ui, g: &mut Gfx, o: &Outcome) -> Vec<ResultAction> {
+/// 結果の 2 ページ目の縦の位置。キーとパッドで動かす分をここにため、描くときに egui のスクロールに渡す
+/// （マウスのホイールは egui が動かす）
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PageScroll {
+    /// 1 度は描いた（まだなら一番上から始める）
+    drawn: bool,
+    /// まだ動かしていない分（見えている高さに対する割合。下が正）
+    pending: f32,
+    /// 前に描いたときの位置と、一番下の位置（egui の点）
+    at: f32,
+    end: f32,
+}
+
+impl PageScroll {
+    /// 見えている高さの `share` 倍だけ動かす（下が正）。もうその端にいれば動かさず false
+    pub fn push(&mut self, share: f32) -> bool {
+        // 端まで 1 点も無いのは、端にいるのと同じ
+        let room = if share < 0.0 {
+            self.at
+        } else {
+            self.end - self.at
+        };
+        if room < 1.0 {
+            return false;
+        }
+        self.pending += share;
+        true
+    }
+
+    /// 一番上にいる
+    pub fn at_top(&self) -> bool {
+        self.at < 1.0
+    }
+
+    /// 全部が見えていて、動かすところが無い
+    pub fn fits(&self) -> bool {
+        self.end < 1.0
+    }
+}
+
+/// 結果の 2 ページ目（分析）。`scroll` はキーとパッドで動かす縦の位置
+pub fn draw_result(
+    ui: &mut egui::Ui,
+    g: &mut Gfx,
+    o: &Outcome,
+    scroll: &mut PageScroll,
+) -> Vec<ResultAction> {
     let mut actions = Vec::new();
     result_page(ui, g, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        let mut area = egui::ScrollArea::vertical();
+        if !scroll.drawn {
+            // 前の結果で下まで動かしていても、新しい結果は一番上から
+            area = area.vertical_scroll_offset(0.0);
+        }
+        let push = std::mem::take(&mut scroll.pending) * ui.available_height();
+        let out = area.show(ui, |ui| {
+            if push != 0.0 {
+                ui.scroll_with_delta(Vec2::new(0.0, -push));
+            }
             ui.vertical_centered(|ui| {
                 ui.add_space(8.0);
                 ui.heading(RichText::new(&o.title).size(28.0));
@@ -79,7 +125,7 @@ pub fn draw_result(ui: &mut egui::Ui, g: &mut Gfx, o: &Outcome) -> Vec<ResultAct
                     (Judgement::Poor, t.poor),
                     (Judgement::Miss, t.miss),
                 ] {
-                    let (name, color) = judgement_label(j);
+                    let (name, color) = (judgement_name(j), judgement_color(j));
                     ui.label(
                         RichText::new(format!("{name:<8} {n:>5}"))
                             .monospace()
@@ -172,6 +218,9 @@ pub fn draw_result(ui: &mut egui::Ui, g: &mut Gfx, o: &Outcome) -> Vec<ResultAct
                 ui.add_space(24.0);
             });
         });
+        scroll.drawn = true;
+        scroll.at = out.state.clamped_offset().y;
+        scroll.end = (out.content_size.y - out.inner_rect.height()).max(0.0);
     });
     actions
 }
@@ -344,8 +393,8 @@ fn draw_picked_chokes(ui: &mut egui::Ui, p: &crate::choke_pick::PickedChokes) ->
 fn draw_overcome(ui: &mut egui::Ui, checks: &[OvercomeCheck]) {
     for c in checks {
         let change = match (c.before, c.now) {
-            (Some(b), Some(n)) => tf!("weakness {b:.2} → {n:.2}", "苦手度 {b:.2} → {n:.2}"),
-            (None, Some(n)) => tf!("weakness {n:.2}", "苦手度 {n:.2}"),
+            (Some(b), Some(n)) => tf!("weakness {} → {}", "苦手度 {} → {}", percent(b), percent(n)),
+            (None, Some(n)) => tf!("weakness {}", "苦手度 {}", percent(n)),
             _ => String::new(),
         };
         if c.overcome {
@@ -361,11 +410,11 @@ fn draw_overcome(ui: &mut egui::Ui, checks: &[OvercomeCheck]) {
             );
         } else {
             ui.label(tf!(
-                "{} was cleared in practice at {}%, but still slipped this time (score {:.2}; {change})",
-                "{} は {}% でクリアした区間ですが、今回はまだミスが出ました（今回の苦手度 {:.2}、{change}）",
+                "{} was cleared in practice at {}%, but still slipped this time (this play {}; {change})",
+                "{} は {}% でクリアした区間ですが、今回はまだミスが出ました（今回の苦手度 {}、{change}）",
                 section_text(c.section),
                 c.speed,
-                c.this_play
+                percent(c.this_play)
             ));
         }
     }
@@ -498,11 +547,16 @@ fn section_text(s: Section) -> String {
 fn phrase_text(p: &WeakPhrase) -> String {
     let (n, notes) = (p.notes, count(p.notes, "note", "notes", ""));
     tf!(
-        "{}   weakness {:.2} ({notes})",
-        "{}　苦手度 {:.2}（音符 {n}）",
+        "{}   weakness {} ({notes})",
+        "{}　苦手度 {}（音符 {n}）",
         section_text(Section::new(p.first, p.last)),
-        p.weakness
+        percent(p.weakness)
     )
+}
+
+/// 苦手度（0〜1）を、1 ページ目や練習メニューと同じ % で書く
+fn percent(weakness: f64) -> String {
+    format!("{:.0}%", weakness * 100.0)
 }
 
 /// 苦手度をどの記録から出したか
@@ -870,7 +924,11 @@ fn measure_band(
     if let Some(pos) = response.hover_pos() {
         let m = measure_at(pos.x);
         let text = match weakness[m] {
-            Some(v) => tf!("Measure {m}: weakness {v:.2}", "小節 {m}: 苦手度 {v:.2}"),
+            Some(v) => tf!(
+                "Measure {m}: weakness {}",
+                "小節 {m}: 苦手度 {}",
+                percent(v)
+            ),
             None => tf!("Measure {m}: no records", "小節 {m}: 記録なし"),
         };
         response.on_hover_text_at_pointer(text);
@@ -940,6 +998,29 @@ pub fn weakness_color(v: Option<f64>) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn result_page_stops_at_the_ends() {
+        // 200 点のうち 100 点が見えている
+        let mut s = PageScroll {
+            drawn: true,
+            pending: 0.0,
+            at: 0.0,
+            end: 100.0,
+        };
+        assert!(!s.fits());
+        // 一番上では上に動かず、下には動く
+        assert!(!s.push(-0.5));
+        assert!(s.push(0.5));
+        assert_eq!(s.pending, 0.5);
+        // 一番下では下に動かない
+        s.at = 100.0;
+        assert!(!s.push(0.5));
+        assert!(s.push(-0.5));
+        // 全部見えていれば、どちらにも動かない
+        let mut s = PageScroll::default();
+        assert!(s.fits() && !s.push(0.5) && !s.push(-0.5));
+    }
 
     #[test]
     fn weakness_colors() {
