@@ -9,6 +9,9 @@
 //! v2 は 1 フレームに 10 ピクセルまでしか動かない（1 秒に 7 本ほど）ので、それより速く送ると送りを捨てる。
 //! ここでは送った分だけ速く動くばねにして、速く送っても位置が飛ばず、送りも捨てないようにしている。
 //! 曲名の文字とジャケットは別のスレッドで作り、見えている帯と向かう先の帯から先に用意する。
+//!
+//! v2 は一覧の端と端をつなげて、画面が埋まるまで同じ帯をくり返し描く。ここでは帯を 1 回ずつだけ並べ、
+//! 端から先へ送ると反対の端へ飛ぶ（曲が少ないと同じ曲がいくつも並び、どこが端かも分からないため）。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -297,6 +300,13 @@ impl SelectView {
         let before = self.target;
         self.target = (self.target - delta as f32 * SPACING).clamp(-limit, limit);
         self.target != before
+    }
+
+    /// 一度に何本も送るとき（PageDown やホイール）の本数。一覧の端では止まり、端からもう一度送ったときだけ
+    /// 反対の端へ飛ぶ。1 本ずつならいつも飛ぶ
+    pub fn within_ends(&self, delta: isize, songs: &SongList) -> isize {
+        let ahead = (-self.target / SPACING).round() as isize;
+        stop_at_ends(delta, songs.cursor as isize + ahead, songs.len() as isize)
     }
 
     /// 今選んでいる帯から `delta` 本先の帯へ動かす（帯を押したとき。送ってあった分は取り消す）
@@ -643,6 +653,7 @@ impl SelectView {
             self.draw_empty(c, g, songs);
             return;
         }
+        // 端の先は、飛んだ先の帯（用意だけして、描かない）
         let row_of = |view: &mut Self, k: i64| {
             let i = (songs.cursor as i64 + k).rem_euclid(n as i64) as usize;
             songs.entry(i).map(|e| view.row(songs, e))
@@ -661,6 +672,9 @@ impl SelectView {
         }
         // 下の帯から描く（上の帯が手前）
         for k in (-ROWS_AROUND..=ROWS_AROUND).rev() {
+            if !songs.has_row(k as isize) {
+                continue;
+            }
             let rel = k as f32 * SPACING + self.scroll;
             let y = LIST_Y + rel;
             if y > 720.0 || y + SPACING < 0.0 {
@@ -1007,6 +1021,19 @@ fn thumbnail(g: &mut Gfx, p: &Preimage, request: bool) -> Option<Tex> {
     }
 }
 
+/// `n` 行の一覧の `at` 行目から `delta` 本送るときに、端で止める（[`SelectView::within_ends`]）
+fn stop_at_ends(delta: isize, at: isize, n: isize) -> isize {
+    if n == 0 || delta.abs() <= 1 {
+        return delta;
+    }
+    let at = at.rem_euclid(n);
+    if delta > 0 {
+        delta.min(n - 1 - at).max(1)
+    } else {
+        delta.max(-at).min(-1)
+    }
+}
+
 /// 臨界減衰のばねで `x`（速さ `v`）を `target` へ寄せる。行き過ぎず、速さが途切れないので、
 /// 続けて送っても動きがなめらか。式で解くので、フレームの長さによらず同じ動きになる
 fn spring(x: &mut f32, v: &mut f32, target: f32, dt: f32) {
@@ -1308,6 +1335,23 @@ mod tests {
         // 押した帯へは、送ってあった分を取り消して動く
         v.push_to(-2);
         assert_eq!(v.target, 2.0 * SPACING);
+    }
+
+    #[test]
+    fn pages_stop_at_the_ends_before_wrapping() {
+        // 5 行の一覧で 10 本送る
+        assert_eq!(stop_at_ends(10, 1, 5), 3);
+        assert_eq!(stop_at_ends(-10, 3, 5), -3);
+        // 端からもう一度送ると、反対の端へ
+        assert_eq!(stop_at_ends(10, 4, 5), 1);
+        assert_eq!(stop_at_ends(-10, 0, 5), -1);
+        // 1 本ずつは、端でもそのまま
+        assert_eq!(stop_at_ends(1, 4, 5), 1);
+        assert_eq!(stop_at_ends(-1, 0, 5), -1);
+        // 端に届かなければ、送った分だけ。送ってある途中なら、向かっている行から数える
+        assert_eq!(stop_at_ends(10, 30, 100), 10);
+        assert_eq!(stop_at_ends(3, 5, 5), 3);
+        assert_eq!(stop_at_ends(3, 0, 0), 3);
     }
 
     #[test]

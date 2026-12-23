@@ -2526,6 +2526,7 @@ impl App {
         if self.songs.len() == 0 {
             return;
         }
+        let delta = self.view.within_ends(delta, &self.songs);
         if self.view.push(delta) {
             self.sfx.play(Se::Move);
         }
@@ -5802,7 +5803,8 @@ impl App {
                     self.select_action(ui::SelectAction::Enter);
                 }
             }
-            Some(d) if self.songs.len() > 0 => {
+            // 端の先の空いた所を押しても動かない
+            Some(d) if self.songs.has_row(d) => {
                 self.view.push_to(d);
                 self.sfx.play(Se::Move);
             }
