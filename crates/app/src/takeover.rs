@@ -1297,8 +1297,8 @@ fn rejected_extras(p: &mut Plan, ini: &Ini, scope: Scope, format: Format) {
             name: t("Audio Output (ASIO, WASAPI)", "音の出し方（ASIO・WASAPI）").to_owned(),
             reason: t("Works differently here", "仕組みが違う").to_owned(),
             detail: t(
-                "This app plays sound in its own way, so the audio device settings aren't imported.",
-                "このアプリは音の出し方の仕組みが違うので、音の機器の設定は引き継ぎません。",
+                "This app plays sound in its own way, so the audio device settings aren't imported. Choose them under Sound → Output.",
+                "このアプリは音の出し方の仕組みが違うので、音の機器の設定は引き継ぎません。設定の「音」の「出力」で選んでください。",
             )
             .to_owned(),
         });

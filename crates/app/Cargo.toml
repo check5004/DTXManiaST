@@ -53,6 +53,14 @@ webbrowser = "1"
 # 開発者メニューで、issue の下書きをクリップボードに入れる（egui-winit も使っている）
 arboard = { version = "3", default-features = false }
 
+# Windows の低遅延（WASAPI の排他モード）の出力と、鳴らすスレッドの優先度（MMCSS）。
+# cpal の realtime は、標準（共有モード）の出力のスレッドも同じ優先度にする
+[target.'cfg(windows)'.dependencies]
+cpal = { version = "0.18", features = ["realtime"] }
+wasapi = "0.28"
+windows = { version = "0.62", features = ["Win32_Media_Audio"] }
+audio_thread_priority = { version = "0.35", default-features = false }
+
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # 遊んでいる間は画面を消さないよう OS に頼む（awake.rs）。Linux は D-Bus の部品が大きいので使わない
 keepawake = "0.6"

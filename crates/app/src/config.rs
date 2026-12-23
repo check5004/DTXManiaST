@@ -143,9 +143,20 @@ pub struct Config {
     /// ドラムの音のバランスの全曲のつまみ（パートの名前 → %。[`crate::drum_mix::Part::key`]）。100 のパートは書かない
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub drum_mix: BTreeMap<String, u8>,
+    /// 音を出す機器（`None` なら OS の既定の機器で、既定が変わったらついていく）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_device: Option<AudioDevicePick>,
     /// 設定の表（[`crate::settings`]）の項目の値（config.toml の `[settings]`）。書いていないものは既定
     #[serde(skip_serializing_if = "Values::is_empty")]
     pub settings: Values,
+}
+
+/// 選んだ音を出す機器（config.toml の `[audio_device]`）。ID で探し、名前は外れているときに見せる
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioDevicePick {
+    /// [`crate::output::DeviceInfo::id`]
+    pub id: String,
+    pub name: String,
 }
 
 /// パッドの割り当て 1 つ（ノート番号 → レーン）
@@ -254,6 +265,7 @@ impl Default for Config {
             language: String::new(),
             monitor: None,
             window: None,
+            audio_device: None,
             import_offered: false,
             developer: false,
             drum_mix: BTreeMap::new(),
