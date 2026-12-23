@@ -154,6 +154,10 @@ pub struct Config {
     /// 音を出す機器（`None` なら OS の既定の機器で、既定が変わったらついていく）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_device: Option<AudioDevicePick>,
+    /// 遅れを合わせる画面で補正を決めた時刻（UNIX 秒）。補正のおすすめは、これより後のプレイだけから出す
+    /// （前の機材で遊んだ記録から、決めたばかりの補正を戻すようすすめないように）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibrated_at: Option<i64>,
     /// 設定の表（[`crate::settings`]）の項目の値（config.toml の `[settings]`）。書いていないものは既定
     #[serde(skip_serializing_if = "Values::is_empty")]
     pub settings: Values,
@@ -279,6 +283,7 @@ impl Default for Config {
             import_offered: false,
             developer: false,
             drum_mix: BTreeMap::new(),
+            calibrated_at: None,
             settings: Values::default(),
         }
     }

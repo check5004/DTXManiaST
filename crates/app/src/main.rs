@@ -98,6 +98,7 @@ mod song_adder;
 mod songs;
 mod sound_kinds;
 mod stretch;
+mod sync_view;
 mod takeover;
 mod tempo_hud;
 mod text;
@@ -476,6 +477,8 @@ enum Screen {
     Records(Box<RecordsView>),
     /// 開発者メニュー。`true` なら設定へ戻ったあと、出たら選曲へ
     Dev(Box<dev_view::DevView>, bool),
+    /// 遅れを合わせる画面。`true` なら設定へ戻ったあと、出たら選曲へ
+    Sync(Box<sync_view::SyncView>, bool),
 }
 
 /// パッドでは 2 回叩いて確かめてから動く操作（`pad_guard`）。キーボードの近道はすぐ動く
@@ -812,6 +815,10 @@ enum AfterClose {
     Dev(bool),
     /// 開発者メニューから設定の「アプリ」へ戻る
     DevBack(bool),
+    /// 遅れを合わせる画面へ。`true` なら設定を選曲から開いていた
+    Sync(bool),
+    /// 遅れを合わせる画面から設定の「タイミング」へ戻る。`Some` なら、その補正にする
+    SyncBack(bool, Option<engine::tap::Offsets>),
 }
 
 /// Discord に出すことを調べる間（変わっていなければ送らない）
@@ -1556,6 +1563,8 @@ impl App {
                     **v = view;
                 }
             }
+            AfterClose::Sync(from_select) => self.open_sync(from_select),
+            AfterClose::SyncBack(from_select, offsets) => self.leave_sync(from_select, offsets),
             AfterClose::Drills => self.open_drills(),
             AfterClose::TodayMenu => self.open_drills_at(true),
             AfterClose::Drill(run) => {
@@ -1575,6 +1584,85 @@ impl App {
         let view = dev_view::DevView::new(self.dev_environment(), ports, Config::dir());
         self.screen = Screen::Dev(Box::new(view), from_select);
         self.shutter.open(CONFIG_OPEN_DELAY);
+    }
+
+    /// 遅れを合わせる画面を開く
+    fn open_sync(&mut self, from_select: bool) {
+        self.sfx.stop_title();
+        self.sfx.preview(None);
+        let now = engine::tap::Offsets {
+            input: self.config.input_offset_ms.round() as i64,
+            visual: self.config.visual_offset_ms.round() as i64,
+        };
+        let silent = self.config.master_volume() == 0
+            || self.config.settings.number(settings::METRONOME_VOLUME) == 0;
+        match sync_view::SyncView::open(now, silent) {
+            Ok(view) => {
+                self.screen = Screen::Sync(Box::new(view), from_select);
+                self.shutter.open(CONFIG_OPEN_DELAY);
+            }
+            Err(e) => {
+                log::error!("calibration: {e:#}");
+                self.leave_sync(from_select, None);
+                self.config_toast(tf!(
+                    "Could not play sound: {e:#}",
+                    "音を鳴らせませんでした: {e:#}"
+                ));
+            }
+        }
+    }
+
+    /// 遅れを合わせる画面から、設定の「タイミング」の一番上へ戻る。`offsets` があれば、その補正にする
+    fn leave_sync(&mut self, from_select: bool, offsets: Option<engine::tap::Offsets>) {
+        // 測っていた音を止めてから
+        self.open_config(from_select);
+        if let Screen::Config(v, _) = &mut self.screen {
+            **v = ConfigView::starting_at(
+                config_view::Cat::Timing,
+                0,
+                config_view::Page::Cat(config_view::Cat::Timing),
+            );
+            v.back_to_category(0);
+        }
+        let Some(o) = offsets else {
+            return;
+        };
+        let (input, visual) = (o.input as f64, o.visual as f64);
+        let same = self.config.input_offset_ms == input && self.config.visual_offset_ms == visual;
+        self.config.visual_offset_ms = visual;
+        self.config.calibrated_at = Some(history::unix_now());
+        self.config.save();
+        let song = self.timing.as_ref().map_or(0.0, |t| t.offset_ms);
+        self.set_offsets(input, song);
+        if !same {
+            self.config_toast(tf!(
+                "Input Offset {:+} ms, Visual Offset {:+} ms",
+                "入力の補正を {:+} ms、表示の補正を {:+} ms にしました",
+                o.input,
+                o.visual
+            ));
+        }
+    }
+
+    /// 遅れを合わせる画面の操作（シャッターが開ききるまでは受け付けない）
+    fn sync_input(&mut self, input: sync_view::Input) {
+        if self.shutter.animating() {
+            return;
+        }
+        let Screen::Sync(view, from_select) = &mut self.screen else {
+            return;
+        };
+        let from_select = *from_select;
+        let r = view.input(input);
+        if let Some(se) = r.se {
+            self.sfx.play(se);
+        }
+        let offsets = match r.done {
+            Some(sync_view::Done::Set(o)) => Some(o),
+            Some(sync_view::Done::Leave) => None,
+            None => return,
+        };
+        self.close_then(AfterClose::SyncBack(from_select, offsets), Duration::ZERO);
     }
 
     /// 開発者メニューの報告に付ける環境の情報
@@ -2769,9 +2857,11 @@ impl App {
             outcome.tendencies = self.history.tendencies();
             // 今回のプレイも入れて、補正のおすすめを出す
             let charts = self.songs.song_charts(&outcome.path);
-            let advice =
-                self.history
-                    .lag_advice(&charts, self.config.input_offset_ms, p.song_offset_ms);
+            let advice = self.history.lag_advice(
+                &charts,
+                (self.config.input_offset_ms, p.song_offset_ms),
+                self.config.calibrated_at,
+            );
             outcome.lag = Some(LagResult {
                 charts,
                 advice,
@@ -3080,6 +3170,12 @@ impl App {
             self.config_response(r);
         }
         if let Screen::Dev(view, _) = &mut self.screen
+            && let Some(se) = view.tick()
+        {
+            self.sfx.play(se);
+        }
+        if let Screen::Sync(view, _) = &mut self.screen
+            && !closing
             && let Some(se) = view.tick()
         {
             self.sfx.play(se);
@@ -3825,9 +3921,11 @@ impl App {
             ),
             None => (Vec::new(), 0.0, None),
         };
-        let advice = self
-            .history
-            .lag_advice(&charts, self.config.input_offset_ms, offset_ms);
+        let advice = self.history.lag_advice(
+            &charts,
+            (self.config.input_offset_ms, offset_ms),
+            self.config.calibrated_at,
+        );
         self.timing = Some(SongTiming {
             charts,
             offset_ms,
@@ -3840,9 +3938,11 @@ impl App {
     /// 補正を変えたので、おすすめを出し直す
     fn refresh_timing(&mut self) {
         if let Some(t) = &mut self.timing {
-            t.advice = self
-                .history
-                .lag_advice(&t.charts, self.config.input_offset_ms, t.offset_ms);
+            t.advice = self.history.lag_advice(
+                &t.charts,
+                (self.config.input_offset_ms, t.offset_ms),
+                self.config.calibrated_at,
+            );
         }
     }
 
@@ -4433,6 +4533,10 @@ impl App {
                     ));
                 }
             }
+            ItemId::Sync => {
+                let from_select = matches!(self.screen, Screen::Config(_, true));
+                self.close_then(AfterClose::Sync(from_select), Duration::ZERO);
+            }
             ItemId::DevMenu => {
                 let from_select = matches!(self.screen, Screen::Config(_, true));
                 self.close_then(AfterClose::Dev(from_select), Duration::ZERO);
@@ -4739,6 +4843,22 @@ impl App {
                     _ => return,
                 };
                 self.dev_input(input);
+            }
+            Screen::Sync(view, _) => {
+                // 測っているあいだは、Space とパッドに割り当てたキーで叩ける
+                if view.tapping() && (code == KeyCode::Space || lane.is_some()) {
+                    view.hit(at);
+                    return;
+                }
+                let input = match code {
+                    KeyCode::ArrowUp => sync_view::Input::Up,
+                    KeyCode::ArrowDown => sync_view::Input::Down,
+                    // Space は叩くキーなので、測り終えたあと叩き続けても決めない
+                    KeyCode::Enter | KeyCode::NumpadEnter => sync_view::Input::Decide,
+                    KeyCode::Escape | KeyCode::Backspace => sync_view::Input::Cancel,
+                    _ => return,
+                };
+                self.sync_input(input);
             }
             // 拾ったチョークを確かめる画面
             Screen::Result(_, view) if view.review.is_some() => {
@@ -5092,7 +5212,9 @@ impl App {
             quick: self.quick.is_some()
                 || matches!(&self.screen, Screen::Loading(l) if l.board_open())
                 // 拾ったチョークを確かめる画面も、開け閉めで少し止める（開いた FT の続きでずらさない）
-                || matches!(&self.screen, Screen::Result(_, v) if v.review.is_some()),
+                || matches!(&self.screen, Screen::Result(_, v) if v.review.is_some())
+                // 遅れを測り終えて結果を出した直後も（叩いた続きで選ばないように）
+                || matches!(&self.screen, Screen::Sync(v, _) if !v.tapping()),
             confirm: self.confirm.is_some(),
             result: matches!(self.screen, Screen::Result(..)),
             check: self.checking(),
@@ -5394,6 +5516,16 @@ impl App {
             self.loading_pad(lane, at_us);
             return;
         }
+        // 遅れを合わせる画面で測っているあいだは、叩いた時刻をそのまま渡す（LC だけは「やめる」）
+        if let Screen::Sync(view, _) = &mut self.screen
+            && view.tapping()
+            && lane != DrumLane::LC
+        {
+            if !matches!(lane, DrumLane::BD | DrumLane::LP | DrumLane::LBD) {
+                view.hit(at_us);
+            }
+            return;
+        }
         // 場面が変わった直後と、そのあと叩き続けているあいだは何もしない（前の画面で叩いた続きが効かないように）
         if !self.gate.pad(Instant::now()) {
             return;
@@ -5487,6 +5619,17 @@ impl App {
                     _ => return,
                 };
                 self.dev_input(input);
+            }
+            // 画面の下の帯に出す役目。測っているあいだの打撃は、ここまで来ない
+            Screen::Sync(..) => {
+                let input = match lane {
+                    DrumLane::HT => sync_view::Input::Up,
+                    DrumLane::LT => sync_view::Input::Down,
+                    DrumLane::CY | DrumLane::RD => sync_view::Input::Decide,
+                    DrumLane::LC => sync_view::Input::Cancel,
+                    _ => return,
+                };
+                self.sync_input(input);
             }
             Screen::Select => {
                 // ランキングはキーボードとマウスだけ。パッドを叩いたら板から出て、いつもの選曲の操作にする
@@ -6344,7 +6487,8 @@ impl App {
                 Corner::BottomRight(1264.0, 717.0)
             }
             Screen::Title | Screen::End(_) => Corner::BottomRight(1264.0, 704.0),
-            Screen::Loading(_) | Screen::Play(..) | Screen::Replay(_) => return,
+            // 遅れを測っているあいだは、叩くのに集中できるよう出さない
+            Screen::Loading(_) | Screen::Play(..) | Screen::Replay(_) | Screen::Sync(..) => return,
         };
         drop_view::adding_chip(c, &mut self.gfx, &w, corner);
     }
@@ -6422,6 +6566,13 @@ impl App {
                 view.draw(&c, &mut self.gfx);
             }
             Screen::Dev(view, _) => {
+                let ctx = ui.ctx().clone();
+                let painter = ctx.layer_painter(egui::LayerId::background());
+                let c = Canvas::new(&painter, ctx.content_rect());
+                self.gfx.begin(&c, ctx.pixels_per_point());
+                view.draw(&c, &mut self.gfx);
+            }
+            Screen::Sync(view, _) => {
                 let ctx = ui.ctx().clone();
                 let painter = ctx.layer_painter(egui::LayerId::background());
                 let c = Canvas::new(&painter, ctx.content_rect());

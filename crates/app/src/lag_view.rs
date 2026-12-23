@@ -396,8 +396,8 @@ fn next(a: &Advice) -> Next {
     }
 }
 
-/// 今回のずれの向き（見出しの大きさの言い方）
-fn lean_title(l: Lean) -> String {
+/// ずれの向き（見出しの大きさの言い方）
+pub fn lean_title(l: Lean) -> String {
     match l {
         Lean::OnTime => t("On Time", "ちょうど").to_owned(),
         Lean::Early(ms) => tf!("{ms} ms Early", "{ms} ms 早め"),

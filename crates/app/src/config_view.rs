@@ -314,6 +314,8 @@ pub enum ItemId {
     Version,
     /// 開発者メニューを開く（開発者モードのときだけ）
     DevMenu,
+    /// 音と光に合わせて叩いて、入力の補正と表示の補正を測る画面を開く
+    Sync,
     /// 開発者モードを OFF にする
     DevOff,
     /// 簡易設定から、選んでいる曲の区間練習へ
@@ -731,7 +733,7 @@ fn value_row(s: Setting, c: &Config) -> Row {
             (-(OFFSET_RANGE as i64), OFFSET_RANGE as i64, 1),
             Some(def),
             Fmt::Ms,
-            t("Adjusts hit timing for every song. Raise it if you're always late, lower it if you're always early (- and = during play).", "すべての曲の、叩いた時刻の補正です。ずれがいつも遅めなら大きく、早めなら小さくします（演奏中は - と = キー）。")
+            t("Adjusts hit timing for every song. Raise it if you're always late, lower it if you're always early (- and = during play).\nNot sure? Use Calibrate Timing in Settings > Timing.", "すべての曲の、叩いた時刻の補正です。ずれがいつも遅めなら大きく、早めなら小さくします（演奏中は - と = キー）。\n分からなければ、設定 ＞ タイミング の「遅れを合わせる」で測れます。")
                 .to_owned(),
         ),
         Setting::VisualAdjust => number(
@@ -741,7 +743,7 @@ fn value_row(s: Setting, c: &Config) -> Row {
             (-(OFFSET_RANGE as i64), OFFSET_RANGE as i64, 1),
             Some(def),
             Fmt::Ms,
-            t("Shifts where notes are drawn. Use it when notes look out of sync with the music. Judgment isn't affected.\nYou can also change it with [ and ] during play.", "譜面の表示の補正です。音と見た目がずれて見えるときに直します。判定は変わりません。\n演奏中は [ と ] キーでも変えられます。")
+            t("Shifts where notes are drawn. Use it when notes look out of sync with the music. Judgment isn't affected.\nYou can also change it with [ and ] during play.\nNot sure? Use Calibrate Timing in Settings > Timing.", "譜面の表示の補正です。音と見た目がずれて見えるときに直します。判定は変わりません。\n演奏中は [ と ] キーでも変えられます。\n分からなければ、設定 ＞ タイミング の「遅れを合わせる」で測れます。")
                 .to_owned(),
         ),
         Setting::MasterVolume => number(
@@ -2111,6 +2113,17 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
         }
         Page::Cat(Cat::Timing) => {
             let r = s.at("");
+            r.push(action(
+                ItemId::Sync,
+                t("Calibrate Timing", "遅れを合わせる"),
+                t("Hit and Measure", "叩いて測る").to_owned(),
+                t(
+                    "Hit along with a click, then with a light on the screen, 16 times each. The game works out the input and visual offsets for you. Takes about a minute.\nDo it when you first set up, and again when you change your speakers, display or drums.",
+                    "カチッという音と画面の光に合わせて 16 回ずつ叩くと、入力の補正と表示の補正のちょうどよい値が分かります（1 分ほど）。\n初めて遊ぶときと、スピーカー・モニター・電子ドラムを替えたときに。",
+                )
+                .to_owned(),
+                None,
+            ));
             r.push(value_row(Setting::InputAdjust, c));
             r.push(value_row(Setting::VisualAdjust, c));
             s.table(Group::Timing, v);
