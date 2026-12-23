@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""アプリのアイコンの元の絵（画像生成の出力、透明の地）から、assets/icon の 2 つと紹介サイトの favicon を作る（費用はかからない）。
+"""アプリのアイコンの元の絵（画像生成の出力、透明の地）から、assets/icon の 2 つと紹介サイトの 2 つを作る（費用はかからない）。
 
 使い方: python3 tools/icon/build_icon.py <元の絵.png> assets/icon
 
@@ -9,6 +9,7 @@
 - dtxmaniast.ico: 16・20・24・32・40・48・64・96・128・256 の 10 個（exe・窓・タスクバー・ショートカット・Setup.exe）。
   1024 で組み立ててから面積で平均して縮め、64 未満は 32 ビットの BMP、64 以上は PNG で入れる
 - site/favicon.png: 64×64（紹介サイトのタブのアイコン）
+- site/icon.png: 256×256（Discord のアクティビティに出す絵。Discord が紹介サイトから読む）
 - 元の絵の作り方と指示文は tools/icon/prompt.json（2026-12-01、DTXManiaNX の dtx.ico を下敷きに描き直した）
 """
 import io
@@ -69,6 +70,8 @@ icon.alpha_composite(layer)
 frames = {s: icon.resize((s, s), Image.BOX) for s in SIZES}
 frames[256].save(os.path.join(OUT, "dtxmaniast.png"), optimize=True)
 frames[64].save(os.path.join(ROOT, "site", "favicon.png"), optimize=True)
+# Discord のアクティビティに出す絵（crates/app/src/discord.rs の ICON_URL が紹介サイトから読む）
+frames[256].save(os.path.join(ROOT, "site", "icon.png"), optimize=True)
 
 blobs = []
 for s in SIZES:

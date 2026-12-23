@@ -41,8 +41,7 @@ pub fn apply(window: &Window) {
 }
 
 /// アイコンの PNG（256×256）。.ico の一番大きい絵と同じ
-#[cfg(any(not(windows), test))]
-const PNG: &[u8] = include_bytes!("../../../assets/icon/dtxmaniast.png");
+pub const PNG: &[u8] = include_bytes!("../../../assets/icon/dtxmaniast.png");
 
 #[cfg(not(windows))]
 fn png_icon() -> anyhow::Result<winit::window::Icon> {

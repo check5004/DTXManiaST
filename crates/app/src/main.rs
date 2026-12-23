@@ -31,6 +31,7 @@ mod config_view;
 mod credits;
 mod dev_report;
 mod dev_view;
+mod discord;
 mod drill;
 mod drill_hud;
 mod drill_menu;
@@ -682,6 +683,10 @@ struct App {
     model_check: Option<model_check::Check>,
     /// 設定の「バージョン」を続けて決定した回数（7 回で開発者モード）
     dev_taps: dev_report::Taps,
+    /// Discord に遊んでいる曲を出す（設定で ON のときだけ）
+    discord: discord::Discord,
+    /// 最後に Discord に出すことを調べた時刻
+    discord_at: Instant,
 }
 
 /// 窓に当てる設定
@@ -808,6 +813,9 @@ enum AfterClose {
     /// 開発者メニューから設定の「アプリ」へ戻る
     DevBack(bool),
 }
+
+/// Discord に出すことを調べる間（変わっていなければ送らない）
+const DISCORD_EVERY: Duration = Duration::from_millis(500);
 
 /// 選曲のランキングに読む記録の数
 const RANKING_LIMIT: usize = 50;
@@ -1018,6 +1026,8 @@ impl App {
             import: takeover::Import::start(),
             model_check: None,
             dev_taps: dev_report::Taps::default(),
+            discord: discord::Discord::new(),
+            discord_at: Instant::now(),
         }
     }
 
@@ -2809,8 +2819,71 @@ impl App {
         self.songs.rescan(self.config.song_dirs.clone());
     }
 
+    /// 設定で ON なら、いましていることを Discord に出す
+    fn tell_discord(&mut self) {
+        if self.discord_at.elapsed() < DISCORD_EVERY {
+            return;
+        }
+        self.discord_at = Instant::now();
+        let on = self.config.settings.flag(settings::DISCORD);
+        let activity = on.then(|| self.activity());
+        self.discord.set(activity);
+    }
+
+    /// Discord に出す、いましていること（出すのは曲名と難易度まで）
+    fn activity(&self) -> discord::Activity {
+        let line = |(title, row, level): (&str, usize, Option<f64>)| {
+            discord::song_line(title, play_view::difficulty_name(row), level)
+        };
+        let of = |play: &Play, view: &PlayView| line((&play.title, view.difficulty, play.level));
+        let playing = t("Playing", "演奏中");
+        let drills = t("Practicing drills", "基礎練習中");
+        let (details, state, end_ms) = match &self.screen {
+            Screen::Play(play, view) => {
+                if let Some(d) = &play.drill {
+                    (drill::name(d.run.drill).to_owned(), drills, None)
+                } else if play.practice.is_some() {
+                    let state = t("Practicing a section", "区間練習中");
+                    (of(play, view), state, None)
+                } else if play.paused() {
+                    (of(play, view), t("Paused", "一時停止中"), None)
+                } else {
+                    let left = (play.end_ms - play.now_ms()).max(0.0) as i64;
+                    let end = discord::unix_ms() + left;
+                    (of(play, view), playing, Some(end))
+                }
+            }
+            Screen::Loading(l) => (line(l.song()), playing, None),
+            Screen::Result(_, view) => match view.song() {
+                Some(song) => (
+                    line(song),
+                    t("Checking the results", "結果を見ています"),
+                    None,
+                ),
+                None => (String::new(), drills, None),
+            },
+            Screen::Replay(r) => {
+                let state = t("Watching a replay", "リプレイを見ています");
+                (of(&r.play, &r.view), state, None)
+            }
+            Screen::Drills(_) => (String::new(), drills, None),
+            Screen::Select => {
+                let state = t("Choosing a song", "曲を選んでいます");
+                (String::new(), state, None)
+            }
+            // タイトルや設定では、遊んでいる時間だけ
+            _ => (String::new(), "", None),
+        };
+        discord::Activity {
+            details,
+            state: state.to_owned(),
+            end_ms,
+        }
+    }
+
     /// 届いた MIDI をすべて処理し、時間を進める
     fn pump(&mut self) {
+        self.tell_discord();
         // ほかの DTXMania を探し終えたら、まだ引き継ぐ画面を見せていなければタイトルで知らせる
         if self.import.poll() {
             let first = self.import.sources().first().map(nx::Source::title);
@@ -6324,7 +6397,6 @@ impl App {
                 info.import = Some(self.import.info());
                 info.check = self.model_check.as_ref();
                 info.backups = &self.backups;
-                info.rollback = self.rollback.supported().then_some(&self.rollback);
                 info.rollback = self.rollback.supported().then_some(&self.rollback);
                 let rows = config_view::rows(view.page(), &info);
                 view.draw(&c, &mut self.gfx, &rows, &info);

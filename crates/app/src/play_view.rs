@@ -643,7 +643,7 @@ const SECTIONS: usize = 64;
 pub struct PlayView {
     entered: Instant,
     /// 難易度の名前の絵の段（[`difficulty_row`]）
-    difficulty: usize,
+    pub difficulty: usize,
     /// 叩いた時刻と強さ（レーンの光）
     flush: [Option<(Instant, u8)>; LANES],
     pads: [PadState; LANES],
@@ -3319,6 +3319,11 @@ const DIFFICULTY_ROWS: [&str; 12] = [
     "DTXMANIA", "DTX", "NOVICE", "REGULAR", "EXPERT", "MASTER", "BASIC", "ADVANCED", "EXTREME",
     "RAW", "RWS", "REAL",
 ];
+
+/// 難易度の名前（絵の何段目か から）
+pub fn difficulty_name(row: usize) -> &'static str {
+    DIFFICULTY_ROWS.get(row).copied().unwrap_or_default()
+}
 
 /// 選曲の難易度の欄（5_difficulty_panel.png）に描いてある、難易度 1〜5 の名前
 const SLOT_NAMES: [&str; library::LEVELS] = ["BASIC", "ADVANCED", "EXTREME", "MASTER", "DTXMANIA"];

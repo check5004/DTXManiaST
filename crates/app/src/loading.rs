@@ -104,6 +104,11 @@ pub struct Loading {
 }
 
 impl Loading {
+    /// 曲名・難易度の名前の絵の段・レベル
+    pub fn song(&self) -> (&str, usize, Option<f64>) {
+        (&self.head.title, self.difficulty, self.head.level)
+    }
+
     /// `path` は譜面、`difficulty` は難易度の名前の絵の段。`job` は曲を読んでいるスレッド。
     /// `kinds` があれば、特殊な音を数えて板か 1 行を出す（練習では渡さない）
     pub fn new(
