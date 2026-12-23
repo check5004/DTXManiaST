@@ -175,6 +175,38 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (path, module)
     );
     ",
+    // 8: 曲ごとの特殊な音（スプラッシュ・クラップなど）の扱い。読み込みの画面で「この曲だけ」にしたもの
+    "
+    CREATE TABLE song_sound_kinds (
+        -- 譜面のパス
+        path TEXT PRIMARY KEY,
+        -- 種類ごとの扱い（'splash=lane1,clap=auto' など。読み方はアプリが決める）
+        places TEXT NOT NULL,
+        -- 変えた時刻（UNIX 秒）
+        updated_at INTEGER NOT NULL
+    );
+    ",
+    // 9: 特殊な音の扱いを聞かずに始める曲（読み込みの画面の板で「この曲は次から聞かずに始める」にしたもの）。
+    // 同じ曲の譜面すべてに書く。ここに無い曲は、全体の設定が聞くなら曲を始める前に聞く
+    "
+    CREATE TABLE song_sound_kinds_quiet (
+        -- 譜面のパス
+        path TEXT PRIMARY KEY,
+        -- 変えた時刻（UNIX 秒）
+        updated_at INTEGER NOT NULL
+    );
+    ",
+    // 10: 曲ごとのドラムの音のバランス（ミキサーの「この曲」。全曲の値からの差）。同じ曲の譜面すべてに同じ値を書く
+    "
+    CREATE TABLE song_mix (
+        -- 譜面のパス
+        path TEXT PRIMARY KEY,
+        -- パートごとの差（'hh=-3,rd=2.5' など、dB。読み方はアプリが決める）
+        gains TEXT NOT NULL,
+        -- 変えた時刻（UNIX 秒）
+        updated_at INTEGER NOT NULL
+    );
+    ",
 ];
 
 /// 譜面 1 つの見分け方
@@ -712,6 +744,115 @@ impl Records {
         tx.commit()
     }
 
+    /// この譜面だけの特殊な音の扱い（決めていなければ None）
+    pub fn song_sound_kinds(&self, chart_path: &str) -> Result<Option<String>> {
+        let mut q = self
+            .conn
+            .prepare_cached("SELECT places FROM song_sound_kinds WHERE path = ?1")?;
+        let mut rows = q.query(params![chart_path])?;
+        match rows.next()? {
+            Some(row) => row.get(0).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// この譜面だけの特殊な音の扱いを残す。None なら消す（全部の曲の設定に戻す）
+    pub fn set_song_sound_kinds(
+        &mut self,
+        chart_path: &str,
+        places: Option<&str>,
+        at: i64,
+    ) -> Result<()> {
+        match places {
+            None => {
+                self.conn.execute(
+                    "DELETE FROM song_sound_kinds WHERE path = ?1",
+                    params![chart_path],
+                )?;
+            }
+            Some(places) => {
+                self.conn.execute(
+                    "INSERT INTO song_sound_kinds (path, places, updated_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(path) DO UPDATE SET
+                         places = excluded.places, updated_at = excluded.updated_at",
+                    params![chart_path, places, at],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// この譜面のドラムの音のバランス（全曲の値からの差。決めていなければ None）
+    pub fn song_mix(&self, chart_path: &str) -> Result<Option<String>> {
+        let mut q = self
+            .conn
+            .prepare_cached("SELECT gains FROM song_mix WHERE path = ?1")?;
+        let mut rows = q.query(params![chart_path])?;
+        match rows.next()? {
+            Some(row) => row.get(0).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// 曲の譜面 `chart_paths` すべてに、ドラムの音のバランスを残す。None なら消す（全曲の値に戻す）
+    pub fn set_song_mix(
+        &mut self,
+        chart_paths: &[&str],
+        gains: Option<&str>,
+        at: i64,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for path in chart_paths {
+            match gains {
+                None => {
+                    tx.execute("DELETE FROM song_mix WHERE path = ?1", params![path])?;
+                }
+                Some(gains) => {
+                    tx.execute(
+                        "INSERT INTO song_mix (path, gains, updated_at) VALUES (?1, ?2, ?3)
+                         ON CONFLICT(path) DO UPDATE SET
+                             gains = excluded.gains, updated_at = excluded.updated_at",
+                        params![path, gains, at],
+                    )?;
+                }
+            }
+        }
+        tx.commit()
+    }
+
+    /// この譜面を、特殊な音の扱いを聞かずに始める曲にしているか
+    pub fn song_sound_kinds_quiet(&self, chart_path: &str) -> Result<bool> {
+        let mut q = self
+            .conn
+            .prepare_cached("SELECT 1 FROM song_sound_kinds_quiet WHERE path = ?1")?;
+        q.exists(params![chart_path])
+    }
+
+    /// 曲の譜面 `chart_paths` すべてを、特殊な音の扱いを聞かずに始める曲にする（`quiet` が false なら聞く曲に戻す）
+    pub fn set_song_sound_kinds_quiet(
+        &mut self,
+        chart_paths: &[&str],
+        quiet: bool,
+        at: i64,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for path in chart_paths {
+            if quiet {
+                tx.execute(
+                    "INSERT INTO song_sound_kinds_quiet (path, updated_at) VALUES (?1, ?2)
+                     ON CONFLICT(path) DO UPDATE SET updated_at = excluded.updated_at",
+                    params![path, at],
+                )?;
+            } else {
+                tx.execute(
+                    "DELETE FROM song_sound_kinds_quiet WHERE path = ?1",
+                    params![path],
+                )?;
+            }
+        }
+        tx.commit()
+    }
+
     /// 直近 `sessions` 回のプレイと練習の、叩けた音符のずれ（新しい順。すべての譜面）。
     /// 等速より遅い周と、ずれの無いセッション（自動演奏だけ、引き継いだ記録）は入れない
     pub fn recent_lags(&self, sessions: usize) -> Result<Vec<SessionLag>> {
@@ -1179,6 +1320,12 @@ fn hash_text(hash: u64) -> String {
     format!("{hash:016x}")
 }
 
+/// 譜面のハッシュ（[`hash_bytes`]）。シンバルのチョークの行は入れない（結果の画面から拾ったチョークを
+/// 書き足しても、記録・ランキング・リプレイは同じ譜面のままにする）
+pub fn chart_hash(bytes: &[u8]) -> u64 {
+    hash_bytes(&dtx::without_choke_lines(bytes))
+}
+
 /// ファイルの中身のハッシュ（FNV-1a 64 ビット）。Rust の版が変わっても値が変わらないものを使う
 pub fn hash_bytes(bytes: &[u8]) -> u64 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1238,6 +1385,17 @@ mod tests {
             clear: None,
             score: None,
         }
+    }
+
+    #[test]
+    fn chart_hashes_leave_out_the_choke_lines() {
+        let chart: &[u8] = b"#BPM 120\r\n#00116: 01\r\n";
+        // チョークが無ければ中身のハッシュそのもの（前に残した記録と同じ値）
+        assert_eq!(chart_hash(chart), hash_bytes(chart));
+        let with_chokes =
+            dtx::append_chokes(chart, &[(dtx::DrumLane::CY, dtx::NotePos::new(1, 1, 2))]);
+        assert_ne!(hash_bytes(&with_chokes), hash_bytes(chart));
+        assert_eq!(chart_hash(&with_chokes), chart_hash(chart));
     }
 
     #[test]
@@ -1787,6 +1945,64 @@ mod tests {
             .unwrap();
         assert_eq!(r.song_kit("a/bas.dtx", "roland-v51").unwrap(), None);
         assert_eq!(r.song_kit("a/mas.dtx", "roland-v51").unwrap(), Some(200));
+    }
+
+    #[test]
+    fn song_mix_is_kept_for_every_chart_of_the_song() {
+        let mut r = Records::open_in_memory().unwrap();
+        assert_eq!(r.song_mix("a/bas.dtx").unwrap(), None);
+        r.set_song_mix(&["a/bas.dtx", "a/mas.dtx"], Some("hh=-3"), 100)
+            .unwrap();
+        assert_eq!(r.song_mix("a/mas.dtx").unwrap().as_deref(), Some("hh=-3"));
+        r.set_song_mix(&["a/bas.dtx", "a/mas.dtx"], Some("rd=2.5"), 200)
+            .unwrap();
+        assert_eq!(r.song_mix("a/bas.dtx").unwrap().as_deref(), Some("rd=2.5"));
+        assert_eq!(r.song_mix("b/bas.dtx").unwrap(), None);
+        r.set_song_mix(&["a/bas.dtx", "a/mas.dtx"], None, 300)
+            .unwrap();
+        assert_eq!(r.song_mix("a/mas.dtx").unwrap(), None);
+    }
+
+    #[test]
+    fn song_sound_kinds_are_kept_per_chart() {
+        let mut r = Records::open_in_memory().unwrap();
+        assert_eq!(r.song_sound_kinds("a/bas.dtx").unwrap(), None);
+        r.set_song_sound_kinds("a/bas.dtx", Some("splash=lane1"), 100)
+            .unwrap();
+        assert_eq!(
+            r.song_sound_kinds("a/bas.dtx").unwrap().as_deref(),
+            Some("splash=lane1")
+        );
+        assert_eq!(r.song_sound_kinds("a/mas.dtx").unwrap(), None);
+        r.set_song_sound_kinds("a/bas.dtx", Some("clap=auto"), 200)
+            .unwrap();
+        assert_eq!(
+            r.song_sound_kinds("a/bas.dtx").unwrap().as_deref(),
+            Some("clap=auto")
+        );
+        // None にしたら消す
+        r.set_song_sound_kinds("a/bas.dtx", None, 300).unwrap();
+        assert_eq!(r.song_sound_kinds("a/bas.dtx").unwrap(), None);
+    }
+
+    #[test]
+    fn songs_that_start_without_asking_are_kept_per_chart() {
+        let mut r = Records::open_in_memory().unwrap();
+        assert!(!r.song_sound_kinds_quiet("a/bas.dtx").unwrap());
+        // 同じ曲の譜面すべてに書く（ほかの曲は聞くまま）
+        r.set_song_sound_kinds_quiet(&["a/bas.dtx", "a/mas.dtx"], true, 100)
+            .unwrap();
+        assert!(r.song_sound_kinds_quiet("a/bas.dtx").unwrap());
+        assert!(r.song_sound_kinds_quiet("a/mas.dtx").unwrap());
+        assert!(!r.song_sound_kinds_quiet("b/mas.dtx").unwrap());
+        // 2 回書いても 1 つ
+        r.set_song_sound_kinds_quiet(&["a/bas.dtx"], true, 200)
+            .unwrap();
+        // 聞く曲に戻す
+        r.set_song_sound_kinds_quiet(&["a/bas.dtx", "a/mas.dtx"], false, 300)
+            .unwrap();
+        assert!(!r.song_sound_kinds_quiet("a/bas.dtx").unwrap());
+        assert!(!r.song_sound_kinds_quiet("a/mas.dtx").unwrap());
     }
 
     #[test]

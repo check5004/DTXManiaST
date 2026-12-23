@@ -1,6 +1,7 @@
 //! 設定。OS の設定のフォルダ（Windows は %APPDATA%\DTXManiaST）の config.toml に置く。
 //! 読めないときは既定の値で始め、ファイルは壊さない（書くのは値を変えたときだけ）。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use dtx::DrumLane;
@@ -19,6 +20,8 @@ use crate::window_mode::{MonitorPick, Placement};
 /// 設定の画面で全体の音量を 1 回で変える幅（%）
 pub const MASTER_VOLUME_STEP: u8 = 5;
 
+/// config.toml。画面の設定はなるべく `settings`（`[settings]` の表）に足す。ここにじかに項目を足したら、
+/// [`crate::rollback::LATER_SETTINGS`] にも足す（前のバージョンに戻して設定を保存すると、知らない項目は消えるため）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -139,6 +142,9 @@ pub struct Config {
     /// 前回終えたときのウィンドウの位置と大きさ（全画面やボーダーレスなら、その前のウィンドウの）。次に起動したときに使う
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<Placement>,
+    /// ドラムの音のバランスの全曲のつまみ（パートの名前 → %。[`crate::drum_mix::Part::key`]）。100 のパートは書かない
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub drum_mix: BTreeMap<String, u8>,
     /// 設定の表（[`crate::settings`]）の項目の値（config.toml の `[settings]`）。書いていないものは既定
     #[serde(skip_serializing_if = "Values::is_empty")]
     pub settings: Values,
@@ -182,6 +188,9 @@ pub struct MidiDevice {
     /// 出発点から変えた割り当て（順に重ねる）
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<PadNote>,
+    /// パッドごとのいつもの強さ（パッドの名前 → 強さ）。叩いて覚え、叩いた音の大きさの基準にする（[`crate::touch`]）
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub usual_velocity: BTreeMap<String, u8>,
 }
 
 /// キーボードの割り当て 1 つ（キー → レーン）
@@ -249,6 +258,7 @@ impl Default for Config {
             window: None,
             import_offered: false,
             developer: false,
+            drum_mix: BTreeMap::new(),
             settings: Values::default(),
         }
     }
@@ -319,6 +329,55 @@ impl Config {
         self.show_lag_time = nx.show_lag_time.unwrap_or(0);
         self.show_lag_time_color = u8::from(nx.lag_color_swapped);
         self.show_lag_hit_count = nx.show_lag_hit_count;
+    }
+
+    /// ドラムの音のバランスの全曲のつまみ
+    pub fn drum_faders(&self) -> crate::drum_mix::Faders {
+        let mut out = crate::drum_mix::UNITY;
+        for (key, &v) in &self.drum_mix {
+            if let Some(p) = crate::drum_mix::Part::from_key(key) {
+                out[p.index()] = v.min(crate::drum_mix::FADER_MAX);
+            }
+        }
+        out
+    }
+
+    /// ドラムの音のバランスの全曲のつまみを変える（100 のパートは書かない）
+    pub fn set_drum_faders(&mut self, faders: &crate::drum_mix::Faders) {
+        self.drum_mix = crate::drum_mix::Part::ALL
+            .iter()
+            .filter(|p| faders[p.index()] != 100)
+            .map(|p| (p.key().to_owned(), faders[p.index()]))
+            .collect();
+    }
+
+    /// 機器ごとのいつもの強さ（機器の名前 → パッドの名前 → 強さ。[`crate::touch`]）
+    pub fn usual_velocities(&self) -> BTreeMap<String, BTreeMap<String, u8>> {
+        self.midi_devices
+            .iter()
+            .filter(|d| !d.usual_velocity.is_empty())
+            .map(|d| (d.name.clone(), d.usual_velocity.clone()))
+            .collect()
+    }
+
+    /// 叩いて分かったいつもの強さ `learned` を、機器の設定に残す（設定に無い機器は残さない）。変わったら true
+    pub fn set_usual_velocities(
+        &mut self,
+        learned: &BTreeMap<String, BTreeMap<String, u8>>,
+    ) -> bool {
+        let mut changed = false;
+        for d in &mut self.midi_devices {
+            let Some(pads) = learned.get(&d.name) else {
+                continue;
+            };
+            for (pad, &v) in pads {
+                if d.usual_velocity.get(pad) != Some(&v) {
+                    d.usual_velocity.insert(pad.clone(), v);
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 
     /// 全体の音量（%）。ファイルに 100 より大きく書いてあれば 100

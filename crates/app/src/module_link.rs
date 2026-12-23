@@ -37,14 +37,25 @@ const IDENTITY_WAIT: Duration = Duration::from_millis(500);
 /// 書き戻すときの DT1 の間（大きいデータを分けて送るときの決まりに合わせる）
 const RESTORE_GAP: Duration = Duration::from_millis(20);
 
+/// 書き戻しの記録のファイルの名前
+const JOURNAL_FILE: &str = "module_restore.toml";
+/// V51 だけに対応していたころの書き戻しの記録のファイルの名前
+const LEGACY_JOURNAL_FILE: &str = "v51_restore.toml";
+
 /// 書き戻しの記録のファイル
 pub fn journal_path() -> Option<PathBuf> {
-    Some(Config::dir()?.join("module_restore.toml"))
+    Some(Config::dir()?.join(JOURNAL_FILE))
 }
 
 /// V51 だけに対応していたころの書き戻しの記録のファイル（あれば読み、次に書くときに移す）
 fn legacy_journal_path() -> Option<PathBuf> {
-    Some(Config::dir()?.join("v51_restore.toml"))
+    Some(Config::dir()?.join(LEGACY_JOURNAL_FILE))
+}
+
+/// 設定のフォルダのこの名前のファイルが、書き戻しの記録か。記録は今つないでいる音源の本当の値なので、
+/// バックアップから戻したり、ほかの PC から読み込んだりしない（古い値を音源に書き戻してしまうため）
+pub fn is_journal_file(name: &str) -> bool {
+    name == JOURNAL_FILE || name == LEGACY_JOURNAL_FILE
 }
 
 /// 名前から、対応している音源のポートらしいか（その機種）
@@ -200,6 +211,16 @@ impl ModuleLink {
         self.journal.count(self.model.name)
     }
 
+    /// 書き戻しの記録に残っている所のうち、わけが `reasons` のどれかのものの数
+    pub fn pending_for(&self, reasons: &[&str]) -> usize {
+        let model = self.model.name;
+        self.journal
+            .entries
+            .iter()
+            .filter(|e| e.model() == model && reasons.contains(&e.reason.as_str()))
+            .count()
+    }
+
     /// `block`（読んだ値は `data`）の `offset` から `len` バイトを書き換える前に、元の値を記録に残して
     /// ファイルに書き出す。同じ所を前に残してあれば、そちらのまま
     pub fn remember(
@@ -246,12 +267,22 @@ impl ModuleLink {
     /// この機種の記録から書き戻し、読み直して確かめる。合ったものは記録から消す
     /// （ほかの機種の記録は残す）
     pub fn restore(&mut self) -> Result<Restored> {
+        self.restore_where(&|_| true)
+    }
+
+    /// この機種の記録のうち、わけが `reasons` のどれかのものだけを書き戻す（[`Self::restore`]）
+    pub fn restore_for(&mut self, reasons: &[&str]) -> Result<Restored> {
+        self.restore_where(&|e| reasons.contains(&e.reason.as_str()))
+    }
+
+    fn restore_where(&mut self, pick: &dyn Fn(&Entry) -> bool) -> Result<Restored> {
         let mut out = Restored::default();
         let model = self.model.name;
         let plan: Vec<(Entry, Address, Vec<u8>)> = self
             .journal
             .restore_plan(model)
             .into_iter()
+            .filter(|(e, _, _)| pick(e))
             .map(|(e, a, b)| (e.clone(), a, b))
             .collect();
         if plan.is_empty() {
@@ -276,7 +307,7 @@ impl ModuleLink {
         let mut blocks: Vec<(Address, Vec<u8>)> = Vec::new();
         let mut keep = Journal::default();
         for e in &self.journal.entries.clone() {
-            if e.model() != model {
+            if e.model() != model || !pick(e) {
                 keep.entries.push(e.clone());
                 continue;
             }

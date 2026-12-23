@@ -376,18 +376,18 @@ struct Form {
     version: &'static str,
 }
 
-/// まだフォームが無いあいだは `None`（結果はクリップボードにコピーするだけ）
-const FORM: Option<Form> = None;
+/// 「DTXManiaST Drum Model Check / 電子ドラムの機種の確認」（2026-12-03 に作ったもの。ログイン不要、メールは集めない）
+const FORM: Form = Form {
+    url: "https://docs.google.com/forms/d/e/1FAIpQLSd0Bc7AMTZj8KlDstFGCym9V1l1fntR7OozcZV0K-81-tW7Ww/viewform",
+    model: "entry.353056870",
+    device: "entry.1588622822",
+    result: "entry.1099686942",
+    version: "entry.1529531487",
+};
 
-/// 結果を送るフォームがある
-pub fn can_send() -> bool {
-    FORM.is_some()
-}
-
-/// 結果を入れたフォームの URL（フォームが無ければ `None`）
-pub fn form_url(check: &Check) -> Option<String> {
-    let f = FORM.as_ref()?;
-    Some(prefilled(f, check))
+/// 結果を入れたフォームの URL
+pub fn form_url(check: &Check) -> String {
+    prefilled(&FORM, check)
 }
 
 fn prefilled(f: &Form, check: &Check) -> String {
@@ -536,5 +536,10 @@ mod tests {
             "https://docs.google.com/forms/d/e/x/viewform?usp=pp_url&entry.1=Roland%20TD-17&entry.2=TD-17&entry.3=model%3A%20roland-td17"
         ));
         assert!(url.contains("&entry.4="));
+        // 本物のフォームの URL も、4 つの欄を入れた形
+        let url = form_url(&c);
+        assert!(url.starts_with("https://docs.google.com/forms/d/e/"));
+        assert!(url.contains("/viewform?usp=pp_url&entry.353056870=Roland%20TD-17&"));
+        assert_eq!(url.matches("&entry.").count(), 4);
     }
 }

@@ -44,6 +44,8 @@ const INFO: (f32, f32, f32, f32) = (6.0, 98.0, 282.0, 148.0);
 
 /// 右の欄（ジャケットの場所）
 pub(crate) const CARD: (f32, f32, f32, f32) = (918.0, 296.0, 352.0, 330.0);
+/// 右の欄の、テンポの行の縦の真ん中（欄の上の端から。見出しの下）
+const TEMPO_ROW_CY: f32 = 54.0;
 /// クリアのバッジ（`7_Excellent.png` の中の場所と大きさ）と縮め方
 const BADGE: (f32, f32, f32, f32) = (402.0, 274.0, 480.0, 177.0);
 const BADGE_SCALE: f32 = 0.42;
@@ -95,11 +97,12 @@ pub(crate) const INK: Color32 = Color32::from_rgb(50, 30, 0);
 
 /// 練習中の表示をすべて描く。`now` は表示の補正を足した実時間、`last_chip_ms` は曲の最後の音の時刻、
 /// `px_per_ms` は音符の落ちる速さ（判定の音符が知らせの帯に届く前に帯を消す）、`reverse` は下から上へ流すか
-/// （知らせとカウントを上下逆の側に出す）、`wide` は左バスドラムのレーンを足して広げた幅（レーンの上の知らせを広げ、
-/// 進み具合のバーをずらす）
+/// （知らせとカウントを上下逆の側に出す）、`wide` は左バスドラムや追加レーンを足して広げた幅（レーンの上の知らせを広げ、
+/// 進み具合のバーをずらす）。`right` は右の欄を描く画面
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     c: &Canvas,
+    right: &Canvas,
     g: &mut Gfx,
     p: &Practice,
     now: f64,
@@ -107,12 +110,14 @@ pub fn draw(
     px_per_ms: f32,
     reverse: bool,
     wide: f32,
+    tempo: Option<&crate::tempo_hud::Readout>,
 ) {
     let ln = Lanes::new(wide);
     draw_progress(c, p, now, last_chip_ms, wide);
     draw_lap_and_speed(c, g, p, now);
     draw_info(c, g, p);
-    draw_card(c, g, p, now);
+    // 右の欄は、追加レーンを足して広がったら小さくした画面に
+    draw_card(right, g, p, now, tempo);
     draw_banner(c, g, ln, p, now, px_per_ms, reverse);
     draw_clear(c, g, ln, p, now, reverse);
     draw_time_up(c, g, ln, p, now, reverse);
@@ -496,10 +501,24 @@ pub(crate) fn card_frame(c: &Canvas) {
 }
 
 /// 右の欄。目標と「あと何段」、段の絵、この段の周の丸、段の越え方
-fn draw_card(c: &Canvas, g: &mut Gfx, p: &Practice, now: f64) {
+fn draw_card(
+    c: &Canvas,
+    g: &mut Gfx,
+    p: &Practice,
+    now: f64,
+    tempo: Option<&crate::tempo_hud::Readout>,
+) {
     card_frame(c);
     let (x, y, w, _) = CARD;
-    if p.options.way.tours() {
+    // 待ちモードは譜面が止まるので、テンポは出さない
+    let tempo = tempo.filter(|_| p.options.way != Way::Wait);
+    let tours = p.options.way.tours();
+    if let Some(r) = tempo {
+        // めぐるやり方は見出しのすぐ下から所の並びがあるので、残りの拍も同じ行に
+        let below = (!tours).then_some(y + TEMPO_ROW_CY + 28.0);
+        crate::tempo_hud::draw_row(c, g, r, x + 14.0, y + TEMPO_ROW_CY, w - 28.0, below);
+    }
+    if tours {
         draw_tour_card(c, g, p, now);
         return;
     }
@@ -536,7 +555,13 @@ fn draw_card(c: &Canvas, g: &mut Gfx, p: &Practice, now: f64) {
         1.0,
     );
     let current = (!p.cleared()).then(|| p.speed());
-    draw_stairs(c, g, p, current, (x + 16.0, y + 50.0, w - 32.0, 150.0));
+    // テンポの行を出すときは、段の絵をその下に縮める（目標の旗が行にかからないよう）
+    let stairs = if tempo.is_some() {
+        (x + 16.0, y + 94.0, w - 32.0, 106.0)
+    } else {
+        (x + 16.0, y + 50.0, w - 32.0, 150.0)
+    };
+    draw_stairs(c, g, p, current, stairs);
     if p.cleared() {
         return;
     }

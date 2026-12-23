@@ -13,14 +13,21 @@ use std::time::{Duration, Instant};
 
 use dtx::DrumLane;
 use egui::Color32;
+use engine::choke::ChokeResult;
 use engine::judge::{Judgement, Tally};
 use engine::stroke::Stroke;
 use i18n::{t, tf};
 
+use crate::bell_look::{BellLook, RD_CHIP_W, bell_chips};
+use crate::choke_look::{ChokeLook, LINE_ROW, choke_marks};
 use crate::game::{Fx, GaugeRule, Play};
 use crate::gfx::{Canvas, Gfx, Glyphs, Opt, Src, Tex, fit_scale, src};
+use crate::kind_look::{KindLook, kind_chips};
 use crate::lag_view::HitErrorBar;
-use crate::lane_layout::{LANES, LANES_LEFT, Lane, Layout};
+use crate::lane_layout::{
+    ALL_LANES, EXTRA_CHIP_W, ExtraPad, ExtraPlace, LANES, LANES_LEFT, LANES_W, LEFT_BASS_W, Lane,
+    Layout,
+};
 use crate::movie::Movies;
 use crate::rim_look::{CHIP_H, CHIP_W, PAD_SIZE, RimLook, rim_chips, rim_ring};
 use crate::text::Style;
@@ -88,6 +95,8 @@ const PANEL: [(Lane, f32, f32); LANES] = [
     (Lane::RD, 520.0, 38.0),
     (Lane::CY, 450.0, 70.0),
     (Lane::LC, 0.0, 72.0),
+    (Lane::EX1, 121.0, 51.0),
+    (Lane::EX2, 121.0, 51.0),
 ];
 
 /// レーンの光の幅と画像（上流 `stレーンサイズ` と `strファイル名`、`ELane` の順。左バスドラムは LP の色を変えたもの）
@@ -102,6 +111,8 @@ const FLUSH: [(f32, &str); LANES] = [
     (64.0, "cymbal"),
     (48.0, "leftpedal"),
     (38.0, "ridecymbal"),
+    (48.0, "leftpedal"),
+    (48.0, "leftpedal"),
     (48.0, "leftpedal"),
 ];
 
@@ -118,9 +129,13 @@ const PADS: [(f32, f32); LANES] = [
     (96.0, 192.0), // LP
     (288.0, 0.0),  // RD
     (96.0, 192.0), // LBD（LP のペダルの絵）
+    (288.0, 0.0),  // 追加レーン（RD のシンバルの絵を銀色に。太鼓にしたら HT の絵）
+    (288.0, 0.0),
 ];
 /// パッドを描く順（上流 `CActPerfDrumsPad.n描画順`。足した左バスドラムは LP の次）
 const PAD_ORDER: [Lane; LANES] = [
+    Lane::EX1,
+    Lane::EX2,
     Lane::LP,
     Lane::LBD,
     Lane::BD,
@@ -165,7 +180,7 @@ fn draw_stroke_tag(c: &Canvas, g: &mut Gfx, cx: f32, y: f32, want: Stroke) {
 
 /// 火花の画像の名前（`ELane` の順。左バスドラムは LP の色を変えたもの）
 const FIRE: [&str; LANES] = [
-    "LC", "HH", "SD", "BD", "HT", "LT", "FT", "CY", "LP", "RD", "LP",
+    "LC", "HH", "SD", "BD", "HT", "LT", "FT", "CY", "LP", "RD", "LP", "RD", "RD",
 ];
 /// 飛び散るチップの切り出しの左と幅（上流 `nノーツの左上X座標`、`nノーツの幅`）。
 /// 左バスドラムのレーンは [`left_bass_chips`] の絵の LP の列
@@ -181,10 +196,17 @@ const PIECES: [(f32, f32); LANES] = [
     (660.0, 48.0),
     (432.0, 48.0),
     (LEFT_BASS_LP_SX, 48.0),
+    (EXTRA_CHIP_SX, 46.0),
+    (EXTRA_CHIP_SX, 46.0),
 ];
 
-/// 判定の文字の縦の段（上流 `n文字の縦表示位置`、`ELane` の順）
-const JUDGE_ROW: [i32; LANES] = [-1, 1, 1, 2, 0, 0, 1, -1, 2, 1, 2];
+/// 描く音符: レーン、y、濃さ、スネアのどこで叩く音符か、特殊な音の音符なら [`kind_chips`] の絵の段の上、
+/// 特殊な音の追加レーンに出す音符ならそのレーン
+/// 描く音符（レーン・y・不透明度・スネアの叩き方・特殊な音の段・追加レーン・ライドのベル）
+type ShownChip = (DrumLane, f32, f32, Stroke, Option<f32>, Option<Lane>, bool);
+
+/// 判定の文字（PERFECT など）の、真ん中から字の端までの幅のおおよそ
+const JUDGE_HALF_W: i32 = 48;
 
 /// アクセントの印（>）。先を (`tip_x`, `y`) に、左へ開く。黒い縁取りで、どの背景でも見えるように
 pub fn accent_mark(c: &Canvas, tip_x: f32, y: f32, alpha: f32) {
@@ -204,55 +226,6 @@ pub fn accent_mark(c: &Canvas, tip_x: f32, y: f32, alpha: f32) {
         p.line_segment([pts[0], pts[1]], stroke);
         p.line_segment([pts[1], pts[2]], stroke);
     }
-}
-
-/// スプラッシュの札の色（水色）とチャイナの札の色（橙）
-pub(crate) const SPLASH_TAG: Color32 = Color32::from_rgb(90, 220, 255);
-pub(crate) const CHINA_TAG: Color32 = Color32::from_rgb(255, 140, 60);
-
-/// レーン `lane` の y にあるチップのすぐ上に、スプラッシュ・チャイナの札を 1 枚。
-/// 札の文字はレーンの名前（HH・CY）と同じく、どの言葉でも英字のまま
-fn draw_tag(
-    c: &Canvas,
-    g: &mut Gfx,
-    looks: &Looks,
-    (lane, y): (DrumLane, f32),
-    kind: dtx::SoundKind,
-    alpha: f32,
-) {
-    let (label, color) = match kind {
-        dtx::SoundKind::Splash => ("SPLASH", SPLASH_TAG),
-        dtx::SoundKind::China => ("CHINA", CHINA_TAG),
-        _ => return,
-    };
-    let style = Style {
-        px: 11.0,
-        color,
-        bold: true,
-        shadow: None,
-        edge: None,
-        gradient: None,
-    };
-    let Some(t) = g.texts.get(label, &style) else {
-        return;
-    };
-    let (x, _, w, _) = chip(looks, lane);
-    let cx = x - 5.0 + w / 2.0;
-    let (tw, th) = (t.w + 10.0, 15.0);
-    let top = y - 22.0;
-    let bg = Color32::from_rgba_unmultiplied(10, 12, 20, 235).gamma_multiply(alpha);
-    crate::settings_ui::round_fill(c, cx - tw / 2.0, top, tw, th, 4.0, bg);
-    crate::settings_ui::round_frame(
-        c,
-        cx - tw / 2.0,
-        top,
-        tw,
-        th,
-        4.0,
-        1.0,
-        color.gamma_multiply(alpha),
-    );
-    t.draw(c, cx - t.w / 2.0, top + (th - t.h) / 2.0, 1.0, alpha);
 }
 
 /// チップの x と、7_chips_drums.png の切り出しの左と幅、まわりの模様（下の段のコマ送り）を描くか
@@ -293,6 +266,8 @@ fn chip(looks: &Looks, l: DrumLane) -> (f32, f32, f32, bool) {
 
 /// 左バスドラムのレーンを足したときに、コンボを右へずらす幅（画面の右の端に収まるだけ）
 const COMBO_SHIFT: f32 = 30.0;
+/// 右の列を小さくするときの軸の x（画面の右の端の少し内側）
+const RIGHT_EDGE: f32 = 1278.0;
 
 /// 左バスドラムの色（色相、度。水色）。BD（青紫、およそ 251 度）と LP（ピンク、およそ 331 度）の絵をこの色相に回す
 const LEFT_BASS_HUE: f32 = 190.0;
@@ -316,6 +291,10 @@ const LEFT_BASS_LP_SX: f32 = BD_CHIP_W as f32;
 /// 7_Paret.png の LP の枠の左と幅
 const LP_PANEL_SX: u32 = 121;
 const LP_PANEL_W: u32 = 51;
+/// 追加レーンのチップに使う 7_chips_drums.png の列の左（HH オープンの白い列。幅は [`EXTRA_CHIP_W`]）
+const EXTRA_CHIP_SX: f32 = 612.0;
+/// 追加レーンの枠などを銀色にするとき、彩度を元の何倍にするか
+const EXTRA_SATURATION: f32 = 0.12;
 
 /// 1 ドットの色相を [`LEFT_BASS_HUE`] にし、彩度を `sat` 倍にする（明るさと透明さはそのまま）
 fn tint(p: image::Rgba<u8>, sat: f32) -> image::Rgba<u8> {
@@ -326,6 +305,42 @@ fn tint(p: image::Rgba<u8>, sat: f32) -> image::Rgba<u8> {
     let (_, s, v) = rgb_to_hsv(r, g, b);
     let (r, g, b) = hsv_to_rgb(LEFT_BASS_HUE, (s * sat).min(1.0), v);
     image::Rgba([r, g, b, a])
+}
+
+/// 1 ドットを銀色に（追加レーンの枠・光・パッド・火花。彩度をほぼ落とし、少し明るくする）
+fn silver(p: image::Rgba<u8>) -> image::Rgba<u8> {
+    let image::Rgba([r, g, b, a]) = p;
+    if a == 0 {
+        return p;
+    }
+    let (h, s, v) = rgb_to_hsv(r, g, b);
+    let (r, g, b) = hsv_to_rgb(h, s * EXTRA_SATURATION, (v * 1.1).min(1.0));
+    image::Rgba([r, g, b, a])
+}
+
+/// 追加レーンの枠（7_Paret.png の LP の枠を銀色に）
+fn extra_panel(src: image::RgbaImage) -> image::RgbaImage {
+    let w = LP_PANEL_W.min(src.width().saturating_sub(LP_PANEL_SX));
+    image::RgbaImage::from_fn(w, src.height(), |x, y| {
+        silver(*src.get_pixel(LP_PANEL_SX + x, y))
+    })
+}
+
+/// 絵の全体を銀色に（追加レーンの光・火花・星・パッド）
+fn extra_tinted(mut src: image::RgbaImage) -> image::RgbaImage {
+    for p in src.pixels_mut() {
+        *p = silver(*p);
+    }
+    src
+}
+
+/// スキンの絵 `rel` を、レーン `l` の色にしたもの（左バスドラムは水色、追加レーンは銀色、ほかはそのまま）
+fn lane_tex(g: &Gfx, l: Lane, rel: &str) -> Option<Tex> {
+    match l {
+        Lane::LBD => left_bass_tinted_tex(g, rel),
+        Lane::EX1 | Lane::EX2 => g.skin.tex_made(rel, "extra", extra_tinted),
+        _ => g.skin.tex(rel),
+    }
 }
 
 /// 水色の左バスドラムのチップ。左から、7_chips_drums.png の BD の列（チップ・模様・飛び散るかけら）を
@@ -373,6 +388,24 @@ fn left_bass_tex(g: &Gfx) -> Option<Tex> {
 fn rim_tex(g: &Gfx) -> Option<Tex> {
     g.skin
         .tex_made("Graphics/7_chips_drums.png", "rim", rim_chips)
+}
+
+/// ライドのベルの音符のチップの絵（[`bell_chips`]。一度作ったら覚えておく）
+fn bell_tex(g: &Gfx) -> Option<Tex> {
+    g.skin
+        .tex_made("Graphics/7_chips_drums.png", "bell", bell_chips)
+}
+
+/// 特殊な音の音符のチップの絵（[`kind_chips`]。一度作ったら覚えておく）
+pub(crate) fn kind_tex(g: &Gfx) -> Option<Tex> {
+    g.skin
+        .tex_made("Graphics/7_chips_drums.png", "kind", kind_chips)
+}
+
+/// シンバルのチョークの印の絵（[`choke_marks`]。一度作ったら覚えておく）
+fn choke_tex(g: &Gfx) -> Option<Tex> {
+    g.skin
+        .tex_made("Graphics/7_chips_drums.png", "choke", choke_marks)
 }
 
 /// リムで叩いたときに光らせる、スネアのパッドの黄色い輪（[`rim_ring`]）
@@ -786,20 +819,32 @@ pub struct Looks {
     pub progress: bool,
     /// スコアの下にずれのバーを出す
     pub hit_error: bool,
-    /// レーンの並び
+    /// 曲中のテンポの変化を知らせる
+    pub tempo_cues: bool,
+    /// レーンの並び（特殊な音の追加レーンは曲で決まるので、[`PlayView::new`] で足す）
     pub layout: Layout,
+    /// 特殊な音の追加レーン 1 本目・2 本目を差し込む所
+    pub extra_places: [ExtraPlace; 2],
+    /// 特殊な音の追加レーン 1 本目・2 本目のパッドの絵
+    pub extra_pads: [ExtraPad; 2],
+    /// 追加レーンを足して広がったレーンを、左バスドラムのレーンを足したときの幅に縮めて描く
+    pub extra_fit: bool,
     pub hho: HhoLook,
     pub lbd: LbdLook,
     /// スネアのリムの音符の出し方
     pub rim: RimLook,
     /// スネアの音符を違う所で叩いたら、判定の下に札を出す
     pub stroke_tags: bool,
-    /// スプラッシュ・チャイナの音符に札を付ける
-    pub cymbal_tags: bool,
+    /// 特殊な音（スプラッシュ・チャイナ・叩くクラップなど）の音符の出し方
+    pub kinds: KindLook,
     /// 音符の色
     pub palette: crate::note_colors::NotePalette,
     /// 自動で鳴らす特殊な音（クラップなど）の音符を薄く流す
     pub auto_sound_notes: bool,
+    /// シンバルのチョークの印の出し方
+    pub choke: ChokeLook,
+    /// ライドのベルの音符の出し方
+    pub bell: BellLook,
     /// 譜面の動画を流す（上流 `bAVIEnabled`）
     pub movie: bool,
     /// レーンの板の不透明度（0〜1。上流 `nMovieAlpha` から）
@@ -847,7 +892,11 @@ impl Looks {
             min_combo: v.number(s::MIN_COMBO) as u32,
             progress: !v.dark_full(),
             hit_error: v.flag(s::HIT_ERROR_BAR),
+            tempo_cues: v.flag(s::TEMPO_CUES),
             layout: Layout::from_settings(v),
+            extra_places: v.extra_lane_places(),
+            extra_pads: v.extra_lane_pads(),
+            extra_fit: v.choice(crate::settings::EXTRA_LANE_WIDTH) == 0,
             hho: match v.choice(s::HHO_GRAPHICS) {
                 1 => HhoLook::NoCircle,
                 2 => HhoLook::Closed,
@@ -861,11 +910,22 @@ impl Looks {
             },
             rim: RimLook::from_choice(v.choice(s::RIM_GRAPHICS)),
             stroke_tags: v.flag(s::STROKE_TAGS),
-            cymbal_tags: v.choice(s::CYMBAL_TAGS) == 0,
+            kinds: KindLook::from_choice(v.choice(s::SPECIAL_NOTES)),
             palette: crate::note_colors::NotePalette::from_choice(v.choice(s::NOTE_COLORS)),
             auto_sound_notes: v.choice(s::AUTO_SOUND_NOTES) == 1,
+            choke: ChokeLook::from_choice(v.choice(s::CHOKE_GRAPHICS)),
+            bell: BellLook::from_choice(v.choice(s::RIDE_BELL)),
             movie: v.flag(s::AVI),
             lane_alpha: 1.0 - v.number(s::MOVIE_ALPHA) as f32 / 100.0,
+        }
+    }
+
+    /// 叩いた・判定した音符のレーンを、光や判定の文字を出すレーンに。特殊な音の追加レーン `extra` に出した音符なら
+    /// そのレーン（足していなければ元のレーン）
+    pub fn note_lane(&self, l: DrumLane, extra: Option<usize>) -> Lane {
+        match extra.map(Lane::extra) {
+            Some(x) if self.layout.shows(x) => x,
+            _ => self.lane_of(l),
         }
     }
 
@@ -956,8 +1016,15 @@ pub struct Finish {
 
 impl PlayView {
     /// `label` は選んだ難易度の名前（set.def の `#L1LABEL` など。無ければ空）
-    pub fn new(play: &Play, label: &str, lag_digits: LagDigits, looks: Looks) -> Self {
+    pub fn new(play: &Play, label: &str, lag_digits: LagDigits, mut looks: Looks) -> Self {
         let now = Instant::now();
+        // 特殊な音の追加レーンは、この曲で出す種類があるものだけ足す
+        looks.layout = looks
+            .layout
+            .with_extra_lanes(play.extra_lanes.used(), looks.extra_places);
+        if looks.extra_fit {
+            looks.layout = looks.layout.fit(LANES_W + LEFT_BASS_W);
+        }
         let mut sections = [Section::default(); SECTIONS];
         if play.practice.is_none() {
             for n in play.judge.notes() {
@@ -1060,8 +1127,9 @@ impl PlayView {
                     lane,
                     velocity,
                     rim,
+                    extra,
                 } => {
-                    let l = self.looks.lane_of(lane);
+                    let l = self.looks.note_lane(lane, extra);
                     self.flush[l.i()] = Some((now, velocity));
                     self.pads[l.i()].hit(now, rim);
                 }
@@ -1078,11 +1146,16 @@ impl PlayView {
                     judgement,
                     offset_ms,
                     note_ms,
+                    extra,
                 } => {
-                    let l = self.looks.lane_of(lane);
+                    let l = self.looks.note_lane(lane, extra);
                     if waits {
                         if !matches!(judgement, Judgement::Poor | Judgement::Miss) {
-                            self.start_fire(l, self.looks.left_bass_tinted(lane), now);
+                            self.start_fire(
+                                l,
+                                self.looks.left_bass_tinted(lane) && !l.is_extra(),
+                                now,
+                            );
                         }
                         continue;
                     }
@@ -1101,7 +1174,7 @@ impl PlayView {
                         stroke: None,
                     });
                     if !matches!(judgement, Judgement::Poor | Judgement::Miss) {
-                        self.start_fire(l, self.looks.left_bass_tinted(lane), now);
+                        self.start_fire(l, self.looks.left_bass_tinted(lane) && !l.is_extra(), now);
                     }
                     let before = self.tally.combo;
                     self.tally.add(judgement);
@@ -1199,7 +1272,14 @@ impl PlayView {
             // 音符を取った打撃は、音符のレーンに（グループで別のパッドが取ったときも音符の上に出す）
             let note = m.and_then(|i| notes.get(i));
             let lane = note.map_or(t.lane, |n| n.lane);
-            let (x, _, w, _) = chip(&looks, lane);
+            // 追加レーンに出した音符なら、追加レーンの上に
+            let (x, w) = match m.and_then(|i| play.note_extra(i)) {
+                Some(e) => (looks.layout.chip[Lane::extra(e).i()], EXTRA_CHIP_W),
+                None => {
+                    let (x, _, w, _) = chip(&looks, lane);
+                    (x, w)
+                }
+            };
             let color = match note {
                 Some(n) => self
                     .lag_digits
@@ -1306,17 +1386,25 @@ impl PlayView {
         if let Some(m) = &mut self.movies {
             m.draw(c, play.chart_ms(now_ms));
         }
-        self.draw_jacket(c, g, play);
+        // 右の列（ジャケット・曲名・コンボ・練習の欄）は、追加レーンを足して広がったぶん小さくする
+        let right = &self.right_canvas(c);
+        self.draw_jacket(right, g, play);
+        // レーンの中のものは、追加レーンを足して広がった幅を縮めて描く画面に（縮めない設定ならそのまま）
+        let outer = c;
+        let c = &c.squeezed(LANES_LEFT, self.looks.layout.squeeze);
         self.draw_lanes(c, g, now);
         self.draw_blindfold(c, g, play, now_ms, px_per_ms);
         self.draw_lines(c, g, play, now_ms, px_per_ms);
+        if let Some(ln) = self.tempo_lanes(play, px_per_ms) {
+            crate::tempo_hud::draw_lines(c, play, now_ms, ln);
+        }
         self.draw_waiting(c, play, now);
+        self.draw_chokes(c, g, play, now_ms, px_per_ms);
         self.draw_chips(c, g, play, now_ms, px_per_ms, now);
-        self.draw_tags(c, g, play, now_ms, px_per_ms);
         self.draw_hands(c, g, play, now_ms, px_per_ms);
         self.draw_shutters(c, g);
         if self.looks.progress {
-            self.draw_progress(c, g, play, now_ms);
+            self.draw_progress(outer, g, play, now_ms);
         }
         // 判定の線（8×8 の画像を横に並べる。上流は D3D の繰り返しで 559 ドットに広げている）
         if self.looks.judge_line
@@ -1334,6 +1422,8 @@ impl PlayView {
             );
         }
         self.draw_pads(c, g, now);
+        let lanes = c;
+        let c = outer;
         let practice = play.practice.is_some();
         // 基礎練習も、スコアと達成率は出さない（スコアの場所にテンポを出す）
         let scoreless = practice || play.drill.is_some();
@@ -1343,19 +1433,30 @@ impl PlayView {
         if self.looks.hit_error {
             self.hit_error.draw(c, g, now, practice);
         }
-        self.draw_combo(c, g, play, now);
-        self.draw_judges(c, g, now);
-        self.draw_fire(c, g, now);
+        self.draw_combo(right, g, play, now);
+        self.draw_judges(lanes, g, now);
+        self.draw_fire(lanes, g, now);
+        // 今の BPM と、変わる前の予告（ふつうの演奏は左の列、練習は右の練習の欄）
+        let tempo = self
+            .shows_tempo(play)
+            .then(|| crate::tempo_hud::readout(play, now_ms));
+        if let Some(r) = &tempo
+            && play.practice.is_none()
+        {
+            crate::tempo_hud::draw_column(c, g, r);
+        }
         if let Some(p) = &play.practice {
             crate::practice_hud::draw(
                 c,
+                right,
                 g,
                 p,
                 now_ms,
                 play.last_chip_ms,
                 px_per_ms,
                 self.looks.reverse,
-                self.looks.layout.extra_w(),
+                self.looks.layout.shown_extra_w(),
+                tempo.as_ref(),
             );
         }
         if let Some(d) = &play.drill {
@@ -1367,7 +1468,7 @@ impl PlayView {
                 outcome.as_ref().map(|o| &o.summary),
                 now_ms,
                 self.looks.reverse,
-                self.looks.layout.extra_w(),
+                self.looks.layout.shown_extra_w(),
             );
         }
         self.draw_failed(c, g, now);
@@ -1376,6 +1477,35 @@ impl PlayView {
         if t < 1.0 {
             c.cover(Color32::from_black_alpha(((1.0 - t) * 255.0) as u8));
         }
+    }
+
+    /// 右の列（ジャケット・曲名・コンボ・練習の欄）を描く画面。追加レーンを足して、左バスドラムのレーンを足したときより
+    /// レーンが右へ広がったら、そのぶん画面の右の端のまわりに小さくする
+    fn right_canvas(&self, c: &Canvas) -> Canvas {
+        // 進み具合のバーの右の端から少し空けた所が、右の列の左の端
+        let left = |extra: f32| PROGRESS_X + extra + 30.0;
+        let (from, to) = (left(LEFT_BASS_W), left(self.looks.layout.shown_extra_w()));
+        let k = ((RIGHT_EDGE - to) / (RIGHT_EDGE - from)).clamp(0.5, 1.0);
+        c.shrunk(RIGHT_EDGE, 360.0, k, k)
+    }
+
+    /// 今の BPM とテンポの変化を出すか（出さない設定や基礎練習なら出さない）
+    fn shows_tempo(&self, play: &Play) -> bool {
+        self.looks.tempo_cues && play.drill.is_none()
+    }
+
+    /// テンポの変わり目の線を描く場所（出さない設定や基礎練習、変化の無い曲なら None）
+    fn tempo_lanes(&self, play: &Play, px_per_ms: f32) -> Option<crate::tempo_hud::Lanes> {
+        (self.shows_tempo(play) && !play.tempo_guide.cues.is_empty()).then(|| {
+            crate::tempo_hud::Lanes {
+                x: LANES_LEFT,
+                w: self.looks.layout.width(),
+                judge_y: self.looks.judge_y(),
+                reverse: self.looks.reverse,
+                px_per_ms,
+                ahead_px: DRAW_AHEAD_PX,
+            }
+        })
     }
 
     /// ジャケットと曲名（上流 `CActPerfPanelString`）
@@ -1435,7 +1565,7 @@ impl PlayView {
     /// レーンの枠と光（上流 `CActPerfDrumsLaneFlushD`）
     /// 待ちモードで止まっているあいだ、叩くパッドのレーンの判定の線のあたりを脈打つように光らせる
     fn draw_waiting(&self, c: &Canvas, play: &Play, now: Instant) {
-        let lanes = play.waiting_lanes();
+        let lanes = play.waiting_places();
         if lanes.is_empty() {
             return;
         }
@@ -1448,8 +1578,8 @@ impl PlayView {
             (y - 110.0, 120.0)
         };
         let color = Color32::from_rgb(0xFF, 0xB8, 0x40);
-        for lane in lanes {
-            let (lx, lw) = self.looks.layout.judge[self.looks.lane_of(lane).i()];
+        for (lane, extra) in lanes {
+            let (lx, lw) = self.looks.layout.judge[self.looks.note_lane(lane, extra).i()];
             let (x, w) = (lx as f32 + 2.0, lw as f32 - 4.0);
             c.fill(x, top, w, h, color.gamma_multiply(0.18 + 0.22 * pulse));
             c.frame(x, top, w, h, color.gamma_multiply(0.6 + 0.4 * pulse));
@@ -1482,16 +1612,21 @@ impl PlayView {
             && alpha > 0.0
         {
             for (l, sx, w) in PANEL {
-                if l == Lane::LBD {
-                    // 足した左バスドラムのレーン（LP の枠を水色に）
-                    if layout.left_bass_lane
-                        && let Some(t) = g.skin.tex_made(paret, "left_bass", left_bass_panel)
-                    {
-                        panel(&t, layout.panel[l.i()], src(0.0, 0.0, w, 720.0));
-                    }
+                if !layout.shows(l) {
                     continue;
                 }
-                panel(&t, layout.panel[l.i()], src(sx, 0.0, w, 720.0));
+                // 足した左バスドラムのレーンは LP の枠を水色に、追加レーンは銀色に
+                let made = match l {
+                    Lane::LBD => g.skin.tex_made(paret, "left_bass", left_bass_panel),
+                    Lane::EX1 | Lane::EX2 => g.skin.tex_made(paret, "extra", extra_panel),
+                    _ => {
+                        panel(&t, layout.panel[l.i()], src(sx, 0.0, w, 720.0));
+                        continue;
+                    }
+                };
+                if let Some(t) = made {
+                    panel(&t, layout.panel[l.i()], src(0.0, 0.0, w, 720.0));
+                }
             }
         }
         let (flush, reverse) = (self.looks.lane_flush, self.looks.reverse);
@@ -1514,12 +1649,7 @@ impl PlayView {
             let (w, name) = FLUSH[i];
             let rev = if reverse { " reverse" } else { "" };
             let rel = format!("Graphics/ScreenPlayDrums lane flush {name}{rev}.png");
-            let tex = if i == Lane::LBD.i() {
-                left_bass_tinted_tex(g, &rel)
-            } else {
-                g.skin.tex(&rel)
-            };
-            let Some(t) = tex else {
+            let Some(t) = lane_tex(g, ALL_LANES[i], &rel) else {
                 continue;
             };
             let step = (v as i32 * 740 / 100) as f32;
@@ -1707,6 +1837,14 @@ impl PlayView {
         let rim_tex = (looks.rim != RimLook::Off && play.has_rim_notes())
             .then(|| rim_tex(g))
             .flatten();
+        // 特殊な音の音符の絵（区別しない設定か、叩く特殊な音が無ければ作らない）
+        let kind_tex = (looks.kinds != KindLook::Off && play.has_kinds())
+            .then(|| kind_tex(g))
+            .flatten();
+        // ライドのベルの音符の絵（区別しない設定か、譜面にベルの音符が無ければ作らない）
+        let bell_tex = (looks.bell.shows() && play.has_ride_bells())
+            .then(|| bell_tex(g))
+            .flatten();
         let ahead = |ms: f64| ((ms - now_ms) as f32) * px_per_ms;
         let visible = |ms: f64| {
             let y = looks.ahead_y(ahead(ms));
@@ -1716,8 +1854,12 @@ impl PlayView {
         let frame = count(self.entered, now, 70.0) as u32 % 8;
         let notes = play.judge.notes();
         let from = notes.partition_point(|n| n.ms < now_ms - 1000.0);
-        // レーン、y、濃さ、スネアのどこで叩く音符か
-        let mut shown: Vec<(DrumLane, f32, f32, Stroke)> = Vec::new();
+        let mut shown: Vec<ShownChip> = Vec::new();
+        let extra_lane = |e: Option<usize>| e.map(Lane::extra).filter(|&x| looks.layout.shows(x));
+        let kind_row = |k: Option<dtx::SoundKind>| {
+            kind_tex.as_ref()?;
+            looks.kinds.row(k?)
+        };
         for (i, n) in notes.iter().enumerate().skip(from) {
             let y = looks.ahead_y(ahead(n.ms));
             if looks.beyond_edge(y) {
@@ -1732,7 +1874,15 @@ impl PlayView {
                 continue;
             }
             if let Some(alpha) = looks.chip_alpha(ahead(n.ms)) {
-                shown.push((n.lane, y, alpha, play.note_stroke(n)));
+                shown.push((
+                    n.lane,
+                    y,
+                    alpha,
+                    play.note_stroke(n),
+                    kind_row(play.judge.kind_of(i)),
+                    extra_lane(play.note_extra(i)),
+                    play.is_ride_bell(n.lane, n.wav),
+                ));
             }
         }
         // 聞いてまねるのお手本の音符は、流して見せ、判定の線に来たら消える（自動で鳴る）
@@ -1746,7 +1896,15 @@ impl PlayView {
                     break;
                 }
                 if let Some(alpha) = looks.chip_alpha(ahead(ms)) {
-                    shown.push((lane, looks.ahead_y(ahead(ms)), 0.85 * alpha, Stroke::Head));
+                    shown.push((
+                        lane,
+                        looks.ahead_y(ahead(ms)),
+                        0.85 * alpha,
+                        Stroke::Head,
+                        None,
+                        None,
+                        false,
+                    ));
                 }
             }
         }
@@ -1761,6 +1919,9 @@ impl PlayView {
                         looks.ahead_y(ahead(ms)),
                         0.85 * alpha,
                         play.stroke_of(lane, wav),
+                        kind_row(play.judge.kind_at(wav, lane)),
+                        extra_lane(play.extra_at(wav, lane)),
+                        play.is_ride_bell(lane, wav),
                     ));
                 }
             }
@@ -1773,6 +1934,9 @@ impl PlayView {
                         looks.ahead_y(ahead(ms)),
                         0.35 * alpha,
                         play.stroke_of(lane, wav),
+                        kind_row(play.judge.kind_at(wav, lane)),
+                        extra_lane(play.extra_at(wav, lane)),
+                        play.is_ride_bell(lane, wav),
                     ));
                 }
             }
@@ -1789,13 +1953,14 @@ impl PlayView {
                 if visible(n.ms)
                     && let Some(alpha) = looks.chip_alpha(ahead(n.ms))
                 {
-                    shown.push((n.lane, y, 0.3 * alpha, Stroke::Head));
+                    shown.push((n.lane, y, 0.3 * alpha, Stroke::Head, None, None, false));
                 }
             }
         }
-        for &(lane, y, alpha, _) in &shown {
+        for &(lane, y, alpha, _, kind, extra, _) in &shown {
             let (x, sx, w, pattern) = chip(&looks, lane);
-            if !pattern {
+            // 特殊な音の音符は、レーンの色の光（模様）を敷かない（形や色が変わっているので）
+            if !pattern || kind.is_some() || extra.is_some() {
                 continue;
             }
             c.draw_opt(
@@ -1809,8 +1974,56 @@ impl PlayView {
                 },
             );
         }
-        for &(lane, y, alpha, stroke) in &shown {
+        for &(lane, y, alpha, stroke, kind, extra, bell) in &shown {
+            // 特殊な音の追加レーンの音符は、白い列のチップから作った特殊な音の絵（区別しない設定なら白いチップ）
+            if let Some(x) = extra {
+                let x = looks.layout.chip[x.i()];
+                let (tex, top) = match (&kind_tex, kind) {
+                    (Some(kt), Some(top)) => (kt, top),
+                    _ => (&t, 0.0),
+                };
+                c.draw_opt(
+                    tex,
+                    x - 5.0,
+                    y - 32.0,
+                    Opt {
+                        src: Some(src(EXTRA_CHIP_SX, top, EXTRA_CHIP_W, 64.0)),
+                        alpha,
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
             let (x, sx, w, _) = chip(&looks, lane);
+            if let (Some(kt), Some(top)) = (&kind_tex, kind)
+                && !looks.left_bass_tinted(lane)
+            {
+                c.draw_opt(
+                    kt,
+                    x - 5.0,
+                    y - 32.0,
+                    Opt {
+                        src: Some(src(sx, top, w, 64.0)),
+                        alpha,
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
+            // ライドのベルの音符は、ライドのチップから作ったベルの絵（[`crate::bell_look`]）
+            if let (true, Some(bt), Some(top)) = (bell, &bell_tex, looks.bell.top()) {
+                c.draw_opt(
+                    bt,
+                    x - 5.0,
+                    y - 32.0,
+                    Opt {
+                        src: Some(src(0.0, top, RD_CHIP_W as f32, 64.0)),
+                        alpha,
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
             if let (Some(rt), Some(rsx)) = (&rim_tex, looks.rim.sx(stroke)) {
                 c.draw_opt(
                     rt,
@@ -1837,29 +2050,82 @@ impl PlayView {
         }
     }
 
-    /// スプラッシュ・チャイナの音符の上に、SPLASH・CHINA の札を付ける（2026-12-02 ユーザーが見本から選んだ）
-    fn draw_tags(&self, c: &Canvas, g: &mut Gfx, play: &Play, now_ms: f64, px_per_ms: f32) {
-        let looks = self.looks;
-        if !looks.cymbal_tags || !play.has_cymbal_kinds() {
+    /// シンバルのチョーク（譜面で決めた、叩いたシンバルを握って止める所）の印。止める所に印を出し、線の形なら
+    /// 止めるシンバルの音符から印まで線を伸ばす（音符より下に描く）。握れたら印は消え、握り損ねたら流れていく。
+    /// 自動で止めるものは判定の線で消える。印はレーンの色と形だけで、文字は使わない
+    fn draw_chokes(&self, c: &Canvas, g: &Gfx, play: &Play, now_ms: f64, px_per_ms: f32) {
+        let chokes = play.chokes();
+        if chokes.is_empty() {
             return;
         }
+        let Some(t) = choke_tex(g) else {
+            return;
+        };
+        let looks = self.looks;
         let ahead = |ms: f64| ((ms - now_ms) as f32) * px_per_ms;
-        let notes = play.judge.notes();
+        let notes = chokes.notes();
         let from = notes.partition_point(|n| n.ms < now_ms - 1000.0);
         for (i, n) in notes.iter().enumerate().skip(from) {
             let y = looks.ahead_y(ahead(n.ms));
             if looks.beyond_edge(y) {
                 break;
             }
-            if play.judge.is_done(i) || ahead(n.ms) > DRAW_AHEAD_PX || play.hides_note(i) {
+            if ahead(n.ms) > DRAW_AHEAD_PX + 64.0 {
                 continue;
             }
-            let Some(kind) = play.judge.kind_of(i).filter(|k| k.is_cymbal()) else {
+            let gone = match chokes.result(i) {
+                Some(ChokeResult::Made { .. }) => true,
+                Some(ChokeResult::Missed) => false,
+                None => chokes.is_auto(i) && n.ms <= now_ms,
+            };
+            // 止めるのが判定する音符のものだけ（自動で鳴らす特殊な音の音符は流していないことが多い）
+            let Some((from_ms, Some(k))) = play.choke_from(i).map(|f| (f.ms, f.note)) else {
                 continue;
             };
-            if let Some(alpha) = looks.chip_alpha(ahead(n.ms)) {
-                draw_tag(c, g, &looks, (n.lane, y), kind, alpha);
+            if gone || play.hides_note(k) {
+                continue;
             }
+            let Some(alpha) = looks.chip_alpha(ahead(n.ms)) else {
+                continue;
+            };
+            let (x, sx, w) = match play.note_extra(k).map(Lane::extra) {
+                Some(e) if looks.layout.shows(e) => {
+                    (looks.layout.chip[e.i()], EXTRA_CHIP_SX, EXTRA_CHIP_W)
+                }
+                _ => {
+                    let (x, sx, w, _) = chip(&looks, n.lane);
+                    (x, sx, w)
+                }
+            };
+            if looks.choke.draws_line() {
+                // 音符がもう判定の線を過ぎていれば、判定の線から（鳴っている間）
+                let start = from_ms.max(now_ms.min(n.ms));
+                let ys = looks.ahead_y(ahead(start));
+                let (top, bottom) = (y.min(ys) + 8.0, y.max(ys) - 8.0);
+                if bottom > top {
+                    c.draw_opt(
+                        &t,
+                        x - 5.0,
+                        top,
+                        Opt {
+                            src: Some(src(sx, LINE_ROW, w, 64.0)),
+                            sy: (bottom - top) / 64.0,
+                            alpha: 0.85 * alpha,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            c.draw_opt(
+                &t,
+                x - 5.0,
+                y - 32.0,
+                Opt {
+                    src: Some(src(sx, looks.choke.mark_row(), w, 64.0)),
+                    alpha,
+                    ..Default::default()
+                },
+            );
         }
     }
 
@@ -2062,7 +2328,7 @@ impl PlayView {
     /// 進み具合のバー（上流 `CActPerfProgressBar`）
     fn draw_progress(&self, c: &Canvas, g: &Gfx, play: &Play, now_ms: f64) {
         // 左バスドラムのレーンを足したら、そのぶん右へ
-        let x = PROGRESS_X + self.looks.layout.extra_w();
+        let x = PROGRESS_X + self.looks.layout.shown_extra_w();
         const Y: f32 = 15.0;
         const W: f32 = 20.0;
         const H: f32 = 540.0;
@@ -2126,11 +2392,23 @@ impl PlayView {
                 continue;
             }
             let x = self.looks.layout.pad[l.i()];
-            let (sx, sy) = PADS[l.i()];
+            let (sx, sy) = match l {
+                Lane::EX1 | Lane::EX2
+                    if self.looks.extra_pads[l.i() - Lane::EX1.i()] == ExtraPad::Drum =>
+                {
+                    PADS[Lane::HT.i()]
+                }
+                _ => PADS[l.i()],
+            };
             let st = self.pads[l.i()];
             let y = if self.looks.reverse { 70.0 } else { 570.0 } + st.dip as f32;
             let s = src(sx, sy, 96.0, 96.0);
-            if let Some(t) = &pads {
+            if l.is_extra() {
+                // 追加レーンのパッドは銀色のシンバルか太鼓
+                if let Some(t) = lane_tex(g, l, "Graphics/7_pads.png") {
+                    c.part(&t, x, y, s);
+                }
+            } else if let Some(t) = &pads {
                 c.part(t, x, y, s);
             }
             // スネアのリムで叩いたら、面でなく黄色い輪を光らせる
@@ -2277,7 +2555,7 @@ impl PlayView {
         }
         let combo = self.tally.combo;
         // 左バスドラムのレーンを足して右へ寄った進み具合のバーに、コンボの数字がかからないように
-        let shift = if self.looks.layout.left_bass_lane {
+        let shift = if self.looks.layout.shown_extra_w() > 0.0 {
             COMBO_SHIFT
         } else {
             0.0
@@ -2391,8 +2669,14 @@ impl PlayView {
                 continue;
             }
             let (lx, lw) = self.looks.layout.judge[i];
-            let row = JUDGE_ROW[i];
-            let xc = lx + lw / 2;
+            let row = self.looks.layout.judge_row[i];
+            let mut xc = lx + lw / 2;
+            if self.looks.layout.extra.iter().any(|&e| e) {
+                // 追加レーンを足したら、端のレーンの判定の文字がレーンの外（左のスコアの欄・右の進み具合）に出ないよう内側へ寄せる
+                let left = LANES_LEFT as i32 + JUDGE_HALF_W;
+                let right = (LANES_LEFT + self.looks.layout.width()) as i32 - JUDGE_HALF_W;
+                xc = xc.clamp(left, right.max(left));
+            }
             let x = (xc - 122) as f32;
             let y = (base + row * step - 87) as f32;
             if let Some(t) = &strings {
@@ -2460,12 +2744,7 @@ impl PlayView {
                 "Graphics/ScreenPlayDrums chip star_{}.png",
                 FIRE[s.lane.i()]
             );
-            let tex = if s.lane == Lane::LBD {
-                left_bass_tinted_tex(g, &rel)
-            } else {
-                g.skin.tex(&rel)
-            };
-            if let Some(t) = tex {
+            if let Some(t) = lane_tex(g, s.lane, &rel) {
                 let f = s.radius * (std::f32::consts::FRAC_PI_2 * v as f32 / 100.0).cos();
                 c.draw_rot(
                     &t,
@@ -2527,12 +2806,7 @@ impl PlayView {
                 continue;
             }
             let rel = format!("Graphics/ScreenPlayDrums chip fire_{}.png", FIRE[i]);
-            let tex = if i == Lane::LBD.i() {
-                left_bass_tinted_tex(g, &rel)
-            } else {
-                g.skin.tex(&rel)
-            };
-            let Some(t) = tex else {
+            let Some(t) = lane_tex(g, ALL_LANES[i], &rel) else {
                 continue;
             };
             let f = 0.4 + 0.8 * (v / 50.0 * std::f64::consts::FRAC_PI_2).cos() as f32;
@@ -2556,6 +2830,220 @@ const GAUGE_MIN: f64 = -0.1;
 const FAIL_CLOSE: f64 = 200.0;
 /// STAGE FAILED を出しておく時間（上流は 2 ミリ秒 × 1000）
 const FAIL_FOR: Duration = Duration::from_millis(2000);
+
+/// 小さく流して見せるレーンのチョーク（[`draw_mini_lanes`]）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MiniChoke {
+    pub lane: DrumLane,
+    /// 止めるシンバルの音符の時刻
+    pub from_ms: f64,
+    /// 止める所。None なら印を出さない（書かないことにしたチョーク）
+    pub ms: Option<f64>,
+    /// 実際に握った所。薄いふちで出す
+    pub grip_ms: Option<f64>,
+}
+
+/// 小さく流して見せるレーンの、演奏の画面での高さ（パッドの下の端まで）
+const MINI_LANES_H: f32 = 668.0;
+
+/// 譜面の一部を、演奏の画面と同じ絵で小さく流して見せる（拾ったチョークを確かめる画面の右のレーン）。
+/// `rect`（x, y, 幅, 高さ）の中に、レーンの板・小節線と拍線・チョークの印・音符・判定の線・パッドだけを描く。
+/// 音符と印は判定の線で消え（自動で叩く）、そのレーンのパッドを少し光らせる。拍の線は設定によらず出す
+/// （どの拍に止めるかを見る画面なので）。Sudden・Hidden も効かせない
+#[allow(clippy::too_many_arguments)]
+pub fn draw_mini_lanes(
+    base: &Canvas,
+    g: &Gfx,
+    looks: &Looks,
+    (x, y, w, h): (f32, f32, f32, f32),
+    notes: &[(f64, DrumLane)],
+    lines: &[crate::game::BeatLine],
+    chokes: &[MiniChoke],
+    now_ms: f64,
+    px_per_ms: f32,
+) {
+    // 演奏の画面のレーン（左バスドラムのレーンを足して縮めたあとの幅）を `rect` に収める
+    let layout = looks.layout;
+    let q = layout.squeeze;
+    let (src_w, src_h) = (layout.width() * q, MINI_LANES_H);
+    let k = (w / src_w).min(h / src_h);
+    let (tx, ty) = (x + (w - src_w * k) / 2.0, y + (h - src_h * k) / 2.0);
+    let kx = q * k;
+    if !(kx < 1.0 && k < 1.0) {
+        return;
+    }
+    let c = &base.with_clip(base.rect(x, y, w, h)).shrunk(
+        (tx - LANES_LEFT * kx) / (1.0 - kx),
+        ty / (1.0 - k),
+        kx,
+        k,
+    );
+    let paret = if looks.dark_lanes {
+        "Graphics/7_Paret_Dark.png"
+    } else {
+        "Graphics/7_Paret.png"
+    };
+    if let Some(t) = g.skin.tex(paret) {
+        for (l, sx, pw) in PANEL {
+            if !layout.shows(l) || l.is_extra() {
+                continue;
+            }
+            let (tex, sx) = match l {
+                Lane::LBD => match g.skin.tex_made(paret, "left_bass", left_bass_panel) {
+                    Some(lb) => (lb, 0.0),
+                    None => continue,
+                },
+                _ => (t.clone(), sx),
+            };
+            c.part(&tex, layout.panel[l.i()], 0.0, src(sx, 0.0, pw, 720.0));
+        }
+    }
+    let Some(chips) = crate::note_colors::chips(g, looks.palette) else {
+        return;
+    };
+    let y_of = |ms: f64| looks.ahead_y(((ms - now_ms) as f32) * px_per_ms);
+    let on_screen = |y: f32| (-64.0..MINI_LANES_H + 64.0).contains(&y);
+    // 小節線と拍線
+    for l in lines {
+        let ly = y_of(l.ms);
+        if (-4.0..724.0).contains(&ly) {
+            let sy = if l.bar { 769.0 } else { 772.0 };
+            c.draw_opt(
+                &chips,
+                LANES_LEFT,
+                ly - 1.0,
+                Opt {
+                    src: Some(src(0.0, sy, 559.0, 2.0)),
+                    sx: layout.width() / 559.0,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    // チョークの印（音符より下に）と、握った所の薄いふち
+    if let Some(t) = choke_tex(g) {
+        for ch in chokes {
+            let (cx, sx, cw, _) = chip(looks, ch.lane);
+            if let Some(ms) = ch.ms.filter(|&ms| ms >= now_ms) {
+                let my = y_of(ms);
+                if looks.choke.draws_line() {
+                    let ys = y_of(ch.from_ms.max(now_ms));
+                    let (top, bottom) = (my.min(ys) + 8.0, my.max(ys) - 8.0);
+                    if bottom > top && bottom > -64.0 && top < MINI_LANES_H {
+                        c.draw_opt(
+                            &t,
+                            cx - 5.0,
+                            top,
+                            Opt {
+                                src: Some(src(sx, LINE_ROW, cw, 64.0)),
+                                sy: (bottom - top) / 64.0,
+                                alpha: 0.85,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+                if on_screen(my) {
+                    c.part(
+                        &t,
+                        cx - 5.0,
+                        my - 32.0,
+                        src(sx, looks.choke.mark_row(), cw, 64.0),
+                    );
+                }
+            }
+            if let Some(gy) = ch.grip_ms.filter(|&ms| ms >= now_ms).map(y_of)
+                && on_screen(gy)
+            {
+                crate::settings_ui::round_frame(
+                    c,
+                    cx + 2.0,
+                    gy - 8.0,
+                    cw - 14.0,
+                    16.0,
+                    6.0,
+                    1.5,
+                    Color32::from_white_alpha(150),
+                );
+            }
+        }
+    }
+    // 音符（判定の線を過ぎたら消す）。模様は 70 ミリ秒ごとに 8 コマ
+    let left_bass = matches!(looks.lbd, LbdLook::BdLane | LbdLook::OwnLane)
+        .then(|| left_bass_tex(g))
+        .flatten();
+    let tex_of = |lane: DrumLane| match &left_bass {
+        Some(lb) if looks.left_bass_tinted(lane) => lb,
+        _ => &chips,
+    };
+    let frame = (now_ms.max(0.0) / 70.0) as u32 % 8;
+    let from = notes.partition_point(|n| n.0 < now_ms);
+    let shown: Vec<(DrumLane, f32)> = notes[from..]
+        .iter()
+        .map(|&(ms, lane)| (lane, y_of(ms)))
+        .take_while(|&(_, ny)| !looks.beyond_edge(ny))
+        .filter(|&(_, ny)| on_screen(ny))
+        .collect();
+    for &(lane, ny) in &shown {
+        let (cx, sx, cw, pattern) = chip(looks, lane);
+        if pattern {
+            c.part(
+                tex_of(lane),
+                cx - 5.0,
+                ny - 32.0,
+                src(sx, 128.0 + frame as f32 * 64.0, cw, 64.0),
+            );
+        }
+    }
+    for &(lane, ny) in &shown {
+        let (cx, sx, cw, _) = chip(looks, lane);
+        c.part(tex_of(lane), cx - 5.0, ny - 32.0, src(sx, 0.0, cw, 64.0));
+    }
+    // 判定の線
+    if let Some(t) = g.skin.tex("Graphics/ScreenPlayDrums hit-bar.png") {
+        c.draw_opt(
+            &t,
+            LANES_LEFT,
+            looks.judge_y(),
+            Opt {
+                src: Some(src(0.0, 0.0, t.w, 6.0)),
+                sx: layout.width() / t.w,
+                ..Default::default()
+            },
+        );
+    }
+    // パッド。少し前に音符が判定の線を過ぎたレーンは光らせる
+    let pads = g.skin.tex("Graphics/7_pads.png");
+    let flush = g.skin.tex("Graphics/ScreenPlayDrums pads flush.png");
+    let pad_y = if looks.reverse { 70.0 } else { 570.0 };
+    for l in PAD_ORDER {
+        if !layout.shows(l) || l.is_extra() {
+            continue;
+        }
+        let (sx, sy) = PADS[l.i()];
+        let s = src(sx, sy, 96.0, 96.0);
+        if let Some(t) = &pads {
+            c.part(t, layout.pad[l.i()], pad_y, s);
+        }
+        let last = notes[..from]
+            .iter()
+            .rev()
+            .take_while(|n| now_ms - n.0 < 200.0)
+            .find(|n| looks.lane_of(n.1) == l);
+        if let (Some(t), Some(n)) = (&flush, last) {
+            c.draw_opt(
+                t,
+                layout.pad[l.i()],
+                pad_y,
+                Opt {
+                    src: Some(s),
+                    alpha: (1.0 - (now_ms - n.0) as f32 / 200.0).clamp(0.0, 1.0),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}
 
 /// 7_SkillPanel.png に出す数字
 pub struct PanelNumbers<'a> {

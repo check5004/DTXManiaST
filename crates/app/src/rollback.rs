@@ -7,6 +7,9 @@
 //! - 選んで「はい」でダウンロードし、終わったら呼んだ側が記録と設定をバックアップしてアプリを終える。
 //!   終えたあと Velopack がそのバージョンを入れて起動し直す（[`Rollback::apply_on_exit`]）
 //! - 戻したあとも、新しいバージョンのお知らせはいつもどおり出る
+//! - 記録の置き場所を変えているときは、変えた場所を読めないバージョン（[`RECORDS_FOLDER_AFTER`] まで）には戻せない
+//! - 設定のファイルの `[settings]` の表の外に、戻す先より後で足した項目（[`LATER_SETTINGS`]）があれば、戻す前に知らせる。
+//!   前のバージョンは知らない項目を読み飛ばし、設定を保存するときに書かないので、その項目は消える
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
@@ -17,6 +20,35 @@ use crate::update;
 
 /// 戻せる一番古いバージョン（アプリの名前を DTXManiaST に変えたバージョン）
 pub const OLDEST: &str = "0.18.0";
+
+/// 記録の置き場所（[`crate::app_dirs`] の records-folder.txt）を読めないバージョンの、一番新しいもの。
+/// 置き場所を選べるようにしたのは、この次のバージョンから
+pub const RECORDS_FOLDER_AFTER: &str = "0.23.0";
+
+/// 設定のファイルの `[settings]` の表の外に足した項目と、足したバージョン（古い順）。
+/// [`crate::config::Config`] にじかに項目を足したら、ここにも足す（`[settings]` の表の項目は、前のバージョンでも残る）
+pub const LATER_SETTINGS: &[(&str, i18n::Tr)] = &[
+    (
+        "0.20.0",
+        i18n::tr("Double Trigger Filter", "二度打ちを無視"),
+    ),
+    ("0.21.0", i18n::tr("Drum Mix", "ドラムの音のバランス")),
+];
+
+/// 記録の置き場所を変えている（`chosen`）とき、`version` に戻すと記録が見えなくなるか
+pub fn loses_records_folder(version: &str, chosen: bool) -> bool {
+    chosen && update::numbers(version) <= update::numbers(RECORDS_FOLDER_AFTER)
+}
+
+/// `version` に戻して設定を保存すると消える設定の名前（[`LATER_SETTINGS`] のうち、そのバージョンより後に足したもの）
+pub fn settings_lost(version: &str) -> Vec<&'static str> {
+    let v = update::numbers(version);
+    LATER_SETTINGS
+        .iter()
+        .filter(|(since, _)| v < update::numbers(since))
+        .map(|(_, name)| name.get())
+        .collect()
+}
 
 /// 一覧の 1 行（新しい順）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,5 +428,26 @@ mod tests {
         let _ja = i18n::scoped(i18n::Lang::Ja);
         assert_eq!(size_label(27_897_602), "約 28 MB");
         assert_eq!(size_label(10), "約 1 MB");
+    }
+
+    #[test]
+    fn versions_that_cannot_read_a_chosen_records_folder_are_held_back() {
+        assert!(loses_records_folder("0.23.0", true));
+        assert!(loses_records_folder("0.18.0", true));
+        assert!(!loses_records_folder("0.23.1", true));
+        assert!(!loses_records_folder("0.24.0", true));
+        assert!(!loses_records_folder("0.18.0", false));
+    }
+
+    #[test]
+    fn settings_added_later_are_named_before_going_back() {
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        assert_eq!(
+            settings_lost("0.19.0"),
+            ["二度打ちを無視", "ドラムの音のバランス"]
+        );
+        assert_eq!(settings_lost("0.20.0"), ["ドラムの音のバランス"]);
+        assert!(settings_lost("0.21.0").is_empty());
+        assert!(settings_lost("0.23.0").is_empty());
     }
 }

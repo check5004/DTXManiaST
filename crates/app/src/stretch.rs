@@ -297,6 +297,8 @@ mod tests {
             pan: 0.0,
             len_ms: None,
             hat: None,
+            lane: None,
+            part: crate::drum_mix::Part::Bgm,
         };
         // 音 1 は 2ms から、音 2 は区間より前の -5ms から鳴っている
         let out = mix_bgm(
@@ -325,6 +327,8 @@ mod tests {
             pan: 0.5,
             len_ms: Some(10.0),
             hat: None,
+            lane: None,
+            part: crate::drum_mix::Part::Bgm,
         };
         let out = mix_bgm(&[voice], &sounds, 1000, 0.0, 20.0);
         let left: Vec<f32> = out.iter().step_by(2).copied().collect();
@@ -351,6 +355,8 @@ mod tests {
             pan: 0.0,
             len_ms: None,
             hat: None,
+            lane: None,
+            part: crate::drum_mix::Part::Bgm,
         };
         let five: Vec<AutoVoice> = (0..5).map(|i| v(f64::from(i), 1)).collect();
         let out = mix_bgm(&five, &sounds, 1000, 0.0, 30.0);

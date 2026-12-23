@@ -123,7 +123,9 @@ fn copy_into(dir: &Path, records: &Path, tomls: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
-/// 設定のフォルダの *.toml（設定、音源の書き戻しの値など）
+/// 設定のフォルダの *.toml（設定、音源のキットの名前など）。音源の書き戻しの記録（[`crate::module_link::is_journal_file`]）は
+/// 入れない。記録は今の音源の値を書き戻すためのもので、古い記録を戻すと、古い値を音源に書いてしまう。
+/// 前のバージョンのバックアップには入っているので、戻すときもここで外す
 fn toml_files(config: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(config) else {
         return Vec::new();
@@ -132,6 +134,11 @@ fn toml_files(config: &Path) -> Vec<PathBuf> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "toml"))
+        .filter(|p| {
+            !p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(crate::module_link::is_journal_file)
+        })
         .collect();
     v.sort();
     v
@@ -378,7 +385,8 @@ fn stage_in(data: &Path, zip_path: &Path) -> Result<PathBuf> {
         // フォルダの中のものや、記録と設定でないものは使わない
         let ok = entry.is_file()
             && !name.contains(['/', '\\'])
-            && (name == RECORDS || name.ends_with(".toml"));
+            && (name == RECORDS || name.ends_with(".toml"))
+            && !crate::module_link::is_journal_file(&name);
         if !ok {
             continue;
         }
@@ -431,6 +439,7 @@ mod tests {
     fn once_a_day_and_again_when_the_version_changes() {
         let d = temp("daily");
         std::fs::write(d.join("config.toml"), "level = 1\n").unwrap();
+        std::fs::write(d.join("v51_kits.toml"), "names = []\n").unwrap();
         std::fs::write(d.join("module_restore.toml"), "x = 1\n").unwrap();
         std::fs::write(d.join("dtxmaniast.log"), "log").unwrap();
         records::Records::open(&d.join(RECORDS)).unwrap();
@@ -438,7 +447,11 @@ mod tests {
         let first = run(&d, &d, "2026-12-03_090000", "0.19.0").unwrap().unwrap();
         assert!(first.join(RECORDS).is_file());
         assert!(first.join("config.toml").is_file());
-        assert!(first.join("module_restore.toml").is_file());
+        assert!(first.join("v51_kits.toml").is_file());
+        assert!(
+            !first.join("module_restore.toml").exists(),
+            "音源の書き戻しの記録は写さない"
+        );
         assert!(!first.join("dtxmaniast.log").exists(), "ログは写さない");
         // 同じ日・同じバージョンなら取らない
         assert_eq!(run(&d, &d, "2026-12-03_210000", "0.19.0").unwrap(), None);
@@ -518,6 +531,60 @@ mod tests {
         // 印は 1 回で消える
         assert!(!d.join(PENDING).exists());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_drum_module_journal_is_never_put_back() {
+        // 0.20〜0.23 のバックアップには、音源の書き戻しの記録が入っている
+        let d = temp("journal");
+        std::fs::write(d.join("config.toml"), "level = 1\n").unwrap();
+        let old = d.join(DIR).join("2026-12-01_090000_v0.22.0");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("config.toml"), "level = 3\n").unwrap();
+        std::fs::write(old.join("module_restore.toml"), "old = 1\n").unwrap();
+        std::fs::write(old.join("v51_restore.toml"), "old = 1\n").unwrap();
+        // 今の音源の記録（書き戻す前に落ちたなど）
+        std::fs::write(d.join("module_restore.toml"), "now = 1\n").unwrap();
+
+        request_in(&d, &old).unwrap();
+        apply_in(&d, &d, "2026-12-03_100000", "0.24.0").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.join("config.toml")).unwrap(),
+            "level = 3\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.join("module_restore.toml")).unwrap(),
+            "now = 1\n"
+        );
+        assert!(!d.join("v51_restore.toml").exists());
+
+        // 書き出しにも入れず、ほかの PC の ZIP にあっても読まない
+        let out = temp("journal-out");
+        let zip = out.join("backup.zip");
+        export_in(&d, &d, &zip, "0.24.0", "2026-12-03 10:00").unwrap();
+        let mut names: Vec<String> = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap())
+            .unwrap()
+            .file_names()
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        assert_eq!(names, [NOTE, "config.toml"]);
+        let foreign = out.join("foreign.zip");
+        {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&foreign).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("config.toml", opts).unwrap();
+            z.write_all(b"level = 5\n").unwrap();
+            z.start_file("module_restore.toml", opts).unwrap();
+            z.write_all(b"foreign = 1\n").unwrap();
+            z.finish().unwrap();
+        }
+        let staged = stage_in(&d, &foreign).unwrap();
+        assert!(staged.join("config.toml").is_file());
+        assert!(!staged.join("module_restore.toml").exists());
+        for p in [&d, &out] {
+            std::fs::remove_dir_all(p).unwrap();
+        }
     }
 
     #[test]

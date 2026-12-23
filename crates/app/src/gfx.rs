@@ -139,6 +139,9 @@ pub struct Canvas {
     painter: egui::Painter,
     origin: Pos2,
     scale: f32,
+    /// 縮めて描く（(`.0`, `.1`) を軸に、横を `.2` 倍・縦を `.3` 倍。縮めないなら倍率 1）。特殊な音の追加レーンを
+    /// 足して広がったレーンを元の幅に収めるときや、右の列を小さくするときに使う
+    shrink: (f32, f32, f32, f32),
 }
 
 impl Canvas {
@@ -158,7 +161,29 @@ impl Canvas {
             painter,
             origin,
             scale,
+            shrink: (0.0, 0.0, 1.0, 1.0),
         }
+    }
+
+    /// 同じ画面に、x = `left` を軸に横だけを `k` 倍に縮めて描く画面（`k` が 1 ならそのまま）
+    pub fn squeezed(&self, left: f32, k: f32) -> Canvas {
+        self.shrunk(left, 0.0, k, 1.0)
+    }
+
+    /// 同じ画面に、(`ax`, `ay`) を軸に横を `kx` 倍・縦を `ky` 倍に縮めて描く画面
+    pub fn shrunk(&self, ax: f32, ay: f32, kx: f32, ky: f32) -> Canvas {
+        Canvas {
+            painter: self.painter.clone(),
+            origin: self.origin,
+            scale: self.scale,
+            shrink: (ax, ay, kx, ky),
+        }
+    }
+
+    /// 縮め方を通した座標
+    fn shrink_xy(&self, x: f32, y: f32) -> Vec2 {
+        let (ax, ay, kx, ky) = self.shrink;
+        vec2(ax + (x - ax) * kx, ay + (y - ay) * ky)
     }
 
     /// NX の 1 ピクセルが egui の何ポイントか
@@ -167,17 +192,22 @@ impl Canvas {
     }
 
     pub fn pos(&self, x: f32, y: f32) -> Pos2 {
-        self.origin + vec2(x, y) * self.scale
+        self.origin + self.shrink_xy(x, y) * self.scale
     }
 
     pub fn rect(&self, x: f32, y: f32, w: f32, h: f32) -> Rect {
-        Rect::from_min_size(self.pos(x, y), vec2(w, h) * self.scale)
+        let (_, _, kx, ky) = self.shrink;
+        Rect::from_min_size(self.pos(x, y), vec2(w * kx, h * ky) * self.scale)
     }
 
     /// egui の座標を NX の座標に
     pub fn to_nx(&self, p: Pos2) -> Pos2 {
         let v: Vec2 = (p - self.origin) / self.scale;
-        pos2(v.x, v.y)
+        let (ax, ay, kx, ky) = self.shrink;
+        pos2(
+            ax + (v.x - ax) / kx.max(0.01),
+            ay + (v.y - ay) / ky.max(0.01),
+        )
     }
 
     pub fn painter(&self) -> &egui::Painter {
@@ -190,6 +220,7 @@ impl Canvas {
             painter: self.painter.with_clip_rect(clip),
             origin: self.origin,
             scale: self.scale,
+            shrink: self.shrink,
         }
     }
 

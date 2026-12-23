@@ -43,8 +43,9 @@ const LAG_SESSIONS: usize = 300;
 /// おすすめを出すときの、この曲の名前（ほかの曲はフォルダの名前で見分ける）
 const THIS_SONG: &str = "\0this";
 
-/// 記録のセッションのずれを、補正を足し戻した生のずれにする。`charts` はこの曲の譜面
-fn lag_sample(l: SessionLag, charts: &[PathBuf]) -> LagSample {
+/// 記録のセッションのずれを、補正を足し戻した生のずれにする。`charts` はこの曲の譜面。
+/// 生のずれが分からない記録（前のバージョンで、この曲の補正を入れて遊んだもの）は `None`
+fn lag_sample(l: SessionLag, charts: &[PathBuf]) -> Option<LagSample> {
     let path = Path::new(&l.chart_path);
     // 同じ曲の難易度は同じフォルダに置くので、ほかの曲はフォルダで見分ける
     let song = if charts.iter().any(|c| c == path) {
@@ -55,13 +56,20 @@ fn lag_sample(l: SessionLag, charts: &[PathBuf]) -> LagSample {
             |d| d.to_string_lossy().into_owned(),
         )
     };
-    let applied = json_number(&l.settings, "input_offset_ms").unwrap_or(0.0)
-        + json_number(&l.settings, "song_offset_ms").unwrap_or(0.0);
-    LagSample {
+    // 叩いたときの補正の平均があればそれを使う（演奏の途中で補正を変えたプレイでも、足し戻す値がずれない）。
+    // 前のバージョンの記録には無いので、終わりの入力の補正を使う。
+    // 前のバージョンではこの曲の補正が譜面の流れも動かしていて、譜面を見て叩く人は叩く時刻も一緒に動くため、
+    // この曲の補正を入れて遊んだ記録からは生のずれが分からない（足し戻すとおすすめが行きすぎる）。使わない
+    let applied = match json_number(&l.settings, "applied_offset_ms") {
+        Some(ms) => ms,
+        None if json_number(&l.settings, "song_offset_ms").unwrap_or(0.0) != 0.0 => return None,
+        None => json_number(&l.settings, "input_offset_ms").unwrap_or(0.0),
+    };
+    Some(LagSample {
         song,
         hits: l.hits,
         raw_ms: l.mean_ms + applied,
-    }
+    })
 }
 
 /// 記録の設定（[`Play::session`] が書く平たい JSON）から数を 1 つ読む
@@ -193,7 +201,7 @@ impl History {
                     path: &path,
                     title,
                     artist: &chart.head.artist,
-                    hash: records::hash_bytes(&chart_bytes),
+                    hash: records::chart_hash(&chart_bytes),
                 };
                 match records.import(&file, &key, &sessions, now) {
                     Ok(()) if !sessions.is_empty() => count += 1,
@@ -263,6 +271,99 @@ impl History {
         }
     }
 
+    /// この譜面だけの特殊な音の扱い（決めていないか、記録が読めなければ空）
+    pub fn song_sound_kinds(
+        &self,
+        path: &Path,
+    ) -> Vec<(dtx::SoundKind, crate::sound_kinds::KindPlace)> {
+        let Some(records) = self.records.as_ref() else {
+            return Vec::new();
+        };
+        records
+            .song_sound_kinds(&path.to_string_lossy())
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .ok()
+            .flatten()
+            .map(|s| crate::sound_kinds::decode_song_places(&s))
+            .unwrap_or_default()
+    }
+
+    /// この譜面だけの特殊な音の扱いを残す（空なら消して、全部の曲の設定に戻す）
+    pub fn set_song_sound_kinds(
+        &mut self,
+        path: &Path,
+        kinds: &[(dtx::SoundKind, crate::sound_kinds::KindPlace)],
+    ) {
+        let Some(records) = self.records.as_mut() else {
+            log::warn!("records are off: this song's special sounds are not kept");
+            return;
+        };
+        let text = crate::sound_kinds::encode_song_places(kinds);
+        let places = (!kinds.is_empty()).then_some(text.as_str());
+        if let Err(e) = records.set_song_sound_kinds(&path.to_string_lossy(), places, unix_now()) {
+            log::warn!("cannot save this song's special sounds: {e}");
+        }
+    }
+
+    /// この譜面のドラムの音のバランス（全曲のつまみからの差。決めていないか、記録が読めなければ差なし）
+    pub fn song_mix(&self, path: &Path) -> [i16; crate::drum_mix::PARTS] {
+        let Some(records) = self.records.as_ref() else {
+            return [0; crate::drum_mix::PARTS];
+        };
+        records
+            .song_mix(&path.to_string_lossy())
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .ok()
+            .flatten()
+            .map(|s| crate::drum_mix::decode_song(&s))
+            .unwrap_or([0; crate::drum_mix::PARTS])
+    }
+
+    /// 曲の譜面 `charts`（難易度すべて）に、ドラムの音のバランスの差を残す（差が無ければ消す）
+    pub fn set_song_mix(&mut self, charts: &[PathBuf], song: &[i16; crate::drum_mix::PARTS]) {
+        let Some(records) = self.records.as_mut() else {
+            log::warn!("records are off: this song's drum mix is not kept");
+            return;
+        };
+        let paths: Vec<String> = charts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let text = crate::drum_mix::encode_song(song);
+        let gains = (!text.is_empty()).then_some(text.as_str());
+        if let Err(e) = records.set_song_mix(&refs, gains, unix_now()) {
+            log::warn!("cannot save this song's drum mix: {e}");
+        }
+    }
+
+    /// この曲を、特殊な音の扱いを聞かずに始める曲にしているか（記録が読めなければ聞く）
+    pub fn song_sound_kinds_quiet(&self, path: &Path) -> bool {
+        let Some(records) = self.records.as_ref() else {
+            return false;
+        };
+        records
+            .song_sound_kinds_quiet(&path.to_string_lossy())
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .unwrap_or(false)
+    }
+
+    /// 曲の譜面 `charts`（難易度すべて）を、特殊な音の扱いを聞かずに始める曲にする（`quiet` が false なら聞く曲に戻す）
+    pub fn set_song_sound_kinds_quiet(&mut self, charts: &[PathBuf], quiet: bool) {
+        let Some(records) = self.records.as_mut() else {
+            log::warn!("records are off: whether to ask for this song is not kept");
+            return;
+        };
+        let paths: Vec<String> = charts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        if let Err(e) = records.set_song_sound_kinds_quiet(&refs, quiet, unix_now()) {
+            log::warn!("cannot save whether to ask for this song: {e}");
+        }
+    }
+
     /// 補正のおすすめ。`charts` はこの曲の譜面（難易度すべて）、`global_now` と `song_now` は今の補正。
     /// 記録が読めなければ、記録の無いときと同じ（何もすすめない）
     pub fn lag_advice(&self, charts: &[PathBuf], global_now: f64, song_now: f64) -> Advice {
@@ -276,7 +377,7 @@ impl History {
             })
             .unwrap_or_default()
             .into_iter()
-            .map(|l| lag_sample(l, charts))
+            .filter_map(|l| lag_sample(l, charts))
             .collect::<Vec<_>>();
         advise(
             &samples,
@@ -638,18 +739,31 @@ mod tests {
             PathBuf::from("songs/a/bas.dtx"),
             PathBuf::from("songs/a/mas.dtx"),
         ];
+        let s = lag_sample(lag("songs/a/mas.dtx", "{\"input_offset_ms\":3}"), &charts).unwrap();
+        assert_eq!(s.song, THIS_SONG);
+        assert_eq!(s.raw_ms, 7.0);
+        // ほかの曲はフォルダで見分ける
+        let s = lag_sample(lag("songs/b/ext.dtx", "{\"input_offset_ms\":-2}"), &charts).unwrap();
+        assert_eq!(s.song, Path::new("songs/b").to_string_lossy());
+        assert_eq!(s.raw_ms, 2.0);
+        // 叩いたときの補正の平均があれば、終わりの補正よりそちらを使う（途中で補正を変えたプレイ）
         let s = lag_sample(
             lag(
                 "songs/a/mas.dtx",
-                "{\"input_offset_ms\":3,\"song_offset_ms\":6}",
+                "{\"input_offset_ms\":-7,\"song_offset_ms\":-7,\"applied_offset_ms\":-10.5}",
+            ),
+            &charts,
+        )
+        .unwrap();
+        assert_eq!(s.raw_ms, -6.5);
+        // 前のバージョンでこの曲の補正を入れて遊んだ記録は、譜面の流れも動いていて生のずれが分からないので使わない
+        let s = lag_sample(
+            lag(
+                "songs/a/mas.dtx",
+                "{\"input_offset_ms\":-7,\"song_offset_ms\":-7}",
             ),
             &charts,
         );
-        assert_eq!(s.song, THIS_SONG);
-        assert_eq!(s.raw_ms, 13.0);
-        // ほかの曲はフォルダで見分ける。前の版の記録（この曲の補正が無い）は 0
-        let s = lag_sample(lag("songs/b/ext.dtx", "{\"input_offset_ms\":-2}"), &charts);
-        assert_eq!(s.song, Path::new("songs/b").to_string_lossy());
-        assert_eq!(s.raw_ms, 2.0);
+        assert!(s.is_none());
     }
 }

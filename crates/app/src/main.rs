@@ -19,9 +19,13 @@ mod audio;
 mod awake;
 mod backup;
 mod band;
+mod bell_look;
 mod capture;
 mod chart_picture;
 mod chart_sound;
+mod choke_look;
+mod choke_pick;
+mod choke_review;
 mod config;
 mod config_view;
 mod credits;
@@ -31,24 +35,31 @@ mod drill;
 mod drill_hud;
 mod drill_menu;
 mod drop_view;
+mod drum_mix;
 mod editor;
 mod fonts;
 mod frames;
 mod game;
 mod gamepad;
 mod gfx;
+mod highlight;
 mod history;
 mod input_gate;
 mod inputs;
 mod jobs;
 mod kind_board;
+mod kind_look;
+mod kit_demo;
 mod kit_phrase;
 mod kit_view;
 mod lag_view;
 mod lane_layout;
 mod loading;
 mod logging;
+mod medley;
 mod midi;
+mod mix_demo;
+mod mixer_view;
 mod model_check;
 mod module_kits;
 mod module_link;
@@ -57,6 +68,7 @@ mod movie;
 mod note_colors;
 mod nx_import;
 mod pad_guard;
+mod pad_mute;
 mod perf;
 mod play_view;
 mod practice;
@@ -70,6 +82,7 @@ mod replay_view;
 mod result_drill;
 mod result_training;
 mod result_view;
+mod ride_bell;
 mod rim_look;
 mod rollback;
 mod section_sound;
@@ -84,10 +97,12 @@ mod songs;
 mod sound_kinds;
 mod stretch;
 mod takeover;
+mod tempo_hud;
 mod text;
 mod time;
 mod title_view;
 mod today;
+mod touch;
 mod ui;
 mod update;
 mod update_view;
@@ -95,7 +110,7 @@ mod version;
 mod window_mode;
 mod xa;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -126,6 +141,7 @@ use crate::kind_board::{BoardInput, BoardResult};
 use crate::lag_view::LagResult;
 use crate::loading::{Job, Loading};
 use crate::midi::MidiIn;
+use crate::mixer_view::MixerInput;
 use crate::pad_guard::PadGuard;
 use crate::play_view::PlayView;
 use crate::practice::{PracticeOptions, PracticeSetup};
@@ -468,8 +484,13 @@ enum Guarded {
     Practice,
     /// 結果の画面から今のプレイのリプレイ（HH。キーボードは V）
     Replay,
-    /// 結果の画面の補正のおすすめ（FT。キーボードは O）
+    /// 結果の画面の補正のおすすめ（1 ページ目の FT。キーボードは O）
     Advice,
+    /// 結果の画面で、拾ったチョークを確かめる画面を開く・書き足したものを元に戻す（2 ページ目の FT。
+    /// キーボードは C）。開くのは確かめを出さずに 2 回目で開く
+    Chokes,
+    /// 拾ったチョークを確かめる画面で、譜面に書き足す（CY。キーボードは C）
+    WriteChokes,
     /// 基礎練習の画面のやり方（HH。キーボードは Tab）
     DrillWay,
     /// 基礎練習の画面の手順（RD。キーボードは H）
@@ -486,6 +507,8 @@ impl Guarded {
             Guarded::Practice | Guarded::ReplayPractice => t("Practice a Section", "区間練習"),
             Guarded::Replay => t("Replay", "リプレイ"),
             Guarded::Advice => t("Offset", "補正"),
+            Guarded::Chokes => t("Chokes", "チョーク"),
+            Guarded::WriteChokes => t("Write to Chart", "譜面に書く"),
             Guarded::DrillWay => t("Mode", "やり方"),
             Guarded::DrillLead => t("Lead Hand", "手順"),
         }
@@ -537,6 +560,20 @@ struct App {
     last_hh_us: Option<i64>,
     /// 簡易設定を開いたときに数えた、選んでいる曲の特殊な音
     song_kinds: Vec<sound_kinds::KindCount>,
+    /// 選んでいる曲の特殊な音の扱いが、全部の曲の設定と違えば（この曲だけの扱いか、譜面の追加レーン）その扱い
+    song_places: Option<sound_kinds::KindPlaces>,
+    /// 選んでいる曲に自分の扱いが無いときの扱い（全部の曲の設定と譜面の追加レーン）
+    song_base: Option<sound_kinds::KindPlaces>,
+    /// 簡易設定を開いたとき選んでいた譜面が決めている追加レーン（`#EXLANE1`・`#EXLANE2`）
+    song_lanes: Option<dtx::ExtraLanes>,
+    /// 前のフレームで、拾ったチョークを確かめる画面を開いていた（閉じずに画面が変わったら試聴の音を止める）
+    reviewing_chokes: bool,
+    /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている
+    song_quiet: bool,
+    /// 選んでいる曲のドラムの音のバランスを、この曲だけ変えている（簡易設定の行）
+    song_mixed: bool,
+    /// ドラムの音のバランスの画面（簡易設定か設定の画面の上に重ねる）
+    mixer: Option<Box<mixer_view::MixerView>>,
     /// 最後に LC を叩いた時刻（間違えて始めた曲から 2 回で戻る）
     last_lc_us: Option<i64>,
     /// 場面（画面と、重ねている練習メニュー・板）が変わった直後は、パッドと Esc を少しのあいだ受け付けない
@@ -558,6 +595,14 @@ struct App {
     kits: module_kits::Kits,
     /// 簡易設定で V51 のキットを選んで、V51 を切り替えている（簡易設定を閉じたら前のキットに戻す）
     auditioning: bool,
+    /// 譜面の音で鳴らすパッドの用意を音源に頼んだ。答えを待っている
+    pad_wait: Option<PadWait>,
+    /// 最後に頼んだ番号
+    pad_ticket: u64,
+    /// 音源のパッドの音を消すことがある演奏をしている（終わったら戻す）
+    pads_live: bool,
+    /// キットを選ぶあいだに流す、曲の見せ場
+    kit_demo: kit_demo::KitDemo,
     /// 選曲で選んでいる譜面と、その曲に決めた V51 のキット（譜面が変わったら読み直す）
     select_kit: (Option<(Option<PathBuf>, &'static str)>, Option<u16>),
     /// 起動できなかったわけ（ループを抜けてから知らせる）
@@ -702,6 +747,23 @@ const HIT_SOUND_KEY_NAME: &str = "F2";
 /// FPS と遅延の表示を切り替えるキー（どの画面でも。出さない → 小さく → 詳しく）
 const MONITOR_KEY: KeyCode = KeyCode::F9;
 
+/// 譜面の音で鳴らすパッドの、音源への頼み（[`App::prepare_pads`]）
+struct PadWait {
+    /// 頼みの番号（前の曲の答えと取り違えない）
+    ticket: u64,
+    /// 音源の MIDI 入力の割り当て
+    targets: BTreeMap<u8, engine::input::Target>,
+    /// 頼んだ時刻
+    asked: Instant,
+    /// 届いた答え（演奏の画面で予定を立てるまで置いておく）
+    units: Option<pad_mute::Units>,
+    /// 遅れていることをログに書いた
+    late_logged: bool,
+}
+
+/// 音源のパッドの用意がこれより遅れたらログに書く
+const PAD_LATE: Duration = Duration::from_secs(5);
+
 /// シャッターを閉じ終えたら移る先
 enum AfterClose {
     Select,
@@ -748,6 +810,24 @@ const CONFIG_LEAVE_OPEN_DELAY: Duration = Duration::from_millis(150);
 /// 読み込みを Esc でやめてから閉じ始めるまで（v2：10 フレーム）
 const LOADING_CANCEL_CLOSE_DELAY: Duration = Duration::from_millis(167);
 
+/// 音源 `model` の MIDI 入力の割り当て（レーンごとのノート番号）。その音源の入力を開いていなければ空。
+/// キットを選ぶときに流す曲の見せ場で、レーンを鳴らすパッドを選ぶのに使う（[`kit_demo::pads`]）
+fn module_lane_notes(
+    ports: &[midi::PortInfo],
+    inputs: &[Normalizer],
+    model: Option<drum_module::vseries::Model>,
+) -> BTreeMap<DrumLane, Vec<u8>> {
+    let Some(model) = model else {
+        return BTreeMap::new();
+    };
+    ports
+        .iter()
+        .zip(inputs)
+        .find(|(p, _)| p.open && module_link::port_model(&p.name) == Some(model))
+        .map(|(_, n)| n.profile().lane_notes())
+        .unwrap_or_default()
+}
+
 /// MIDI の機器を開く（使わない設定にした機器は開かない）
 fn open_midi(config: &Config) -> Option<MidiIn> {
     MidiIn::open(|ports| inputs::ports_to_open(config, ports))
@@ -772,6 +852,10 @@ fn apply_volumes(config: &Config) {
     for (bus, key) in audio::Bus::ALL.into_iter().zip(settings::VOLUMES) {
         audio::set_bus_volume(bus, config.settings.number(key) as u8);
     }
+    touch::set(
+        config.settings.hit_dynamics(),
+        config.settings.dynamics_by_touch(),
+    );
 }
 
 /// 2 回叩きと見なす間（上流と同じ 0.5 秒）
@@ -793,6 +877,7 @@ impl App {
         let midi = open_midi(&config);
         // 最初の音（タイトルの音）から設定の音量で鳴らす
         apply_volumes(&config);
+        touch::seed(&config.usual_velocities());
         let mut pending = None;
         // 引数がフォルダなら曲のフォルダに足し、譜面ならすぐ遊ぶ
         if let Some(p) = arg {
@@ -854,6 +939,13 @@ impl App {
             ports_checked: Instant::now(),
             last_hh_us: None,
             song_kinds: Vec::new(),
+            song_places: None,
+            song_base: None,
+            song_lanes: None,
+            reviewing_chokes: false,
+            song_quiet: false,
+            song_mixed: false,
+            mixer: None,
             last_lc_us: None,
             gate: InputGate::new(Instant::now()),
             guard: PadGuard::default(),
@@ -865,6 +957,10 @@ impl App {
             quit: false,
             kits: module_kits::Kits::start(),
             auditioning: false,
+            pad_wait: None,
+            pad_ticket: 0,
+            pads_live: false,
+            kit_demo: kit_demo::KitDemo::default(),
             select_kit: (None, None),
             startup_error: None,
             shutter: Shutter::new(),
@@ -1123,6 +1219,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         info.import = Some(self.import.info());
         info.check = self.model_check.as_ref();
@@ -1507,6 +1604,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         if info.devices.is_empty() {
             rows.push(("MIDI".to_owned(), t("No devices", "機器なし").to_owned()));
@@ -1864,15 +1962,27 @@ impl App {
     }
 
     /// 読み込みの画面を開く。`practice` があれば区間の練習。
-    /// 練習でなければ特殊な音を数え、`ask_kinds` で設定が聞くなら扱いを選ぶ板を出す（もう一度では聞かない）
+    /// 練習でなければ特殊な音を数え、`ask_kinds` で、全体の設定が聞き、この曲を「次から聞かずに」にしていなければ、
+    /// 扱いを選ぶ板を出す（もう一度では聞かない）
     fn open_loading(&mut self, path: PathBuf, practice: Option<PracticeOptions>, ask_kinds: bool) {
         // やり直しなどで途中の曲を捨てるときも、そこまでの記録は残す
         self.save_unfinished();
         // 選曲で HH を叩いていた続きで、特殊な音の板を開き直さないように
         self.last_hh_us = None;
-        let kinds = practice.is_none().then(|| loading::KindAsk {
-            ask: ask_kinds && self.config.settings.flag(settings::ASK_SOUND_KINDS),
-            auto_kinds: self.config.settings.auto_kinds(),
+        let kinds = practice.is_none().then(|| {
+            let asks = self.config.settings.flag(settings::ASK_SOUND_KINDS);
+            let quiet = self.history.song_sound_kinds_quiet(&path);
+            loading::KindAsk {
+                ask: ask_kinds && asks && !quiet,
+                dont_ask: asks.then_some(quiet),
+                global: self.config.settings.kind_places(),
+                song: self.history.song_sound_kinds(&path),
+                use_chart: self.config.settings.flag(settings::CHART_EXTRA_LANES),
+                look: kind_look::KindLook::from_choice(
+                    self.config.settings.choice(settings::SPECIAL_NOTES),
+                ),
+                lanes: self.config.settings.extra_lane_count(),
+            }
         });
         let label = self.songs.chart_label(&path);
         // 音が無いときも、読み込みの画面が一瞬で消えないように少しは出す
@@ -1910,7 +2020,7 @@ impl App {
             input_offset_ms: self.config.input_offset_ms,
             song_offset_ms: self.history.song_offset(path),
             drum_sounds: self.config.drum_sounds,
-            rules: self.rules(),
+            rules: self.song_rules(path),
             inputs: self
                 .ports()
                 .iter()
@@ -1918,6 +2028,40 @@ impl App {
                 .zip(inputs::profiles(&self.config, self.ports()))
                 .collect(),
         }
+    }
+
+    /// 譜面 `path` を遊ぶときの判定の決まり。読み込みの画面でこの曲に覚えた特殊な音の扱いがあればそれにする
+    /// （そのときは譜面が決めた追加レーンより強い）
+    fn song_rules(&self, path: &std::path::Path) -> Rules {
+        let mut rules = self.rules();
+        rules.auto_mix.faders =
+            drum_mix::with_song(&rules.auto_mix.faders, &self.history.song_mix(path));
+        let song = self.history.song_sound_kinds(path);
+        if !song.is_empty() {
+            let v = &self.config.settings;
+            let places =
+                sound_kinds::song_places(v.kind_places(), &song, None, false, v.extra_lane_count());
+            rules.auto_kinds = places.auto_kinds();
+            rules.extra_lanes = places.extra_lanes();
+            rules.chart_extra_lanes = false;
+        }
+        rules
+    }
+
+    /// 譜面 `path` で使う特殊な音の扱い（この曲だけの扱い ＞ 譜面が決めた追加レーン `chart` ＞ 全部の曲の設定）
+    fn song_kind_places(
+        &self,
+        path: &std::path::Path,
+        chart: Option<dtx::ExtraLanes>,
+    ) -> sound_kinds::KindPlaces {
+        let v = &self.config.settings;
+        sound_kinds::song_places(
+            v.kind_places(),
+            &self.history.song_sound_kinds(path),
+            chart,
+            v.flag(settings::CHART_EXTRA_LANES),
+            v.extra_lane_count(),
+        )
     }
 
     /// 判定の決まり（設定の表から）
@@ -1931,6 +2075,9 @@ impl App {
                 v.auto_lanes()
             },
             auto_kinds: v.auto_kinds(),
+            extra_lanes: v.kind_places().extra_lanes(),
+            chart_extra_lanes: v.flag(settings::CHART_EXTRA_LANES),
+            extra_lane_count: v.extra_lane_count(),
             windows: v.hit_windows(false),
             pedal_windows: v.hit_windows(true),
             tight: v.flag(settings::TIGHT),
@@ -1950,6 +2097,8 @@ impl App {
             auto_mix: AutoMix {
                 bgm: v.flag(settings::BGM_SOUND),
                 shift_ms: v.number(settings::BGM_ADJUST) as f64,
+                even_parts: v.flag(settings::EVEN_PARTS),
+                faders: self.config.drum_faders(),
             },
             metronome: v.flag(settings::METRONOME),
             retake: true,
@@ -1957,6 +2106,9 @@ impl App {
                 split: rim_look::RimLook::from_choice(v.choice(settings::RIM_GRAPHICS)).splits(),
                 cross_rim_ok: v.flag(settings::CROSS_RIM_OK),
             },
+            choke: game::ChokeMode::from_choice(v.choice(settings::CHOKE)),
+            pick_chokes: v.flag(settings::PICK_CHOKES),
+            ride_bell: bell_look::BellLook::from_choice(v.choice(settings::RIDE_BELL)).shows(),
         }
     }
 
@@ -1984,6 +2136,8 @@ impl App {
     /// 読み込んだ曲を鳴らし始め、演奏の画面にする
     fn enter_play(&mut self, mut play: Play) {
         let label = self.songs.chart_label(&play.path);
+        play.set_chart_kinds(self.config.settings.chart_sound_kinds());
+        self.prepare_pads(&play);
         play.begin();
         let lag = play_view::LagDigits::from_config(&self.config);
         let looks = play_view::Looks::from_settings(&self.config.settings);
@@ -2001,6 +2155,127 @@ impl App {
             );
         }
         self.screen = Screen::Play(Box::new(play), Box::new(view));
+    }
+
+    /// 譜面の音で鳴らす特殊な音の音符があり、対応している音源をつないでいれば、その音符を叩くパッドの音を
+    /// 消せるよう音源に用意を頼む（音量を読んで覚える）。用意ができたら [`Self::pump_pad_mute`] で予定を立てる
+    fn prepare_pads(&mut self, play: &Play) {
+        self.pad_wait = None;
+        if std::mem::take(&mut self.pads_live) {
+            self.kits.release_pads();
+        }
+        if play.replay().is_some() || !play.has_chart_kinds() {
+            return;
+        }
+        let Some(model) = self.kits.model() else {
+            return;
+        };
+        // 音源の MIDI 入力のポート（機種の名前のポート）の割り当て
+        let ports = self.ports();
+        let Some(i) = ports
+            .iter()
+            .position(|p| p.open && module_link::port_model(&p.name) == Some(model))
+        else {
+            log::info!("chart sounds: no MIDI input from the {}", model.name);
+            return;
+        };
+        let profile = &inputs::profiles(&self.config, ports)[i];
+        let targets: BTreeMap<u8, engine::input::Target> = profile
+            .notes
+            .keys()
+            .filter_map(|&n| Some((n, profile.note_target(n)?)))
+            .collect();
+        let needed = play.chart_pad_notes(&targets);
+        if needed.is_empty() {
+            log::info!("chart sounds: no {} pad plays those notes", model.name);
+            return;
+        }
+        self.pad_ticket += 1;
+        log::info!(
+            "chart sounds: asking the {} to get pads {needed:?} ready (request {})",
+            model.name,
+            self.pad_ticket
+        );
+        self.kits
+            .prepare_pads(self.pad_ticket, targets.keys().copied().collect(), needed);
+        self.pad_wait = Some(PadWait {
+            ticket: self.pad_ticket,
+            targets,
+            asked: Instant::now(),
+            units: None,
+            late_logged: false,
+        });
+    }
+
+    /// 演奏しているあいだ、譜面の音で鳴らす音符の前後で音源のパッドの音を消す・戻す（画面のフレームごと）。
+    /// 演奏の画面でなくなったら全部戻す
+    fn pump_pad_mute(&mut self) {
+        // 音源から届いた答え（前の曲に頼んだものは使わない）
+        for (ticket, units) in self.kits.ready_pads() {
+            match &mut self.pad_wait {
+                Some(w) if w.ticket == ticket => w.units = Some(units),
+                _ => log::info!(
+                    "chart sounds: pads for an earlier play (request {ticket}) are not used"
+                ),
+            }
+        }
+        let Screen::Play(play, _) = &mut self.screen else {
+            let waiting = self.pad_wait.take();
+            if let Some(w) = &waiting
+                && w.units.is_none()
+            {
+                log::info!(
+                    "chart sounds: left the play before the pads were ready (request {})",
+                    w.ticket
+                );
+            }
+            if std::mem::take(&mut self.pads_live) || waiting.is_some() {
+                self.kits.release_pads();
+            }
+            return;
+        };
+        if let Some(w) = &mut self.pad_wait {
+            if w.units.is_some() {
+                if let Some(PadWait {
+                    targets,
+                    units: Some(units),
+                    ..
+                }) = self.pad_wait.take()
+                {
+                    play.set_pad_units(targets, units);
+                    self.pads_live = true;
+                }
+            } else if !w.late_logged && w.asked.elapsed() >= PAD_LATE {
+                w.late_logged = true;
+                log::warn!(
+                    "chart sounds: the pads are not ready after {} s (request {})",
+                    PAD_LATE.as_secs(),
+                    w.ticket
+                );
+            }
+        }
+        if self.pads_live {
+            self.kits.mute_pads(play.pad_changes());
+        }
+    }
+
+    /// 叩いた音を鳴らして演奏しているあいだは、つないでいる音源のキット全体の音を消す（設定で選んでいれば）。
+    /// 止めたとき・曲が終わったとき・演奏の画面を離れたときは戻す（音源へは変わったときだけ送る）
+    fn pump_kit_mute(&mut self) {
+        let on = match &self.screen {
+            // 基礎練習は譜面の音が無い（叩いた音はいつも音源の音）
+            Screen::Play(play, _) => {
+                play.drum_sounds
+                    && play.drill.is_none()
+                    && play.replay().is_none()
+                    && !play.paused()
+                    && !play.finished()
+                    && self.config.settings.flag(settings::MUTE_MODULE)
+                    && self.kits.model().is_some()
+            }
+            _ => false,
+        };
+        self.kits.mute_kit(on);
     }
 
     /// 演奏中のやり直し。読み込みの画面を出さずにすぐ始める
@@ -2062,8 +2337,16 @@ impl App {
             && let Screen::Loading(l) = &mut self.screen
             && let Some(mut p) = l.play.take()
         {
-            // 読み込みの画面で選び直した特殊な音の扱いにする（変えていなければ何もしない）
-            p.set_auto_kinds(&self.config.settings.auto_kinds());
+            // 読み込みの画面の板で選んだ扱いか、この曲で使う扱いにする（変えていなければ何もしない）
+            let chosen = l.chosen.take();
+            let places = match chosen {
+                Some(c) => {
+                    let v = &self.config.settings;
+                    sound_kinds::song_places(v.kind_places(), &c, None, false, v.extra_lane_count())
+                }
+                None => self.song_kind_places(&p.path, p.chart_extra_lanes),
+            };
+            p.set_kind_places(&places.auto_kinds(), places.extra_lanes());
             self.enter_play(*p);
         }
     }
@@ -2108,7 +2391,7 @@ impl App {
                 self.menu_spots = Some((path.clone(), menu.spots().to_vec()));
                 self.menu = Some(Box::new(menu));
                 self.sfx.preview(None);
-                let auto = self.rules().auto_mix;
+                let auto = self.song_rules(&path).auto_mix;
                 self.section_audio.prepare(&path, self.sfx.rate(), auto);
             }
             Err(e) => {
@@ -2197,7 +2480,7 @@ impl App {
                 (
                     self.history
                         .ranking(path, RANKING_LIMIT.max(place.unwrap_or(0))),
-                    std::fs::read(path).ok().map(|b| records::hash_bytes(&b)),
+                    std::fs::read(path).ok().map(|b| records::chart_hash(&b)),
                     self.songs.chart_label(path),
                 )
             }
@@ -2281,10 +2564,12 @@ impl App {
             )
         })?;
         let recorded = replay::RecordedRules::parse(&rec.settings);
+        let path = PathBuf::from(&rec.chart_path);
         let mut rules = self.rules();
         recorded.apply(&mut rules);
-        let path = PathBuf::from(&rec.chart_path);
-        let play = Play::load_replay(&path, &rules, recorded.song_offset_ms, &rec)?;
+        // 音の鳴らし方は今の設定（ドラムの音のバランスはこの曲のもの）
+        rules.auto_mix.faders = self.song_rules(&path).auto_mix.faders;
+        let play = Play::load_replay(&path, &rules, &rec)?;
         Ok((play, replay_view::when_label(rec.entry.started_at)))
     }
 
@@ -2380,6 +2665,10 @@ impl App {
         let session = self
             .history
             .save(p, Some(play_score(&finish, cleared)), end_ms);
+        // 叩いて分かったいつもの強さを、次にアプリを開いたときのために残す
+        if self.config.set_usual_velocities(&touch::learned()) {
+            self.config.save();
+        }
         // 選曲に戻ったら、ランキングに今回のプレイを出す
         self.ranking.set_latest(session);
         let stats = self.history.chart_stats();
@@ -2442,6 +2731,7 @@ impl App {
                 charts,
                 advice,
                 applied: None,
+                swapped: self.config.show_lag_time_color == 1,
             });
         }
         let lag_counts = self
@@ -2513,7 +2803,18 @@ impl App {
         // 簡易設定で選んでいたキットは、閉じたら前のキットに戻す
         if self.auditioning && self.quick.is_none() {
             self.auditioning = false;
+            self.kit_demo.stop(&mut self.sfx, &self.kits);
             self.kits.end_audition();
+        }
+        self.pump_kit_demo();
+        self.pump_pad_mute();
+        self.pump_kit_mute();
+        // ドラムの音のバランスの画面は、選曲（簡易設定）か設定の画面の上だけ
+        if self.mixer.is_some() && !matches!(self.screen, Screen::Select | Screen::Config(..)) {
+            self.close_mixer();
+        }
+        if let Some(m) = &mut self.mixer {
+            m.update(&mut self.sfx);
         }
         // つないでいる音源の機種が分かった・変わったら、この曲のキットをその機種のものに読み直す
         let kit_for = self.kits.model().map(|m| m.key);
@@ -2627,23 +2928,33 @@ impl App {
             }
             _ => {
                 let mut hits: Vec<(DrumLane, i64)> = Vec::new();
+                // シンバルを握った（拾ったチョークを確かめる画面で使う）
+                let mut grips: Vec<(DrumLane, i64)> = Vec::new();
                 for (raw, msgs) in &received {
                     let Some(input) = self.menu_inputs.get_mut(raw.port) else {
                         continue;
                     };
                     for &m in msgs {
-                        if let Some(InputEvent::Hit {
-                            lane: Some(lane),
-                            host_us,
-                            ..
-                        }) = input.feed(m, raw.arrival_us)
-                        {
-                            hits.push((lane, host_us));
+                        match input.feed(m, raw.arrival_us) {
+                            Some(InputEvent::Hit {
+                                lane: Some(lane),
+                                host_us,
+                                ..
+                            }) => hits.push((lane, host_us)),
+                            Some(InputEvent::Choke {
+                                lane: Some(lane),
+                                host_us,
+                                ..
+                            }) => grips.push((lane, host_us)),
+                            _ => {}
                         }
                     }
                 }
                 for (lane, at) in hits {
                     self.on_menu_pad(lane, at);
+                }
+                for (lane, at) in grips {
+                    self.on_menu_grip(lane, at);
                 }
             }
         }
@@ -2671,7 +2982,15 @@ impl App {
             for se in view.due_sounds() {
                 self.sfx.play(se);
             }
+            if let Some(r) = &mut view.review {
+                r.pump(&mut self.sfx);
+            }
         }
+        let reviewing = matches!(&self.screen, Screen::Result(_, v) if v.review.is_some());
+        if self.reviewing_chokes && !reviewing {
+            self.sfx.stop_section();
+        }
+        self.reviewing_chokes = reviewing;
         self.capture_new_record();
         let stage_failed = self.stage_failed_enabled();
         let mut failed_out = false;
@@ -2768,6 +3087,8 @@ impl App {
         if matches!(self.screen, Screen::Select)
             && self.after_close.is_none()
             && self.menu.is_none()
+            // キットを選ぶあいだは曲の見せ場を流している
+            && !self.kit_demo.playing()
         {
             // 選んでから少し待ってプレビューの音を鳴らす（上流 CActSelectPresound）
             let preview = if self.view.settled_for(&self.songs, PREVIEW_WAIT) {
@@ -2944,6 +3265,7 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         info.timing = self.timing.as_ref().map(SongTiming::info);
         info.import = Some(self.import.info());
@@ -3169,8 +3491,8 @@ impl App {
         }
     }
 
-    /// 確かめた結果を送る（フォームが無ければクリップボードへ）。
-    /// 本文が長くてもフォームの欄に入らないときに備えて、どちらでもクリップボードにも入れておく
+    /// 確かめた結果を、結果を入れたフォームをブラウザで開いて送ってもらう。
+    /// ブラウザを開けないときや、フォームの欄に入りきらないときに備えて、クリップボードにも入れておく
     fn send_check(&mut self, port: usize) {
         let Some(check) = self.model_check.as_ref().filter(|c| c.port == port) else {
             return;
@@ -3179,30 +3501,23 @@ impl App {
         if let Err(e) = &copied {
             log::warn!("could not copy the check result: {e}");
         }
-        let text = match model_check::form_url(check) {
-            Some(url) => match editor::open_url(&url) {
-                Ok(editor::Opened::Recently) => return,
-                Ok(_) => t(
-                    "Opened the form in your browser. Check it and press Submit.",
-                    "ブラウザでフォームを開きました。中身を見てから「送信」を押してください",
-                ),
-                Err(e) => {
-                    log::warn!("could not open a browser: {e}");
-                    if copied.is_ok() {
-                        t(
-                            "Couldn't open a browser, so the result was copied to the clipboard",
-                            "ブラウザを開けなかったので、結果をクリップボードにコピーしました",
-                        )
-                    } else {
-                        t("Couldn't open a browser", "ブラウザを開けませんでした")
-                    }
-                }
-            },
-            None if copied.is_ok() => t(
-                "Copied the result to the clipboard",
-                "結果をクリップボードにコピーしました",
+        let text = match editor::open_url(&model_check::form_url(check)) {
+            Ok(editor::Opened::Recently) => return,
+            Ok(_) => t(
+                "Opened the form in your browser. Check it and press Submit.",
+                "ブラウザでフォームを開きました。中身を見てから「送信」を押してください",
             ),
-            None => t("Couldn't copy the result", "結果をコピーできませんでした"),
+            Err(e) => {
+                log::warn!("could not open a browser: {e}");
+                if copied.is_ok() {
+                    t(
+                        "Couldn't open a browser, so the result was copied to the clipboard",
+                        "ブラウザを開けなかったので、結果をクリップボードにコピーしました",
+                    )
+                } else {
+                    t("Couldn't open a browser", "ブラウザを開けませんでした")
+                }
+            }
         };
         self.config_toast(text.to_owned());
     }
@@ -3216,9 +3531,14 @@ impl App {
             &self.songs,
             &self.monitor_list,
             &self.updater,
+            &self.kits,
         );
         info.song = self.songs.selected_chart().is_some();
         info.song_kinds = &self.song_kinds;
+        info.song_places = self.song_places;
+        info.song_base = self.song_base;
+        info.song_quiet = self.song_quiet;
+        info.song_mixed = self.song_mixed;
         info.timing = self.timing.as_ref().map(SongTiming::info);
         if let Screen::Play(p, _) = &self.screen {
             info.play = Some(play_pos(p));
@@ -3247,6 +3567,7 @@ impl App {
             model: model.name.to_owned(),
             at: timing.kit.unwrap_or(0),
             labels,
+            status: self.kit_demo.status().line(model.name),
         })
     }
 
@@ -3268,8 +3589,90 @@ impl App {
         self.history.set_song_kit(&t.charts, model.key, kit);
         // 選曲の札も読み直す
         self.select_kit.0 = None;
-        self.kits.audition(kit);
+        let model = Some(model);
+        let (ports, inputs) = (
+            self.midi.as_ref().map_or(&[][..], |m| m.ports.as_slice()),
+            &self.menu_inputs,
+        );
+        self.kit_demo
+            .change_kit(&self.kits, kit, || module_lane_notes(ports, inputs, model));
         self.auditioning = true;
+    }
+
+    /// 簡易設定でキットの行にいるあいだは、曲の見せ場を音源で叩いて聞かせる（行に来たら用意し始める）
+    fn pump_kit_demo(&mut self) {
+        let model = self.kits.model();
+        let on_row = matches!(self.screen, Screen::Select)
+            && model.is_some()
+            && self
+                .quick
+                .as_ref()
+                .is_some_and(|q| q.focused() == Some(ItemId::SongKit));
+        if on_row
+            && let Some(path) = self.songs.selected_chart()
+            && !self.kit_demo.is_for(&path)
+        {
+            let rules = self.song_rules(&path);
+            let preview = self.view.preview_path(&self.songs);
+            self.kit_demo.prepare(
+                &path,
+                preview,
+                self.sfx.rate(),
+                kit_demo::Options {
+                    auto_lanes: rules.auto,
+                    auto_kinds: rules.auto_kinds,
+                    auto_mix: rules.auto_mix,
+                },
+            );
+        }
+        let kit = self.timing.as_ref().and_then(|t| t.kit);
+        let (ports, inputs) = (
+            self.midi.as_ref().map_or(&[][..], |m| m.ports.as_slice()),
+            &self.menu_inputs,
+        );
+        if self
+            .kit_demo
+            .update(&mut self.sfx, &self.kits, on_row, kit, || {
+                module_lane_notes(ports, inputs, model)
+            })
+        {
+            self.auditioning = true;
+        }
+    }
+
+    /// 選んでいる曲の特殊な音の扱い（簡易設定の行とページに出す）を、記録と設定から出し直す
+    fn refresh_song_places(&mut self) {
+        let chart = self.songs.selected_chart();
+        let v = &self.config.settings;
+        self.song_base = chart.as_ref().map(|_| {
+            sound_kinds::song_places(
+                v.kind_places(),
+                &[],
+                self.song_lanes,
+                v.flag(settings::CHART_EXTRA_LANES),
+                v.extra_lane_count(),
+            )
+        });
+        self.song_places = chart.as_deref().and_then(|p| {
+            let places = self.song_kind_places(p, self.song_lanes);
+            (places != self.config.settings.kind_places()).then_some(places)
+        });
+    }
+
+    /// 簡易設定の「この曲の特殊な音」で選んだ扱いを、この曲（難易度すべて）に覚える。
+    /// 設定のままの扱いにしたら記録から外す（あとで設定を変えたらこの曲にも効くように。板と同じ）
+    fn set_song_kind(&mut self, kind: dtx::SoundKind, place: sound_kinds::KindPlace) {
+        let (Some(path), Some(base)) = (self.songs.selected_chart(), self.song_base) else {
+            return;
+        };
+        for chart in &self.songs.song_charts(&path) {
+            let old = self.history.song_sound_kinds(chart);
+            let kinds = sound_kinds::song_places_to_keep(&old, &[(kind, place)], base);
+            if kinds != old {
+                self.history.set_song_sound_kinds(chart, &kinds);
+            }
+        }
+        self.refresh_song_places();
     }
 
     /// 選曲の簡易設定（パッドは RD、キーボードは F2）を開く
@@ -3281,14 +3684,23 @@ impl App {
         let chart = self.songs.selected_chart();
         self.load_timing(chart.as_deref());
         // この曲の特殊な音（「この曲の特殊な音」の行）。譜面を読んで数えるだけなのですぐ終わる
-        self.song_kinds = chart
+        let (counts, lanes) = chart
             .as_deref()
             .and_then(|p| {
-                sound_kinds::count(p)
+                sound_kinds::count_song(p)
                     .inspect_err(|e| log::warn!("cannot count special sounds: {e:#}"))
                     .ok()
             })
             .unwrap_or_default();
+        self.song_kinds = counts;
+        self.song_lanes = lanes;
+        self.refresh_song_places();
+        self.song_quiet = chart
+            .as_deref()
+            .is_some_and(|p| self.history.song_sound_kinds_quiet(p));
+        self.song_mixed = chart
+            .as_deref()
+            .is_some_and(|p| self.history.song_mix(p) != [0; drum_mix::PARTS]);
         // 起動したあとで音源をつないでいれば、ここで見つけてキットの名前を読む
         self.kits.check();
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Quick)));
@@ -3580,9 +3992,32 @@ impl App {
                 self.set_song_offset((v as f64).clamp(-r, r));
             }
             ItemId::SongKit => self.set_song_kit(v),
+            ItemId::SongKind(kind) => {
+                // 値は、使う追加レーンの分だけの選択肢の何番目か（行と同じ）
+                let choices =
+                    sound_kinds::KindPlace::choices(self.config.settings.extra_lane_count());
+                let at = (v.max(0) as usize).min(choices.len() - 1);
+                self.set_song_kind(kind, choices[at]);
+            }
+            ItemId::SongQuiet => {
+                if let Some(path) = self.songs.selected_chart() {
+                    let charts = self.songs.song_charts(&path);
+                    self.history.set_song_sound_kinds_quiet(&charts, v != 0);
+                    self.song_quiet = v != 0;
+                }
+            }
             ItemId::Table(key) => {
-                self.config.settings.set_raw(key, v);
-                if settings::VOLUMES.contains(&key) {
+                // 特殊な音の扱いの選択肢は、使う追加レーンだけ（[`config_view`] の kind_row）
+                match settings::SOUND_KIND_KEYS.iter().position(|&k| k == key) {
+                    Some(i) => self
+                        .config
+                        .settings
+                        .set_kind_choice(dtx::SoundKind::ALL[i], v.max(0) as usize),
+                    None => self.config.settings.set_raw(key, v),
+                }
+                if settings::VOLUMES.contains(&key)
+                    || [settings::HIT_DYNAMICS, settings::CHART_DYNAMICS].contains(&key)
+                {
                     apply_volumes(&self.config);
                 }
                 if key == settings::SMALL_UPDATES {
@@ -3657,8 +4092,72 @@ impl App {
     }
 
     /// 設定の画面の動かす項目
+    /// ドラムの音のバランスの画面を開く。簡易設定からならこの曲、設定の画面からなら全曲を変える。
+    /// 選曲で曲を選んでいれば、その曲を流しながら整える
+    fn open_mixer(&mut self) {
+        let scope = if self.quick.is_some() {
+            mixer_view::Scope::Song
+        } else {
+            mixer_view::Scope::All
+        };
+        let path = self.songs.selected_chart();
+        let charts = path
+            .as_deref()
+            .map_or_else(Vec::new, |p| self.songs.song_charts(p));
+        let song = path
+            .as_deref()
+            .map_or([0; drum_mix::PARTS], |p| self.history.song_mix(p));
+        let auto = path
+            .as_deref()
+            .map_or_else(|| self.rules().auto_mix, |p| self.song_rules(p).auto_mix);
+        let preview = self.view.preview_path(&self.songs);
+        self.sfx.preview(None);
+        self.mixer = Some(Box::new(mixer_view::MixerView::open(
+            path,
+            charts,
+            scope,
+            self.config.drum_faders(),
+            song,
+            self.sfx.rate(),
+            preview,
+            auto,
+        )));
+    }
+
+    /// ドラムの音のバランスの画面の操作
+    fn mixer_input(&mut self, input: MixerInput) {
+        let Some(m) = &mut self.mixer else {
+            return;
+        };
+        let (back, se) = m.input(input);
+        if let Some(se) = se {
+            self.sfx.play(se);
+        }
+        if back {
+            self.close_mixer();
+        }
+    }
+
+    /// ドラムの音のバランスの画面を閉じ、変えた値を残す（簡易設定か設定の画面に戻る）
+    fn close_mixer(&mut self) {
+        let Some(m) = self.mixer.take() else {
+            return;
+        };
+        let r = m.close(&mut self.sfx);
+        if let Some(all) = r.all {
+            self.config.set_drum_faders(&all);
+            self.config.save();
+        }
+        if let Some((charts, song)) = r.song {
+            self.history.set_song_mix(&charts, &song);
+            self.song_mixed = song != [0; drum_mix::PARTS];
+        }
+        // 演奏中に変えた値は使わない（曲を読み込むときに決める）ので、ほかに残すものは無い
+    }
+
     fn config_run(&mut self, id: ItemId) {
         match id {
+            ItemId::DrumMix => self.open_mixer(),
             ItemId::AddSongDir => {
                 if let Some(dir) = ui::pick_folder(t("Choose a Song Folder", "曲のフォルダを選ぶ"))
                 {
@@ -3783,16 +4282,37 @@ impl App {
                 );
             }
             ItemId::ApplyAdvice => {
-                if let Some(a) = self.timing.as_ref().map(|t| t.advice)
-                    && a.changes()
+                // 設定の画面はどの曲のことか出ないので、入力の補正（全体）だけ変える（行もそう出している）
+                let settings_screen = matches!(self.screen, Screen::Config(..));
+                if let Some(a) = self.timing.as_ref().map(|t| {
+                    if settings_screen {
+                        config_view::global_only(&t.advice)
+                    } else {
+                        t.advice
+                    }
+                }) && a.changes()
                 {
-                    self.apply_advice(&a);
-                    self.config_toast(tf!(
-                        "Applied the suggested offset (global {:+} ms, this song {:+} ms)",
-                        "おすすめの補正にしました（全体 {:+} ms、この曲 {:+} ms）",
-                        a.global_ms,
-                        a.song_ms
-                    ));
+                    if a.song_ms == a.song_now {
+                        // この曲の補正は丸めずにそのまま
+                        let song = self.timing.as_ref().map_or(0.0, |t| t.offset_ms);
+                        self.set_offsets(a.global_ms as f64, song);
+                    } else {
+                        self.apply_advice(&a);
+                    }
+                    self.config_toast(if a.song_ms == a.song_now {
+                        tf!(
+                            "Set the global input offset to the suggested {:+} ms",
+                            "入力の補正（全体）をおすすめの {:+} ms にしました",
+                            a.global_ms
+                        )
+                    } else {
+                        tf!(
+                            "Applied the suggested offset (global {:+} ms, this song {:+} ms)",
+                            "おすすめの補正にしました（全体 {:+} ms、この曲 {:+} ms）",
+                            a.global_ms,
+                            a.song_ms
+                        )
+                    });
                 }
             }
             ItemId::ImportSource(i) => {
@@ -3917,6 +4437,20 @@ impl App {
             self.on_check_key(code);
             return;
         }
+        if self.mixer.is_some() {
+            let input = match code {
+                KeyCode::ArrowUp => MixerInput::Up,
+                KeyCode::ArrowDown => MixerInput::Down,
+                KeyCode::ArrowLeft => MixerInput::Left,
+                KeyCode::ArrowRight => MixerInput::Right,
+                KeyCode::Tab => MixerInput::Switch,
+                KeyCode::Delete => MixerInput::Reset,
+                KeyCode::Escape | KeyCode::Backspace => MixerInput::Back,
+                _ => return,
+            };
+            self.mixer_input(input);
+            return;
+        }
         let at = host_us();
         let lane = self.key_lane(code);
         match &mut self.screen {
@@ -4017,6 +4551,28 @@ impl App {
                 };
                 self.dev_input(input);
             }
+            // 拾ったチョークを確かめる画面
+            Screen::Result(_, view) if view.review.is_some() => {
+                use choke_review::Input as R;
+                let input = match code {
+                    KeyCode::ArrowUp => R::Up,
+                    KeyCode::ArrowDown => R::Down,
+                    KeyCode::ArrowLeft => R::Shift(-1),
+                    KeyCode::ArrowRight => R::Shift(1),
+                    KeyCode::KeyG => R::NextGrid,
+                    KeyCode::Space => R::Toggle,
+                    KeyCode::KeyC => {
+                        self.write_reviewed_chokes();
+                        return;
+                    }
+                    KeyCode::Escape | KeyCode::Backspace => {
+                        self.close_choke_review();
+                        return;
+                    }
+                    _ => return,
+                };
+                self.review_input(input);
+            }
             Screen::Result(o, view) => match code {
                 // 今日のメニューの結果では Enter で次へ
                 KeyCode::Enter | KeyCode::NumpadEnter if o.today.is_some() => {
@@ -4032,6 +4588,7 @@ impl App {
                 KeyCode::KeyR => self.result_action(ui::ResultAction::Retry),
                 KeyCode::KeyP => self.result_action(ui::ResultAction::Practice(None)),
                 KeyCode::KeyO => self.toggle_result_advice(),
+                KeyCode::KeyC => self.toggle_picked_chokes(),
                 KeyCode::KeyV => self.result_replay(),
                 _ => {}
             },
@@ -4130,9 +4687,10 @@ impl App {
                 play.input_offset_ms += d;
                 self.config.input_offset_ms = play.input_offset_ms;
                 self.config.save();
+                // 全部の曲の補正（設定の「入力の補正（全体）」）。この曲の補正とは別
                 tf!(
-                    "Input offset {:+.0} ms",
-                    "入力の補正 {:+.0}ms",
+                    "Input offset (global) {:+.0} ms",
+                    "入力の補正（全体） {:+.0} ms",
                     play.input_offset_ms
                 )
             }
@@ -4339,7 +4897,9 @@ impl App {
             menu: self.menu.is_some(),
             // 読み込みの画面の特殊な音の板も、簡易設定の板と同じく開け閉めで少し止める
             quick: self.quick.is_some()
-                || matches!(&self.screen, Screen::Loading(l) if l.board_open()),
+                || matches!(&self.screen, Screen::Loading(l) if l.board_open())
+                // 拾ったチョークを確かめる画面も、開け閉めで少し止める（開いた FT の続きでずらさない）
+                || matches!(&self.screen, Screen::Result(_, v) if v.review.is_some()),
             confirm: self.confirm.is_some(),
             result: matches!(self.screen, Screen::Result(..)),
             check: self.checking(),
@@ -4352,6 +4912,12 @@ impl App {
         if self.quick.is_some() || self.menu.is_some() {
             return None;
         }
+        // 拾ったチョークを確かめる画面では、CY で書くだけ
+        if let Screen::Result(_, view) = &self.screen
+            && view.review.is_some()
+        {
+            return (lane == DrumLane::CY).then_some(Guarded::WriteChokes);
+        }
         match (&self.screen, lane) {
             (Screen::Result(..), DrumLane::SD) => Some(Guarded::Retry),
             // 練習・基礎練習の結果の RD は戻るだけ（練習メニュー・基礎練習の画面へ）
@@ -4359,6 +4925,9 @@ impl App {
                 Some(Guarded::Practice)
             }
             (Screen::Result(..), DrumLane::HH | DrumLane::HHO) => Some(Guarded::Replay),
+            (Screen::Result(_, view), DrumLane::FT) if view.page == Page::Analysis => {
+                Some(Guarded::Chokes)
+            }
             (Screen::Result(..), DrumLane::FT) => Some(Guarded::Advice),
             (Screen::Drills(_), DrumLane::HH | DrumLane::HHO) => Some(Guarded::DrillWay),
             (Screen::Drills(_), DrumLane::RD) => Some(Guarded::DrillLead),
@@ -4404,6 +4973,31 @@ impl App {
                     return None;
                 }
             }
+            (Screen::Result(o, view), Guarded::Chokes) if view.page == Page::Analysis => {
+                let picked = o.picked_chokes.as_ref()?;
+                if picked.written.is_some() {
+                    t(
+                        "Remove the chokes you added to the chart?",
+                        "譜面に書き足したチョークを元に戻しますか？",
+                    )
+                } else {
+                    return Some(tf!(
+                        "Add the {} chokes you played to the chart?",
+                        "拾ったチョーク {} か所を譜面に書き足しますか？",
+                        picked.list.len()
+                    ));
+                }
+            }
+            (Screen::Result(_, view), Guarded::WriteChokes) => {
+                let k = view.review.as_ref()?.chosen();
+                if k == 0 {
+                    return None;
+                }
+                return Some(tf!(
+                    "Write the {k} chokes to the chart?",
+                    "チョーク {k} か所を譜面に書き足しますか？"
+                ));
+            }
             (Screen::Drills(m), Guarded::DrillWay) if m.can_change_way() => {
                 return Some(tf!(
                     "Change the mode to {}?",
@@ -4436,6 +5030,15 @@ impl App {
         if !self.guard.hit(lane, action, at_us, Instant::now()) {
             return;
         }
+        // 確かめる画面を開くだけなら、確かめを出さずに開く（書くのはその画面で確かめてから）
+        if action == Guarded::Chokes
+            && matches!(&self.screen, Screen::Result(o, _)
+                if o.picked_chokes.as_ref().is_some_and(|p| p.written.is_none()))
+        {
+            self.guard.clear();
+            self.open_choke_review();
+            return;
+        }
         self.sfx.play(Se::Change);
         self.confirm = Some(Confirm {
             action,
@@ -4459,6 +5062,8 @@ impl App {
             Guarded::Practice => self.result_action(ui::ResultAction::Practice(None)),
             Guarded::Replay => self.result_replay(),
             Guarded::Advice => self.toggle_result_advice(),
+            Guarded::Chokes => self.toggle_picked_chokes(),
+            Guarded::WriteChokes => self.write_reviewed_chokes(),
             Guarded::DrillWay => self.drills_input(drill_menu::Input::Way),
             Guarded::DrillLead => self.drills_input(drill_menu::Input::Lead),
             Guarded::ReplayPractice => self.replay_input(DrumLane::RD),
@@ -4532,7 +5137,8 @@ impl App {
         }
     }
 
-    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いを設定に残す（ほかの曲でも使う）
+    /// 特殊な音の板の操作。「この設定で始める」なら選んだ扱いをこの曲（難易度すべて）に覚える。
+    /// 全部の曲の扱いは設定の画面で変える
     fn board_input(&mut self, input: BoardInput) {
         let Screen::Loading(l) = &mut self.screen else {
             return;
@@ -4542,12 +5148,21 @@ impl App {
             Some(BoardResult::Changed) => self.sfx.play(Se::Change),
             Some(BoardResult::Start(choice)) => {
                 self.sfx.play(Se::Decide);
-                let v = &mut self.config.settings;
-                for (kind, auto) in choice.kinds {
-                    v.set_auto_kind(kind, auto);
+                let path = l.path().to_owned();
+                let base = l.base_places();
+                let charts = self.songs.song_charts(&path);
+                // 設定のままの種類は覚えない（あとで設定を変えたらこの曲にも効く）。ほかの難易度で選んだ種類は残す
+                for chart in &charts {
+                    let old = self.history.song_sound_kinds(chart);
+                    let kinds = sound_kinds::song_places_to_keep(&old, &choice.kinds, base);
+                    if kinds != old {
+                        self.history.set_song_sound_kinds(chart, &kinds);
+                    }
                 }
-                v.set_raw(settings::ASK_SOUND_KINDS, i64::from(choice.ask));
-                self.config.save();
+                // 「この曲は次から聞かずに」はこの曲だけ（決めていない曲は今までどおり聞く）
+                if let Some(quiet) = choice.dont_ask {
+                    self.history.set_song_sound_kinds_quiet(&charts, quiet);
+                }
                 self.track_scene();
             }
             None => {}
@@ -4605,6 +5220,20 @@ impl App {
             return;
         }
         self.guard.clear();
+        // ドラムの音のバランスの画面（足のパッドは使わない）
+        if self.mixer.is_some() {
+            let input = match lane {
+                DrumLane::HT => MixerInput::Up,
+                DrumLane::LT => MixerInput::Down,
+                DrumLane::SD => MixerInput::Left,
+                DrumLane::FT => MixerInput::Right,
+                DrumLane::CY | DrumLane::RD => MixerInput::Switch,
+                DrumLane::LC => MixerInput::Back,
+                _ => return,
+            };
+            self.mixer_input(input);
+            return;
+        }
         if self.quick.is_some() && matches!(self.screen, Screen::Select | Screen::Play(..)) {
             // 設定の画面と同じパッドの役目
             let input = match lane {
@@ -4705,6 +5334,24 @@ impl App {
                     _ => {}
                 }
             }
+            // 拾ったチョークを確かめる画面（CY で書くのは `guarded_for`）
+            Screen::Result(_, view) if view.review.is_some() => {
+                use choke_review::Input as R;
+                let input = match lane {
+                    DrumLane::HT => R::Up,
+                    DrumLane::LT => R::Down,
+                    DrumLane::SD => R::Shift(-1),
+                    DrumLane::FT => R::Shift(1),
+                    DrumLane::HH | DrumLane::HHO => R::NextGrid,
+                    DrumLane::RD => R::Toggle,
+                    DrumLane::LC => {
+                        self.close_choke_review();
+                        return;
+                    }
+                    _ => return,
+                };
+                self.review_input(input);
+            }
             // 画面の下の帯に出す役目（`ResultView::hints`）
             Screen::Result(o, _) => match lane {
                 // 今日のメニューの結果では CY で次へ
@@ -4777,6 +5424,196 @@ impl App {
             && let Some(lag) = &mut o.lag
         {
             lag.applied = applied;
+        }
+    }
+
+    /// 結果の画面の 2 ページ目で、自分で握って拾ったチョークを確かめる画面を開く。書き足した直後なら元に戻す
+    fn toggle_picked_chokes(&mut self) {
+        let Screen::Result(o, view) = &self.screen else {
+            return;
+        };
+        if view.page != Page::Analysis || view.review.is_some() {
+            return;
+        }
+        let Some(picked) = &o.picked_chokes else {
+            return;
+        };
+        let Some(w) = &picked.written else {
+            self.open_choke_review();
+            return;
+        };
+        let path = o.path.clone();
+        match choke_pick::undo(&path, w) {
+            Ok(true) => {
+                self.sfx.play(Se::Cancel);
+                self.toast(
+                    t(
+                        "Removed the added chokes.",
+                        "書き足したチョークを元に戻しました。",
+                    )
+                    .to_owned(),
+                );
+            }
+            Ok(false) => {
+                self.sfx.play(Se::Cancel);
+                self.toast(
+                    t(
+                        "The chart was changed after adding, so it was left as it is.",
+                        "書き足したあとに譜面が変わっていたので、そのままにしました。",
+                    )
+                    .to_owned(),
+                );
+                return;
+            }
+            Err(e) => {
+                self.toast(tf!(
+                    "Could not change the chart: {e}",
+                    "譜面を書き換えられませんでした: {e}"
+                ));
+                return;
+            }
+        }
+        if let Screen::Result(o, _) = &mut self.screen
+            && let Some(p) = &mut o.picked_chokes
+        {
+            p.written = None;
+        }
+    }
+
+    /// 拾ったチョークを確かめる画面を開く（結果の 2 ページ目から。まだ譜面に書いていないとき）
+    fn open_choke_review(&mut self) {
+        let Screen::Result(o, view) = &self.screen else {
+            return;
+        };
+        let Some(picked) = o.picked_chokes.as_ref().filter(|p| p.written.is_none()) else {
+            return;
+        };
+        if view.review.is_some() {
+            return;
+        }
+        let looks = play_view::Looks::from_settings(&self.config.settings);
+        let auto = self.rules().auto_mix;
+        let opened = choke_review::ChokeReview::open(
+            &o.path,
+            &o.title,
+            &picked.list,
+            looks,
+            self.sfx.rate(),
+            auto,
+        );
+        match opened {
+            Ok(r) => {
+                self.sfx.play(Se::Decide);
+                if let Screen::Result(_, view) = &mut self.screen {
+                    view.review = Some(Box::new(r));
+                }
+            }
+            Err(e) => {
+                log::warn!("チョークを確かめる画面を開けませんでした: {e:#}");
+                self.toast(tf!(
+                    "Could not read the chart: {e}",
+                    "譜面を読めませんでした: {e}"
+                ));
+            }
+        }
+    }
+
+    /// 拾ったチョークを確かめる画面を閉じて結果の 2 ページ目に戻る（直したものは覚えておく）
+    fn close_choke_review(&mut self) {
+        let Screen::Result(o, view) = &mut self.screen else {
+            return;
+        };
+        let Some(mut r) = view.review.take() else {
+            return;
+        };
+        r.close(&mut self.sfx);
+        if let Some(p) = &mut o.picked_chokes {
+            p.list = r.list;
+        }
+        self.sfx.play(Se::Cancel);
+    }
+
+    /// 確かめる画面で書くことにしたチョークを譜面に書き足し、結果の 2 ページ目に戻る
+    fn write_reviewed_chokes(&mut self) {
+        let Screen::Result(o, view) = &mut self.screen else {
+            return;
+        };
+        let Some(r) = &view.review else {
+            return;
+        };
+        let k = r.chosen();
+        if k == 0 {
+            self.toast(
+                t(
+                    "No chokes are chosen to add.",
+                    "書くことにしたチョークがありません。",
+                )
+                .to_owned(),
+            );
+            return;
+        }
+        let list = r.list.clone();
+        let path = o.path.clone();
+        let backups = Config::dir().map_or_else(
+            || std::env::temp_dir().join("DTXManiaST-chart-backups"),
+            |d| d.join("chart-backups"),
+        );
+        match choke_pick::write(&path, &list, &backups) {
+            Ok(w) => {
+                if let Screen::Result(o, view) = &mut self.screen {
+                    if let Some(mut r) = view.review.take() {
+                        r.close(&mut self.sfx);
+                    }
+                    if let Some(p) = &mut o.picked_chokes {
+                        p.list = list;
+                        p.written = Some(w);
+                    }
+                }
+                self.sfx.play(Se::Decide);
+                self.toast(tf!(
+                    "Added {k} chokes to the chart. They're judged from the next play.",
+                    "チョークを {k} か所、譜面に書き足しました。次から判定されます。"
+                ));
+            }
+            Err(e) => {
+                self.toast(tf!(
+                    "Could not change the chart: {e}",
+                    "譜面を書き換えられませんでした: {e}"
+                ));
+            }
+        }
+    }
+
+    /// 拾ったチョークを確かめる画面の操作
+    fn review_input(&mut self, input: choke_review::Input) {
+        let Screen::Result(_, view) = &mut self.screen else {
+            return;
+        };
+        let Some(r) = &mut view.review else {
+            return;
+        };
+        if let Some(se) = r.input(input, &mut self.sfx) {
+            self.sfx.play(se);
+        }
+    }
+
+    /// シンバルのパッドを握った（メニューの画面で）。拾ったチョークを確かめる画面なら、試聴している所を置き直す
+    fn on_menu_grip(&mut self, lane: DrumLane, at_us: i64) {
+        let Screen::Result(o, view) = &self.screen else {
+            return;
+        };
+        if view.review.is_none() || self.confirm.is_some() || self.after_close.is_some() {
+            return;
+        }
+        let offset = self.config.input_offset_ms + self.history.song_offset(&o.path);
+        let groups = self.rules().groups;
+        let Screen::Result(_, view) = &mut self.screen else {
+            return;
+        };
+        if let Some(r) = &mut view.review
+            && let Some(se) = r.grip(lane, at_us, offset, &groups, &mut self.sfx)
+        {
+            self.sfx.play(se);
         }
     }
 
@@ -4871,6 +5708,14 @@ impl App {
         if self.after_close.is_some() {
             return;
         }
+        if action == ui::ResultAction::Chokes {
+            self.toggle_picked_chokes();
+            return;
+        }
+        if let ui::ResultAction::Review(input) = action {
+            self.review_input(input);
+            return;
+        }
         let Screen::Result(o, _) = &self.screen else {
             return;
         };
@@ -4887,7 +5732,9 @@ impl App {
                     return;
                 }
                 ui::ResultAction::Retry => {}
-                ui::ResultAction::Practice(_) => return,
+                ui::ResultAction::Practice(_)
+                | ui::ResultAction::Chokes
+                | ui::ResultAction::Review(_) => return,
             }
         } else if action == ui::ResultAction::Next {
             return;
@@ -4925,8 +5772,8 @@ impl App {
                 self.sfx.play(Se::Cancel);
                 self.close_then(AfterClose::Select, Duration::ZERO);
             }
-            // 次へは今日のメニューの結果だけ（上で受けている）
-            ui::ResultAction::Next => {}
+            // 次へは今日のメニューの結果だけ、チョークはどの結果でも（上で受けている）
+            ui::ResultAction::Next | ui::ResultAction::Chokes | ui::ResultAction::Review(_) => {}
             // もう一度は特殊な音の扱いを聞かない（読み込みの画面の 1 行から HH 2 回で選び直せる）
             ui::ResultAction::Retry => match options {
                 Some(o) => self.start_practice(path, o),
@@ -5298,6 +6145,7 @@ impl App {
                     &self.songs,
                     &self.monitor_list,
                     &self.updater,
+                    &self.kits,
                 );
                 info.timing = self.timing.as_ref().map(SongTiming::info);
                 info.import = Some(self.import.info());
@@ -5307,6 +6155,9 @@ impl App {
                 info.rollback = self.rollback.supported().then_some(&self.rollback);
                 let rows = config_view::rows(view.page(), &info);
                 view.draw(&c, &mut self.gfx, &rows, &info);
+                if let Some(m) = &self.mixer {
+                    m.draw(&c, &mut self.gfx);
+                }
                 if let Some(m) = &self.message {
                     ui::message_overlay(&ctx, m);
                 }
@@ -5358,13 +6209,22 @@ impl App {
                         &self.songs,
                         &self.monitor_list,
                         &self.updater,
+                        &self.kits,
                     );
                     info.song = self.songs.selected_chart().is_some();
                     info.song_kinds = &self.song_kinds;
+                    info.song_places = self.song_places;
+                    info.song_base = self.song_base;
+                    info.song_quiet = self.song_quiet;
+                    info.song_mixed = self.song_mixed;
                     info.timing = self.timing.as_ref().map(SongTiming::info);
                     info.kit = kit_info;
                     let rows = config_view::rows(q.page(), &info);
-                    q.draw_panel(&c, &mut self.gfx, &rows, &info);
+                    if let Some(m) = &self.mixer {
+                        m.draw(&c, &mut self.gfx);
+                    } else {
+                        q.draw_panel(&c, &mut self.gfx, &rows, &info);
+                    }
                 }
                 if let Some(m) = &self.message {
                     ui::message_overlay(&ctx, m);
@@ -5405,6 +6265,7 @@ impl App {
                         &self.songs,
                         &self.monitor_list,
                         &self.updater,
+                        &self.kits,
                     );
                     info.play = Some(play_pos(play));
                     info.timing = self.timing.as_ref().map(SongTiming::info);
@@ -5430,14 +6291,28 @@ impl App {
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
                 view.draw_background(&c, &mut self.gfx);
-                match view.page {
-                    Page::Summary => view.draw_summary(&c, &mut self.gfx, o),
-                    Page::Analysis => match &o.practice {
-                        Some(p) => view.draw_practice_laps(&c, &mut self.gfx, p),
-                        None => *result_actions = ui::draw_result(ui, &mut self.gfx, o),
-                    },
+                if let Some(r) = &mut view.review {
+                    // 拾ったチョークを確かめる画面（結果の代わりに出す）
+                    r.draw(&c, &mut self.gfx, &self.sfx, self.config.scroll_px_per_ms);
+                    let pressed = ctx.input(|i| {
+                        i.pointer
+                            .primary_pressed()
+                            .then(|| i.pointer.interact_pos())
+                            .flatten()
+                    });
+                    if let Some(input) = pressed.and_then(|p| r.click(c.to_nx(p))) {
+                        result_actions.push(ui::ResultAction::Review(input));
+                    }
+                } else {
+                    match view.page {
+                        Page::Summary => view.draw_summary(&c, &mut self.gfx, o),
+                        Page::Analysis => match &o.practice {
+                            Some(p) => view.draw_practice_laps(&c, &mut self.gfx, p),
+                            None => *result_actions = ui::draw_result(ui, &mut self.gfx, o),
+                        },
+                    }
+                    view.draw_legend(&c, &mut self.gfx, o);
                 }
-                view.draw_legend(&c, &mut self.gfx, o);
                 // フェードは egui の窓より上に
                 let top = ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
@@ -5468,6 +6343,7 @@ fn config_info<'a>(
     songs: &SongList,
     monitors: &'a [window_mode::MonitorInfo],
     updater: &update::Updater,
+    kits: &module_kits::Kits,
 ) -> ConfigInfo<'a> {
     let ports = midi.as_ref().map_or(&[][..], |m| m.ports.as_slice());
     let profiles = inputs::profiles(config, ports);
@@ -5496,6 +6372,8 @@ fn config_info<'a>(
         config,
         lanes: inputs::lane_sources(config, ports),
         kinds: inputs::kind_sources(config, ports),
+        all_kinds: inputs::kind_set_sources(config, ports, dtx::KindSet::ALL),
+        extras: [0, 1].map(|i| inputs::extra_sources(config, ports, i)),
         devices,
         scanning: songs.scanning(),
         song_count: songs.library.songs,
@@ -5505,11 +6383,16 @@ fn config_info<'a>(
         monitors,
         import: None,
         kit: None,
+        module: kits.model().map(|m| m.name.to_owned()),
         update: updater.view(),
         check: None,
         song_kinds: &[],
         backups: &[],
         rollback: None,
+        song_places: None,
+        song_base: None,
+        song_quiet: false,
+        song_mixed: false,
     }
 }
 

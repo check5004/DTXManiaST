@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use library::SortKind;
 use crate::audio::{
     AudioOut, Bus, OutputLatency, Sound, click, click_gain, load_sound, load_sound_bytes,
 };
+use crate::drum_mix::Part;
 
 /// 効果音の種類（上流 `CSkin` のシステムサウンド）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -140,6 +142,12 @@ const LOADING_TAG: u8 = 2;
 const TITLE_TAG: u8 = 4;
 /// 練習メニューで流している区間の音に付ける目印
 const SECTION_TAG: u8 = 8;
+/// キット選びで流している曲の見せ場に付ける目印
+const LOOP_TAG: u8 = 16;
+/// 見せ場を鳴らし始めるまでの余裕（ミリ秒）。出力のバッファより先に置く
+const LOOP_LEAD_MS: f64 = 120.0;
+/// 見せ場の次の回を、頭のこれだけ前に予定にする（ミリ秒）。音源へ送るドラムの用意にも使う
+const LOOP_AHEAD_MS: f64 = 500.0;
 /// 区間の音をくり返すときの、終わりから次の頭までの間（ミリ秒）
 const SECTION_GAP_MS: f64 = 600.0;
 /// 区間の音を鳴らし始めるまでの余裕（ミリ秒）。出力のバッファより先に置く
@@ -154,6 +162,37 @@ pub struct Sfx {
     done: Receiver<(PathBuf, Option<Sound>)>,
     /// くり返し流している区間の音
     section: Option<SectionLoop>,
+    /// すき間なくくり返している音（キット選びの曲の見せ場）
+    looping: Option<SeamlessLoop>,
+}
+
+/// すき間なくくり返している音
+struct SeamlessLoop {
+    sound: Sound,
+    /// 1 回の長さ（ミリ秒）
+    len_ms: f64,
+    /// 次の回の頭（出力の時刻）
+    next: f64,
+    /// 次の回は前の回に続かない（鳴らし始め、出力が遅れたあと）。頭に短いフェードをかける
+    fresh: bool,
+    /// 予定にした回の頭（ホスト時刻、マイクロ秒）。[`Sfx::take_loop_starts`] で取り出す
+    starts: Vec<i64>,
+    /// 回ごとに譜面の音で鳴らすドラム（ドラムのミキサーの試聴）。あれば、くり返す音は BGM のパートの音量で鳴らす
+    drums: Option<Arc<[LoopHit]>>,
+}
+
+/// くり返しの回ごとに譜面の音で鳴らす 1 打（ドラムのミキサーの試聴）。パートの音量がすぐ効くよう、
+/// くり返す音にまとめず 1 打ずつ出力へ渡す
+#[derive(Clone)]
+pub struct LoopHit {
+    /// くり返しの頭からのミリ秒
+    pub at_ms: f64,
+    pub sound: Sound,
+    pub gain: f32,
+    pub pan: f32,
+    /// 鳴らす長さ（ハイハットを閉じて止めるなど）
+    pub len_ms: Option<f64>,
+    pub part: Part,
 }
 
 /// くり返し流している区間の音
@@ -195,6 +234,23 @@ impl Sfx {
             jobs,
             done,
             section: None,
+            looping: None,
+        }
+    }
+
+    /// 音を出さない（試験用。出力を開かない）
+    #[cfg(test)]
+    pub fn silent() -> Self {
+        let (jobs, _) = channel::<(PathBuf, u32)>();
+        let (_, done) = channel();
+        Self {
+            out: None,
+            sounds: HashMap::new(),
+            preview: None,
+            jobs,
+            done,
+            section: None,
+            looping: None,
         }
     }
 
@@ -342,6 +398,15 @@ impl Sfx {
         (f < 1.0).then_some(f as f32)
     }
 
+    /// ホスト時刻 `host_us` に鳴っていた区間の音の、頭からのミリ秒（鳴っていなければ None）
+    pub fn section_ms_at(&self, host_us: i64) -> Option<f64> {
+        let s = self.section.as_ref()?;
+        let at = self.out.as_ref()?.song_ms_at(host_us)?;
+        let start = s.starts.iter().rev().find(|&&t| t <= at)?;
+        let ms = at - start;
+        (ms <= s.len_ms).then_some(ms)
+    }
+
     /// 区間の音を時刻 `at`（出力の時刻）に鳴らす予定にする
     fn queue_section(&mut self, at: f64) {
         let (Some(out), Some(s)) = (&mut self.out, &mut self.section) else {
@@ -358,8 +423,94 @@ impl Sfx {
         }
     }
 
+    /// 音 `sound` をすき間なくくり返す（前にくり返していた音とプレビューは止める）。曲の音の系統の音量で鳴る
+    pub fn play_loop(&mut self, sound: Sound) {
+        self.start_loop(sound, None);
+    }
+
+    /// BGM `bgm` をすき間なくくり返し、回ごとにドラム `drums`（叩いた音の系統）を譜面の音で鳴らす。
+    /// BGM とドラムには、パートごとの音量（[`crate::audio::set_part_gains`]）がすぐ効く
+    pub fn play_mix_loop(&mut self, bgm: Sound, drums: Arc<[LoopHit]>) {
+        self.start_loop(bgm, Some(drums));
+    }
+
+    fn start_loop(&mut self, sound: Sound, drums: Option<Arc<[LoopHit]>>) {
+        self.stop_loop();
+        self.preview(None);
+        let (Some(rate), Some(now)) = (self.rate(), self.out_now_ms()) else {
+            return;
+        };
+        let len_ms = sound.frames() as f64 / f64::from(rate) * 1000.0;
+        if len_ms <= 0.0 {
+            return;
+        }
+        self.looping = Some(SeamlessLoop {
+            sound,
+            len_ms,
+            next: now + LOOP_LEAD_MS,
+            fresh: true,
+            starts: Vec::new(),
+            drums,
+        });
+        self.queue_loop();
+    }
+
+    /// くり返している音を止める
+    pub fn stop_loop(&mut self) {
+        if self.looping.take().is_some()
+            && let Some(out) = &mut self.out
+        {
+            out.stop(LOOP_TAG);
+        }
+    }
+
+    /// 予定にしたくり返しの回の頭（ホスト時刻、マイクロ秒）を取り出す
+    pub fn take_loop_starts(&mut self) -> Vec<i64> {
+        self.looping
+            .as_mut()
+            .map(|l| std::mem::take(&mut l.starts))
+            .unwrap_or_default()
+    }
+
+    /// くり返す音の次の回を予定にする
+    fn queue_loop(&mut self) {
+        let host_now = crate::time::host_us();
+        let (Some(out), Some(l)) = (&mut self.out, &mut self.looping) else {
+            return;
+        };
+        let Some(out_now) = out.song_ms_at(host_now) else {
+            return;
+        };
+        // くり返しのつなぎ目は音がつながるように作ってあるので、フェードは鳴らし始めだけ
+        let fresh = std::mem::take(&mut l.fresh);
+        match &l.drums {
+            Some(drums) => {
+                out.play_at_part(&l.sound, l.next, (LOOP_TAG, Bus::Song, Part::Bgm), fresh);
+                for h in drums.iter() {
+                    let route = (Bus::Hits, LOOP_TAG, h.part);
+                    out.play_chip(&h.sound, l.next + h.at_ms, h.len_ms, (h.gain, h.pan), route);
+                }
+            }
+            None if fresh => out.play_at_fading_in(&l.sound, l.next, 1.0, LOOP_TAG, Bus::Song),
+            None => out.play_at_tagged(&l.sound, l.next, 1.0, LOOP_TAG, Bus::Song),
+        }
+        l.starts
+            .push(host_now + ((l.next - out_now) * 1000.0).round() as i64);
+        l.next += l.len_ms;
+    }
+
     /// 読み終えたプレビューの音を鳴らす。区間の音は、次の回の頭が近づいたら予定にする。毎フレーム呼ぶ
     pub fn poll(&mut self) {
+        if let (Some(now), Some(l)) = (self.out_now_ms(), &mut self.looping)
+            && l.next - now < LOOP_AHEAD_MS
+        {
+            // 止まっていた（出力が遅れた）なら、今から少し先にする
+            if l.next < now + LOOP_LEAD_MS {
+                l.next = now + LOOP_LEAD_MS;
+                l.fresh = true;
+            }
+            self.queue_loop();
+        }
         if let (Some(now), Some(s)) = (self.out_now_ms(), &self.section)
             && let Some(&last) = s.starts.last()
         {
