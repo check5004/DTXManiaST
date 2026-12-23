@@ -587,6 +587,8 @@ pub enum Press {
     Key(winit::keyboard::KeyCode),
     /// 開いている確かめの「はい」（true）と「いいえ」
     Answer(bool),
+    /// 今の画面の、上から何番目かの行（押すと、選んで決める）
+    Row(usize),
 }
 
 impl Gfx {

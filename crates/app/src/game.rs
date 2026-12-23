@@ -716,6 +716,8 @@ pub struct Play {
     away: Away,
     /// 一時停止から続けて、止めた所まで数えているところ（普通の演奏）
     lead_in: Option<LeadIn>,
+    /// ゲージが尽きても中断しない（STAGE FAILED のあとに選んだ、この 1 回だけ。設定は変えない）
+    pub no_fail: bool,
 }
 
 impl Play {
@@ -1227,6 +1229,7 @@ impl Play {
             pick,
             away: Away::default(),
             lead_in: None,
+            no_fail: false,
         };
         play.refresh_chokes();
         play.lay_laps(start_ms);
@@ -1838,6 +1841,15 @@ impl Play {
         (from..end)
             .filter(|&i| !self.judge.is_done(i) && !self.judge.is_auto(notes[i].lane))
             .count()
+    }
+
+    /// 今までに判定した最後の音符の小節（ゲージが尽きた所。まだ何も判定していなければ None）
+    pub fn failed_measure(&self) -> Option<u32> {
+        let notes = self.judge.notes();
+        (0..notes.len())
+            .rev()
+            .find(|&i| self.judge.is_done(i) && !self.judge.is_auto(notes[i].lane))
+            .map(|i| notes[i].at.measure)
     }
 
     /// 早送りか巻き戻しをした

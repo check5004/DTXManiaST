@@ -2507,17 +2507,15 @@ impl PlayView {
         let Some((at, _)) = self.failed else {
             return;
         };
-        let Some(t) = g.skin.tex("Graphics/7_stage_failed.jpg") else {
-            c.cover(Color32::from_black_alpha(200));
-            return;
-        };
         let v = now.saturating_duration_since(at).as_secs_f64() * 1000.0 / FAIL_CLOSE;
-        if v < 1.0 {
+        if v < 1.0
+            && let Some(t) = g.skin.tex(FAILED_PICTURE)
+        {
             let x = (640.0 * (std::f64::consts::FRAC_PI_2 * v).cos()) as f32;
             c.part(&t, 0.0, 0.0, src(x, 0.0, 640.0 - x, 720.0));
             c.part(&t, 640.0 + x, 0.0, src(640.0, 0.0, 640.0 - x, 720.0));
         } else {
-            c.draw(&t, 0.0, 0.0);
+            draw_failed_picture(c, g);
         }
     }
 
@@ -2862,14 +2860,25 @@ impl PlayView {
     }
 }
 
+/// 閉じきった STAGE FAILED の画像
+pub fn draw_failed_picture(c: &Canvas, g: &Gfx) {
+    match g.skin.tex(FAILED_PICTURE) {
+        Some(t) => c.draw(&t, 0.0, 0.0),
+        None => c.cover(Color32::from_black_alpha(200)),
+    }
+}
+
 /// ゲージがここまで減ったら STAGE FAILED（上流 `GAUGE_MIN`。0 を少し下回るまでは耐える）
 const GAUGE_MIN: f64 = -0.1;
 /// 叩くのをやめたときに、早めに一時停止する残り（[`GaugeLeft::Low`]）
 const GAUGE_LOW: f64 = 0.25;
+/// STAGE FAILED の画像
+const FAILED_PICTURE: &str = "Graphics/7_stage_failed.jpg";
 /// STAGE FAILED の画像が閉じきるまで（上流は 2 ミリ秒 × 100）
 const FAIL_CLOSE: f64 = 200.0;
-/// STAGE FAILED を出しておく時間（上流は 2 ミリ秒 × 1000）
-const FAIL_FOR: Duration = Duration::from_millis(2000);
+/// STAGE FAILED だけを出しておく時間。上流は 2 秒で選曲へ戻る。ここではそのまま次にすることを選ぶ画面
+/// （`failed_view`）になるので、短くする
+const FAIL_FOR: Duration = Duration::from_millis(1000);
 
 /// 小さく流して見せるレーンのチョーク（[`draw_mini_lanes`]）
 #[derive(Debug, Clone, Copy, PartialEq)]
