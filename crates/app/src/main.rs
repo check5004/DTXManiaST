@@ -586,6 +586,8 @@ struct App {
     ports_checked: Instant,
     /// 選曲の画面で最後に HH を叩いた時刻（2 回で難易度を変える）
     last_hh_us: Option<i64>,
+    /// 選曲で HT・LT を速く叩き続けているか
+    fast_hits: select::FastHits,
     /// 簡易設定を開いたときに数えた、選んでいる曲の特殊な音
     song_kinds: Vec<sound_kinds::KindCount>,
     /// 選んでいる曲の特殊な音の扱いが、全部の曲の設定と違えば（この曲だけの扱いか、譜面の追加レーン）その扱い
@@ -1030,6 +1032,7 @@ impl App {
             monitor: MidiMonitor::default(),
             ports_checked: Instant::now(),
             last_hh_us: None,
+            fast_hits: select::FastHits::default(),
             song_kinds: Vec::new(),
             song_places: None,
             song_base: None,
@@ -5511,7 +5514,12 @@ impl App {
             }
         }
         match mouse.clicked_row {
-            Some(0) => self.select_action(ui::SelectAction::Enter),
+            // BOX をダブルクリックしても、2 回目で中の曲を始めない
+            Some(0) => {
+                if self.gate.decide(Instant::now()) {
+                    self.select_action(ui::SelectAction::Enter);
+                }
+            }
             Some(d) if self.songs.len() > 0 => {
                 self.view.push_to(d);
                 self.sfx.play(Se::Move);
@@ -6108,12 +6116,21 @@ impl App {
                     return;
                 }
                 match lane {
-                    DrumLane::HT => self.move_cursor(-1),
-                    DrumLane::LT => self.move_cursor(1),
+                    // 速く叩き続けると、何曲かずつ進む
+                    DrumLane::HT | DrumLane::LT => {
+                        self.gate.release_decide(Instant::now());
+                        let n = self.fast_hits.step(lane, at_us);
+                        self.move_cursor(if lane == DrumLane::HT { -n } else { n });
+                    }
                     // v2 と同じく SD と FT で並べ替え
                     DrumLane::SD => self.change_sort(-1),
                     DrumLane::FT => self.change_sort(1),
-                    DrumLane::CY => self.select_action(ui::SelectAction::Enter),
+                    // BOX に入った直後の 2 打目で、中の曲を始めない
+                    DrumLane::CY => {
+                        if self.gate.decide(Instant::now()) {
+                            self.select_action(ui::SelectAction::Enter);
+                        }
+                    }
                     // 簡易設定（v2 は BD 2 回だが、足は演奏の合間に踏んでしまうので手で叩く RD にした）
                     DrumLane::RD => self.open_quick(),
                     // v2 と同じく LC は Esc と同じ（BOX の中なら出て、一番上ならタイトルへ）
@@ -6513,6 +6530,7 @@ impl App {
                     }
                     None => {
                         self.view.jumped();
+                        self.gate.hold_decide(Instant::now());
                         let left = self.songs.breadcrumbs().len() < depth;
                         self.sfx.play(if left { Se::Cancel } else { Se::Decide });
                     }

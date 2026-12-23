@@ -77,6 +77,11 @@ pub struct SongList {
     stats: Stats,
     /// スキルに数える譜面（スキルの高い 50 曲の譜面）
     skill_charts: HashSet<PathBuf>,
+    /// 並べ替えを変えたとき選んでいた曲と、変えて移った場所。そこから動かしていなければ、次に変えたときも
+    /// この曲を探す（曲の無い並べ替えを通り過ぎても、曲を見失わない）
+    carried: Option<(PathBuf, (Vec<usize>, usize))>,
+    /// BOX から出たときに、その中で選んでいたもの（並べ替えと、BOX の名前の並びごと）
+    left_at: HashMap<(SortKind, Vec<String>), NodeKey>,
     /// 今いる BOX までの道（各階層で開いた BOX の位置）
     path: Vec<usize>,
     pub cursor: usize,
@@ -85,6 +90,23 @@ pub struct SongList {
     /// 前にアプリを閉じたときに選んでいた譜面。最初に曲が見つかったら、それを選ぶ
     last_time: Option<PathBuf>,
     scanning: Option<Scanning>,
+}
+
+/// 曲か BOX の見分け（一覧を作り直して並びが変わっても、同じものを指す）
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NodeKey {
+    /// 曲（一番下の難易度の譜面）
+    Song(PathBuf),
+    Box(String),
+}
+
+impl NodeKey {
+    fn of(n: &Node) -> Option<Self> {
+        Some(match n {
+            Node::Song(s) => Self::Song(s.charts.iter().flatten().next()?.path.clone()),
+            Node::Box(b) => Self::Box(b.title.clone()),
+        })
+    }
 }
 
 /// 選んでいた曲と、いた BOX。一覧を作り直しても同じ曲を選んでいるように使う
@@ -262,16 +284,27 @@ impl SongList {
         self.sort
     }
 
-    /// 並べ替えを変える（それぞれの並べ替えで最後にいた場所に戻る）
+    /// 並べ替えを変える。曲を選んでいれば、新しい並びの中の同じ曲へ移る。
+    /// 選んでいないか、新しい並びにその曲が無ければ、その並べ替えで最後にいた場所に戻る
     pub fn set_sort(&mut self, kind: SortKind) {
         if kind == self.sort {
             return;
         }
-        let here = (std::mem::take(&mut self.path), self.cursor);
+        let here = (self.path.clone(), self.cursor);
+        let chart = match self.carried.take() {
+            Some((chart, at)) if at == here => Some(chart),
+            _ => self.selected_chart(),
+        };
         self.places.insert(self.sort, here);
         self.sort = kind;
         (self.path, self.cursor) = self.places.remove(&kind).unwrap_or_default();
         self.rebuild();
+        if let Some(chart) = chart {
+            if let Some((path, i)) = self.locate_in(Vec::new(), &chart) {
+                self.go(path, i);
+            }
+            self.carried = Some((chart, (self.path.clone(), self.cursor)));
+        }
     }
 
     /// 遊んだ記録を入れ替える（記録で分ける並べ替えなら作り直す）
@@ -464,8 +497,7 @@ impl SongList {
             Entry::Random => self.random_chart(),
             Entry::Node(Node::Box(_)) => {
                 self.path.push(self.cursor - self.back_rows());
-                // 上流と同じく、入ったら先頭（`<< BACK`）を選ぶ
-                self.cursor = 0;
+                self.cursor = self.first_row();
                 None
             }
             Entry::Node(Node::Song(s)) => {
@@ -473,6 +505,27 @@ impl SongList {
                 s.charts[level].as_ref().map(|c| c.path.clone())
             }
         }
+    }
+
+    /// 入った BOX で最初に選ぶ行。前にその BOX で選んでいたもの、初めてなら 1 つ目
+    /// （先頭の `<< BACK` を選ぶと、続けて決定したときに出てしまう）
+    fn first_row(&self) -> usize {
+        let nodes = self.nodes();
+        if nodes.is_empty() {
+            return 0;
+        }
+        let at = self.left_at.get(&self.box_key()).and_then(|k| {
+            nodes
+                .iter()
+                .position(|n| NodeKey::of(n).as_ref() == Some(k))
+        });
+        self.back_rows() + at.unwrap_or(0)
+    }
+
+    /// 今いる BOX の見分け（並べ替えと、名前の並び）
+    fn box_key(&self) -> (SortKind, Vec<String>) {
+        let boxes = self.breadcrumbs().into_iter().map(str::to_owned).collect();
+        (self.sort, boxes)
     }
 
     /// 今いる BOX の中の曲から 1 つ選び、今の難易度に近い譜面を返す
@@ -535,8 +588,13 @@ impl SongList {
         true
     }
 
-    /// BOX から出る。一番上なら false
+    /// BOX から出る（中で選んでいたものは覚えておく）。一番上なら false
     pub fn back(&mut self) -> bool {
+        if !self.path.is_empty()
+            && let Some(key) = self.selected().and_then(NodeKey::of)
+        {
+            self.left_at.insert(self.box_key(), key);
+        }
         match self.path.pop() {
             Some(i) => {
                 self.cursor = i + self.back_rows();
@@ -616,24 +674,79 @@ mod tests {
         let mut l = list();
         assert_eq!(l.enter(), None);
         assert_eq!(l.breadcrumbs(), vec!["BOX"]);
-        // `<< BACK`、a、b、`< RANDOM SELECT >`
+        // `<< BACK`、a、b、`< RANDOM SELECT >`。初めて入ったら 1 曲目を選ぶ
         assert_eq!(l.len(), 4);
-        assert!(matches!(l.selected_entry(), Some(Entry::Back)));
-        l.move_by(1);
+        assert!(matches!(l.entry(0), Some(Entry::Back)));
+        assert_eq!(l.selected_song().unwrap().title, "a");
         // 難易度 2 が無いので上の 3
         assert_eq!(l.enter(), Some(PathBuf::from("a3.dtx")));
         l.move_by(1);
         // 2 から上に無いので下の 1
         assert_eq!(l.enter(), Some(PathBuf::from("b1.dtx")));
-        // `<< BACK` で出ると、入った BOX を選んでいる
-        l.move_by(-2);
-        assert_eq!(l.enter(), None);
+        // 出ると入った BOX を選んでいて、入り直すと前に選んでいた曲から
+        assert!(l.back());
         assert!(l.breadcrumbs().is_empty());
         assert_eq!(l.cursor, 0);
         l.enter();
-        assert!(l.back());
+        assert_eq!(l.selected_song().unwrap().title, "b");
+        // `<< BACK` で出ても同じ
+        l.move_by(-2);
+        assert_eq!(l.enter(), None);
         assert_eq!(l.cursor, 0);
+        l.enter();
+        assert_eq!(l.selected_song().unwrap().title, "b");
+        assert!(l.back());
         assert!(!l.back());
+    }
+
+    /// 入れ子の BOX も、空の BOX も、出入りで迷わない
+    #[test]
+    fn a_box_opens_where_it_was_left() {
+        let mut l = list();
+        l.library.nodes = vec![
+            Node::Box(SongBox {
+                title: "empty".into(),
+                ..Default::default()
+            }),
+            Node::Box(SongBox {
+                title: "outer".into(),
+                nodes: vec![
+                    song("x", &[0]),
+                    Node::Box(SongBox {
+                        title: "inner".into(),
+                        nodes: vec![song("y", &[0]), song("z", &[0])],
+                        ..Default::default()
+                    }),
+                ],
+                ..Default::default()
+            }),
+        ];
+        // 曲の無い BOX には `<< BACK` だけ
+        l.enter();
+        assert!(matches!(l.selected_entry(), Some(Entry::Back)));
+        assert_eq!(l.enter(), None);
+        assert!(l.breadcrumbs().is_empty());
+        l.move_by(1);
+        l.enter();
+        l.move_by(1);
+        l.enter();
+        l.move_by(1);
+        assert_eq!(l.breadcrumbs(), vec!["outer", "inner"]);
+        assert_eq!(l.selected_song().unwrap().title, "z");
+        assert!(l.back() && l.back());
+        // 外から入り直すと、内の BOX、その中の曲と、前にいた所をたどれる
+        l.enter();
+        assert_eq!(l.selected().map(Node::title), Some("inner"));
+        l.enter();
+        assert_eq!(l.selected_song().unwrap().title, "z");
+        // 曲が減っても、名前で見つける。無くなっていれば 1 曲目
+        assert!(l.back() && l.back());
+        let Node::Box(outer) = &mut l.library.nodes[1] else {
+            panic!("outer")
+        };
+        outer.nodes.remove(0);
+        l.enter();
+        assert_eq!(l.selected().map(Node::title), Some("inner"));
     }
 
     #[test]
@@ -671,7 +784,6 @@ mod tests {
     fn cycle_level_wraps_to_the_easiest() {
         let mut l = list();
         l.enter();
-        l.move_by(1);
         // a は 0 と 3。いまは 3 扱い
         l.cycle_level();
         assert_eq!(l.level, 0);
@@ -679,31 +791,63 @@ mod tests {
         assert_eq!(l.level, 3);
     }
 
+    /// 並べ替えを変えても、選んでいる曲はそのまま
+    #[test]
+    fn sorting_keeps_the_song() {
+        let mut l = list();
+        l.enter();
+        l.move_by(1);
+        // 曲名の順：A（a）、B（b）、C（BOX の外の c）。b のある B の中へ
+        l.set_sort(SortKind::Title);
+        assert_eq!(l.sort(), SortKind::Title);
+        assert_eq!(l.breadcrumbs(), vec!["B"]);
+        assert_eq!(l.selected_song().unwrap().title, "b");
+        assert_eq!(
+            l.root().iter().map(Node::title).collect::<Vec<_>>(),
+            ["A", "B", "C"]
+        );
+        // 別の曲にしてから戻すと、その曲のある所へ
+        assert!(l.reveal(Path::new("c2.dtx")));
+        l.set_sort(SortKind::Default);
+        assert!(l.breadcrumbs().is_empty());
+        assert_eq!(l.selected_song().unwrap().title, "c");
+        // 記録が変わっても場所はそのまま
+        l.set_stats(Stats::new());
+        assert_eq!(l.selected_song().unwrap().title, "c");
+    }
+
+    /// 選んでいる曲の無い並べ替え（遊んでいない曲はスキルに出ない）を通り過ぎても、曲を見失わない
+    #[test]
+    fn sorting_past_a_list_without_the_song_finds_it_again() {
+        let mut l = list();
+        assert!(l.reveal(Path::new("b1.dtx")));
+        l.set_sort(SortKind::Skill);
+        assert_eq!(l.selected_song().map(|s| s.title.as_str()), None);
+        l.set_sort(SortKind::Title);
+        assert_eq!(l.selected_song().unwrap().title, "b");
+        // 途中で自分で動かしたら、動かした先から
+        l.set_sort(SortKind::Skill);
+        l.set_sort(SortKind::Artist);
+        assert_eq!(l.selected_song().unwrap().title, "b");
+        l.move_by(1);
+        let moved = l.selected_song().unwrap().title.clone();
+        assert_ne!(moved, "b");
+        l.set_sort(SortKind::Default);
+        assert_eq!(l.selected_song().unwrap().title, moved);
+    }
+
+    /// 曲を選んでいなければ、それぞれの並べ替えで最後にいた場所に戻る
     #[test]
     fn each_sort_keeps_its_own_place() {
         let mut l = list();
-        l.enter();
-        l.move_by(2);
-        // 曲名の順：A（a）、B（b と BOX の外の c は C）
         l.set_sort(SortKind::Title);
-        assert_eq!(l.sort(), SortKind::Title);
         assert!(l.breadcrumbs().is_empty());
-        assert_eq!(
-            l.nodes().iter().map(Node::title).collect::<Vec<_>>(),
-            ["A", "B", "C"]
-        );
-        l.move_by(1);
-        l.enter();
-        assert_eq!(l.breadcrumbs(), vec!["B"]);
-        // 戻すと BOX の中の b のまま
+        l.move_by(2);
+        assert_eq!(l.selected().map(Node::title), Some("C"));
         l.set_sort(SortKind::Default);
-        assert_eq!(l.breadcrumbs(), vec!["BOX"]);
-        assert_eq!(l.cursor, 2);
+        assert_eq!(l.selected().map(Node::title), Some("BOX"));
         l.set_sort(SortKind::Title);
-        assert_eq!(l.breadcrumbs(), vec!["B"]);
-        // 記録が変わっても場所はそのまま
-        l.set_stats(Stats::new());
-        assert_eq!(l.breadcrumbs(), vec!["B"]);
+        assert_eq!(l.selected().map(Node::title), Some("C"));
     }
 
     /// 遊んだ記録で並べているとき、遊んで曲の場所が変わっても、その曲を選んだままにする

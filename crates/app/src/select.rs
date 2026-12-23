@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use dtx::DrumLane;
 use egui::{Color32, Pos2};
 use i18n::{t, tf};
 use library::{LEVELS, Node, Song, SongChart, SortKind};
@@ -78,6 +79,31 @@ const MAX_AHEAD: usize = 8;
 const STALE_FRAMES: u64 = 20;
 /// 選んでからプレビューの音を鳴らすまで（上流の既定 1000 ミリ秒）
 pub const PREVIEW_WAIT: Duration = Duration::from_millis(1000);
+/// 同じパッドをこの間隔（マイクロ秒）より短く叩き続けたら、速く送りたいと見る
+const FAST_HIT_US: i64 = 200_000;
+/// 速く叩いた打撃がこれだけ続いたら、その先は 1 打で [`FAST_STEP`] 曲ずつ
+const FAST_HITS: u32 = 5;
+const FAST_STEP: isize = 5;
+
+/// パッドでの送り方。ふつうは 1 打で 1 曲、同じパッドを速く叩き続けると 6 打目から 5 曲ずつ
+#[derive(Debug, Default)]
+pub struct FastHits {
+    last: Option<(DrumLane, i64)>,
+    /// 速く続いている打撃の数
+    run: u32,
+}
+
+impl FastHits {
+    /// この 1 打で進む曲の数
+    pub fn step(&mut self, lane: DrumLane, at_us: i64) -> isize {
+        let fast = self
+            .last
+            .is_some_and(|(l, t)| l == lane && (0..=FAST_HIT_US).contains(&(at_us - t)));
+        self.run = if fast { self.run + 1 } else { 0 };
+        self.last = Some((lane, at_us));
+        if self.run >= FAST_HITS { FAST_STEP } else { 1 }
+    }
+}
 
 /// 帯の絵の種類
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1060,6 +1086,28 @@ const LEVEL_GLYPHS: Glyphs<'static> = Glyphs {
 mod tests {
     use super::*;
     use egui::pos2;
+
+    /// `gap_ms` ごとに `n` 打叩いたときに進む曲の数
+    fn hits(f: &mut FastHits, lane: DrumLane, from_ms: i64, gap_ms: i64, n: i64) -> Vec<isize> {
+        (0..n)
+            .map(|i| f.step(lane, (from_ms + i * gap_ms) * 1000))
+            .collect()
+    }
+
+    #[test]
+    fn hitting_one_pad_fast_moves_five_songs_a_hit() {
+        let mut f = FastHits::default();
+        // ふつうに 1 打ずつ（0.3 秒ごと）なら、いくら続けても 1 曲ずつ
+        assert_eq!(hits(&mut f, DrumLane::LT, 0, 300, 12), [1; 12]);
+        // 速く（0.12 秒ごと）叩き続けると 6 打目から 5 曲ずつ
+        let v = hits(&mut f, DrumLane::LT, 10_000, 120, 8);
+        assert_eq!(v, [1, 1, 1, 1, 1, 5, 5, 5]);
+        // 少し止めるか、反対へ送ると、また 1 曲ずつ
+        assert_eq!(f.step(DrumLane::LT, 11_100 * 1000), 1);
+        hits(&mut f, DrumLane::LT, 20_000, 120, 8);
+        assert_eq!(f.step(DrumLane::HT, 20_900 * 1000), 1);
+        assert_eq!(f.step(DrumLane::LT, 21_000 * 1000), 1);
+    }
 
     #[test]
     fn row_at_finds_the_bar_under_the_pointer() {
