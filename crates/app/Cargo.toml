@@ -35,6 +35,8 @@ dirs = "7"
 # 画面を残すファイルの名前に、この PC の日時を使う
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rfd = "0.17"
+# 記録と設定を ZIP に書き出す・読み込む（library と同じ版）
+zip = { version = "8", default-features = false, features = ["deflate"] }
 # 練習で BGM を音程を保ったまま遅くする（Rust だけで書かれていて、ビルドに C++ や LLVM が要らない）
 timestretch = { version = "0.16", default-features = false }
 # キット選びで、選曲で流れる音が曲のどこに当たるかを音名の強さで探す（timestretch も使っている）
@@ -52,6 +54,9 @@ velopack = "1.2"
 webbrowser = "1"
 # 開発者メニューで、issue の下書きをクリップボードに入れる（egui-winit も使っている）
 arboard = { version = "3", default-features = false }
+# ゲームパッド（Xbox・PlayStation のコントローラーや、USB のゲーム機用ドラム）を MIDI の機器と同じように使う。
+# Windows は Windows.Gaming.Input、Linux は evdev（ビルドに libudev-dev が要る）、macOS は IOKit
+gilrs = "0.11"
 
 # Windows の低遅延（WASAPI の排他モード）の出力と、鳴らすスレッドの優先度（MMCSS）。
 # cpal の realtime は、標準（共有モード）の出力のスレッドも同じ優先度にする

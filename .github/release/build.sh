@@ -8,7 +8,7 @@ exe=dtxmaniast
 case "${RUNNER_OS:-}" in
   Windows) exe=dtxmaniast.exe ;;
   # cpal（音声）と midir（MIDI）は Linux では ALSA を使う
-  Linux) sudo apt-get update && sudo apt-get install -y libasound2-dev ;;
+  Linux) sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev ;;
 esac
 
 cargo build --release --locked -p dtxmaniast
