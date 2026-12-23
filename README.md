@@ -319,6 +319,12 @@ In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlit
 </details>
 
 <details>
+<summary><b>Does it collect anything about me?</b></summary>
+
+No. Your settings and records stay on your PC, and there are no ads or usage tracking. The app goes online to check GitHub for updates (you can turn that off) and to download them. Reports reach the developer only when you send them yourself. The [Privacy Policy](https://dtxmaniast.tates.app/privacy/) has the details.
+</details>
+
+<details>
 <summary><b>How do I make my own charts?</b></summary>
 
 With [DTX Web Editor](https://dtxeditor.tates.app/), a free chart editor in your browser. See [Make your own charts](#make-your-own-charts).
@@ -327,7 +333,7 @@ With [DTX Web Editor](https://dtxeditor.tates.app/), a free chart editor in your
 <details>
 <summary><b>Something is wrong.</b></summary>
 
-Please open an [issue](https://github.com/check5004/DTXManiaST/issues). Attaching `dtxmaniast.log` from the folder above helps a lot.
+Please open an [issue](https://github.com/check5004/DTXManiaST/issues). Attaching `dtxmaniast.log` from the folder above helps a lot. Issues are public, and the folder paths in the log can include your Windows user name, so take the name out first if you'd rather not share it.
 
 If the game quits because of an error, it asks whether you want to report it the next time you start. Choose **See the Report** and your browser opens a draft issue with the details filled in. Nothing is sent until you submit it yourself.
 </details>

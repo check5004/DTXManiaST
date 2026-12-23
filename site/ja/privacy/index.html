@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>プライバシーポリシー – DTXManiaST</title>
+<meta name="description" content="DTXManiaST が PC に保存するもの、インターネットに送るもの、消してほしいときの頼み方をまとめています。">
+<link rel="canonical" href="https://dtxmaniast.tates.app/ja/privacy/">
+<link rel="alternate" hreflang="en" href="https://dtxmaniast.tates.app/privacy/">
+<link rel="alternate" hreflang="ja" href="https://dtxmaniast.tates.app/ja/privacy/">
+<link rel="alternate" hreflang="x-default" href="https://dtxmaniast.tates.app/privacy/">
+<link rel="icon" href="../../favicon.png">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="home" href="../">DTXManiaST</a>
+  <nav class="lang"><a href="../../privacy/" hreflang="en" lang="en">English</a> · <b>日本語</b></nav>
+</header>
+
+<main class="doc">
+  <h1>プライバシーポリシー</h1>
+  <p class="small">最終更新日: 2026 年 12 月 24 日</p>
+  <p>DTXManiaST は、個人（GitHub の <a href="https://github.com/check5004">check5004</a>）が作っている無料のドラムゲームです。アカウントの登録も広告もなく、利用状況を自動で集めることもありません。設定やプレイの記録はお使いの PC の中に保存され、遊んでいるだけで開発者にデータが届くことはありません。</p>
+  <p>このページでは、アプリの DTXManiaST と、このサイト（dtxmaniast.tates.app）について説明します。</p>
+
+  <section>
+    <h2>PC に保存するもの</h2>
+    <ul>
+      <li>設定、プレイの記録（叩いたタイミングと強さを含みます）、ログ、エラーの記録、バックアップなど：<code>%APPDATA%\DTXManiaST</code></li>
+      <li>曲の一覧（次の起動を速くするため）：<code>%LOCALAPPDATA%\DTXManiaST</code></li>
+      <li>F12 で保存した画面：「ピクチャ」フォルダの <code>DTXManiaST</code></li>
+      <li>記録を更新したときの結果画面：その譜面と同じフォルダ（設定で OFF にできます）</li>
+    </ul>
+    <p>場所は Windows の場合です。macOS と Linux では、それぞれの OS で決まっている場所に保存します。</p>
+    <p>これらのファイルを開発者が見ることはできません。アンインストールしても残るので、消したいときはフォルダやファイルを削除してください。「記録の置き場所」で OneDrive などのフォルダを選ぶと、記録とバックアップはそのサービスにも保存されます。</p>
+  </section>
+
+  <section>
+    <h2>インターネットを使うとき</h2>
+
+    <h3>アップデート（GitHub）</h3>
+    <p>Setup.exe でインストールした Windows 版は、起動したときと、設定で「アップデートを確認」か「前のバージョンに戻す」を選んだときに、GitHub にあるリリースの一覧を読みます。新しいバージョンのダウンロードも GitHub からです。Web サイトを開くときと同じように IP アドレスなどが GitHub に伝わりますが、あなたの名前、PC の情報、プレイの内容は送りません。</p>
+    <p>起動したときの確認は、設定の「全般」で「アップデート」を「確認しない」にすると止まります。</p>
+
+    <h3>Discord への表示（初めは OFF）</h3>
+    <p>設定の「全般」で「Discord に遊んでいる曲を出す」を ON にすると、同じ PC で動いている Discord のアプリに、次のものを渡します。</p>
+    <ul>
+      <li>曲名と難易度（基礎練習のときは、練習の名前）</li>
+      <li>「演奏中」「曲を選んでいます」など、今していること</li>
+      <li>曲の残り時間か、アプリを起動してからの時間</li>
+      <li>アプリの名前・バージョン・アイコンと、Discord がアプリを見分けるための番号</li>
+    </ul>
+    <p>スコアやプレイの記録、ファイルの場所は渡しません。Discord からはログイン中のアカウントの情報が届きますが、使わず、保存もしません。</p>
+    <p>渡したものは Discord のプライバシーポリシーに従って扱われ、だれに表示されるかは Discord の設定で決まります。OFF にするか、アプリを終了すると、表示は消えます。OFF のあいだは Discord につなぎません。</p>
+
+    <h3>報告を送るとき</h3>
+    <p>次の 2 つは、あなたが自分で送ったときだけ開発者に届きます。どちらもブラウザで送信前の画面が開くので、内容を確かめてから送れます。</p>
+    <ul>
+      <li><strong>不具合などの報告（GitHub の Issue）</strong>：アプリのバージョン、OS、言語、画面・音・MIDI 機器の情報と、エラーが起きた場所、ログ（曲のフォルダの場所なども入ります）、MIDI の記録など、問題を調べるための情報が入ります。フォルダの場所に入っている PC のユーザー名、PC の名前、メールアドレスは、あらかじめ伏せてあります。Issue はだれでも読むことができ、あなたの GitHub のアカウント名も表示されます。</li>
+      <li><strong>電子ドラムの確認結果（Google フォーム）</strong>：電子ドラムの機種と機器の名前、叩いたときに届いたノート番号と強さ、ハイハットのペダルの値、アプリのバージョンと OS が入ります。Google へのログインは不要で、メールアドレスも集めません。</li>
+    </ul>
+    <p>ゲームがエラーで終了したときは、次に起動したときに、報告するかどうかを聞きます。勝手に送ることはありません。聞かないようにするには、設定の「全般」で「エラーで終了したら報告するか聞く」を OFF にします。</p>
+    <p>送信前の画面を開くと、そこに入っている内容は GitHub や Google に渡ります。送信のボタンを押すまで、投稿や回答にはなりません。</p>
+    <p>Issue にログのファイルを自分で添えるときは、フォルダの場所に PC のユーザー名が入っていることがあります。知られたくないときは、その部分を消してから添えてください。</p>
+
+    <h3>ブラウザで開くページ</h3>
+    <p>譜面エディタ（DTX Web Editor）やクレジットなどは、ブラウザでページを開くだけです。アプリからそのページに渡す情報はありません。DTX Web Editor は別のアプリなので、このポリシーの対象に含みません。</p>
+  </section>
+
+  <section>
+    <h2>届いた報告の使いみち</h2>
+    <p>アプリから開発者に届くのは、上の Issue とフォームの回答だけです。不具合を直すことと、対応する電子ドラムを増やすことに使います。内容を調べるときに、AI の開発ツールに読ませることがあります。売ったり、広告に使ったりすることはありません。</p>
+  </section>
+
+  <section>
+    <h2>消してほしいとき</h2>
+    <p>PC に保存したものは、上に書いた場所のフォルダやファイルを削除すれば消えます。</p>
+    <p>送った Issue やフォームの回答を消してほしいときは、<a href="https://github.com/check5004/DTXManiaST/issues">GitHub の Issue</a> で知らせてください。フォームの回答には名前が付いていないので、送ったおおよその日時と、電子ドラムの機種も書いてください。</p>
+  </section>
+
+  <section>
+    <h2>このサイト</h2>
+    <p>このサイトは GitHub Pages で公開しています。Cookie もアクセス解析も使っていません。GitHub は、セキュリティのために訪問者の IP アドレスを記録しています（<a href="https://docs.github.com/pages/getting-started-with-github-pages/what-is-github-pages#data-collection">GitHub の説明</a>、英語）。</p>
+  </section>
+
+  <section>
+    <h2>このポリシーの変更</h2>
+    <p>アプリが扱う情報が変わったときは、このページを書き直して日付を更新します。<a href="https://github.com/check5004/DTXManiaST/commits/main/site/ja/privacy/index.html">これまでの変更</a>は GitHub で見られます。</p>
+  </section>
+
+  <section>
+    <h2>連絡先</h2>
+    <p>質問やお願いは、<a href="https://github.com/check5004/DTXManiaST/issues">GitHub の Issue</a> へどうぞ。Issue はだれでも読めるので、個人情報は書かないでください。</p>
+  </section>
+
+  <section>
+    <h2>それぞれのサービスのプライバシーポリシー</h2>
+    <p><a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> · <a href="https://policies.google.com/privacy?hl=ja">Google</a> · <a href="https://discord.com/privacy">Discord</a></p>
+  </section>
+</main>
+
+<footer>
+  <p><a href="../">DTXManiaST</a> · <a href="https://github.com/check5004/DTXManiaST">GitHub</a> · <a href="https://github.com/check5004/DTXManiaST/releases">リリース</a> · <a href="https://github.com/check5004/DTXManiaST/issues">Issue</a> · <a href="https://dtxeditor.tates.app/">DTX Web Editor</a></p>
+</footer>
+</body>
+</html>
