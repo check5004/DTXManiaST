@@ -244,6 +244,12 @@ fn line(text: &str) -> Option<String> {
     }
 }
 
+/// 断られたわけ。ログに書くのは番号と文だけ（挨拶の返事には使っている人の名前などが入っているので、
+/// 返事をそのまま書かない）
+fn reason(data: &Value) -> String {
+    format!("{} {}", data["code"], data["message"])
+}
+
 /// 頭の「種類」
 mod op {
     pub const HELLO: u32 = 0;
@@ -305,7 +311,7 @@ impl Pipe {
             let reply = self.read_frame()?;
             if reply["nonce"].as_str() == Some(&nonce) {
                 if reply["evt"] == "ERROR" {
-                    log::warn!("discord: refused the activity: {}", reply["data"]);
+                    log::warn!("discord: refused the activity: {}", reason(&reply["data"]));
                 }
                 return Ok(());
             }
@@ -340,7 +346,7 @@ impl Pipe {
                 op::FRAME => return Ok(body),
                 op::PING => self.write(op::PONG, &body)?,
                 op::CLOSE => {
-                    log::warn!("discord: closed: {body}");
+                    log::warn!("discord: closed: {}", reason(&body));
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }
                 _ => {}

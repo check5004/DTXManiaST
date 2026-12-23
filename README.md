@@ -139,6 +139,7 @@ Your drum hits are timestamped the moment they arrive and compared with where th
 <p align="center"><img src="docs/readme/hit-error.svg" width="960" alt="A hit error bar: early on the left, late on the right, coloured bands for the judgement windows, a tick for each hit and a marker for the average of the last 20 hits."></p>
 
 - **Hit error bar.** While you play, a small bar under the score shows each hit as early or late. It never covers the lanes.
+- **Calibrate Timing.** Go to Config → Timing → Calibrate Timing and hit along with a click, then with a light, 16 times each. In about a minute you get the right offsets for your speakers, display and drums.
 - **Offsets.** One offset for your whole setup (for audio and MIDI latency), plus one per song for charts whose music is a little off.
 - **Suggested offset.** The result screen works out an offset from your recent plays. Hit FT twice and confirm with CY (or press <kbd>O</kbd>) to use it.
 - **Low Latency sound (Windows).** Config → Sound → Audio Output → Low Latency lets the game take over your speakers or headphones so hit sounds come out sooner. Other apps can't play sound while the game is open. You can also choose the Output Device, and if it's unplugged the game switches to another and comes back when it's reconnected.

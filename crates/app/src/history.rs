@@ -365,8 +365,14 @@ impl History {
     }
 
     /// 補正のおすすめ。`charts` はこの曲の譜面（難易度すべて）、`global_now` と `song_now` は今の補正。
+    /// `since`（UNIX 秒。遅れを合わせた時刻）があれば、それより後に始めたプレイだけから出す。
     /// 記録が読めなければ、記録の無いときと同じ（何もすすめない）
-    pub fn lag_advice(&self, charts: &[PathBuf], global_now: f64, song_now: f64) -> Advice {
+    pub fn lag_advice(
+        &self,
+        charts: &[PathBuf],
+        (global_now, song_now): (f64, f64),
+        since: Option<i64>,
+    ) -> Advice {
         let samples = self
             .records
             .as_ref()
@@ -377,6 +383,7 @@ impl History {
             })
             .unwrap_or_default()
             .into_iter()
+            .filter(|l| since.is_none_or(|t| l.started_at >= t))
             .filter_map(|l| lag_sample(l, charts))
             .collect::<Vec<_>>();
         advise(
@@ -707,7 +714,7 @@ fn fill_play_times(records: &mut Records) {
     }
 }
 
-fn unix_now() -> i64 {
+pub fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -724,6 +731,49 @@ mod tests {
         assert_eq!(json_number(s, "song_offset_ms"), Some(12.5));
         assert_eq!(json_number(s, "missing"), None);
         assert_eq!(json_number("{}", "input_offset_ms"), None);
+    }
+
+    #[test]
+    fn plays_before_calibrating_are_not_used_for_the_advice() {
+        let mut records = Records::open_in_memory().unwrap();
+        // 前の機材では 50 ms 遅く、遅れを合わせた（時刻 150）あとは 10 ms 遅く叩いた
+        for (started_at, mean) in [(100, 50.0), (200, 10.0)] {
+            let session = records::Session {
+                kind: SessionKind::Play,
+                started_at,
+                settings: "{\"input_offset_ms\":0}".into(),
+                laps: vec![records::Lap {
+                    speed: 1.0,
+                    completed: true,
+                    passed: None,
+                    tally: engine::judge::Tally {
+                        perfect: 100,
+                        ..Default::default()
+                    },
+                    offset_mean_ms: Some(mean),
+                    offset_sd_ms: None,
+                    hits: vec![],
+                    strays: vec![],
+                }],
+                clear: None,
+                score: None,
+            };
+            let chart = ChartKey {
+                path: "songs/a/mas.dtx",
+                title: "A",
+                artist: "someone",
+                hash: 1,
+            };
+            records.save(&chart, &session).unwrap();
+        }
+        let history = History {
+            records: Some(records),
+        };
+        let global = |since| history.lag_advice(&[], (0.0, 0.0), since).global_ms;
+        assert_eq!(global(None), 30);
+        assert_eq!(global(Some(150)), 10);
+        // 合わせてからまだ遊んでいなければ、何もすすめない
+        assert_eq!(global(Some(300)), 0);
     }
 
     #[test]
