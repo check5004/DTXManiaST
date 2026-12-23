@@ -328,6 +328,8 @@ With [DTX Web Editor](https://dtxeditor.tates.app/), a free chart editor in your
 <summary><b>Something is wrong.</b></summary>
 
 Please open an [issue](https://github.com/check5004/DTXManiaST/issues). Attaching `dtxmaniast.log` from the folder above helps a lot.
+
+If the game quits because of an error, it asks whether you want to report it the next time you start. Choose **See the Report** and your browser opens a draft issue with the details filled in. Nothing is sent until you submit it yourself.
 </details>
 
 **The full guide** (every setting, practice rules and the files the app writes) is in Japanese: [docs/guide.ja.md](docs/guide.ja.md).

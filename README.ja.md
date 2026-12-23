@@ -328,6 +328,8 @@ Windows では `%APPDATA%\DTXManiaST` に保存されます（設定の `config.
 <summary><b>うまく動かないときは？</b></summary>
 
 [Issue](https://github.com/check5004/DTXManiaST/issues) でお知らせください。上のフォルダにある `dtxmaniast.log` を添えていただけると助かります。
+
+ゲームがエラーで終了したときは、次に起動したときに、知らせるかどうかを聞きます。「送る内容を見る」を選ぶと、必要な情報を入れた Issue の下書きがブラウザで開きます。自分で送るまでは何も送られません。
 </details>
 
 **詳しい使い方**（設定項目の一覧、練習モードのルール、保存されるファイルなど）は [docs/guide.ja.md](docs/guide.ja.md) にまとめています。

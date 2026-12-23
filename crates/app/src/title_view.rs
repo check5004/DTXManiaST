@@ -240,7 +240,8 @@ impl TitleView {
         self.updated = Some((current.to_owned(), previous, None));
     }
 
-    pub fn draw(&mut self, c: &Canvas, g: &mut Gfx, scanning: bool) {
+    /// `covered` は、前回のエラーを聞く板を上に重ねている（下の案内は、重ねたもののほうが出す）
+    pub fn draw(&mut self, c: &Canvas, g: &mut Gfx, scanning: bool, covered: bool) {
         match g.skin.tex("Graphics/2_background.jpg") {
             Some(t) => c.draw(&t, 0.0, 0.0),
             None => c.cover(Color32::from_rgb(20, 24, 40)),
@@ -300,7 +301,9 @@ impl TitleView {
         if self.len() > TitleItem::MENU.len() {
             self.draw_update_label(c, g);
         }
-        ui::legend(c, g, &self.hints());
+        if !covered {
+            ui::legend(c, g, &self.hints());
+        }
         if scanning {
             draw_scanning(c, g, self.entered);
         }
@@ -324,18 +327,18 @@ impl TitleView {
                 self.since,
             );
         }
-        let mut updated_shown = false;
+        // 左下の知らせは、下から積む
+        let mut bottom = update_view::NOTICE_BOTTOM;
         if let Some((current, previous, shown)) = &mut self.updated {
             let t = shown
                 .get_or_insert_with(Instant::now)
                 .elapsed()
                 .as_secs_f32();
             let alpha = ((UPDATED_FOR - t) / UPDATED_FADE).clamp(0.0, 1.0);
-            updated_shown = alpha > 0.0;
-            update_view::updated(c, g, current, previous, alpha);
+            bottom = update_view::updated(c, g, current, previous, alpha, bottom);
         }
         if let Some(found) = &self.found {
-            update_view::found(c, g, found, updated_shown);
+            update_view::found(c, g, found, bottom);
         }
         // 白からのフェード（出ていくときは v2 と同じくシャッターなので、白へは消さない）
         let a = 1.0 - (self.entered.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.0);

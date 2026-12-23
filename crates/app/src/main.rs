@@ -28,6 +28,7 @@ mod choke_pick;
 mod choke_review;
 mod config;
 mod config_view;
+mod crash;
 mod credits;
 mod dev_report;
 mod dev_view;
@@ -552,6 +553,10 @@ struct App {
     guide: Option<(Box<WelcomeView>, GuideFrom)>,
     /// 案内の行をマウスで押した（描き終えてから決定する）
     guide_clicked: bool,
+    /// 前回エラーで終わっていて、知らせるかをまだ聞いていない（タイトルに板を出して聞く）
+    crash: Option<(crash::Crash, crash::CrashView)>,
+    /// その板の行をマウスで押した（描き終えてから答える）
+    crash_clicked: bool,
     songs: SongList,
     config: Config,
     /// プレイの記録
@@ -892,6 +897,8 @@ const APPLY_SHOW: Duration = Duration::from_millis(1500);
 const PORT_CHECK_EVERY: Duration = Duration::from_secs(2);
 /// 初めての案内を終えたとき・戻ったときの知らせを出しておく時間（シャッターが開くまでを含む）
 const GUIDE_TOAST_FOR: Duration = Duration::from_secs(6);
+/// 前回のエラーの板に答えたあとの知らせを出しておく時間
+const CRASH_TOAST_FOR: Duration = Duration::from_secs(6);
 /// 今日のメニューの曲を選ぶのに見る、最近遊んだ曲の数
 const TODAY_SONG_CANDIDATES: usize = 4;
 
@@ -982,6 +989,13 @@ impl App {
             config.save_unless_broken();
             title.set_updated(version::CURRENT, previous);
         }
+        // 前回エラーで終わっていたら、タイトルで知らせるかを聞く
+        let crash = if config.settings.flag(settings::CRASH_ASK) {
+            crash::last().map(|c| (c, crash::CrashView::default()))
+        } else {
+            crash::forget_last();
+            None
+        };
         // 初めて起動したら、案内から（譜面を開いて起動したときは、先にその曲を。案内は次の起動で出す）
         let screen = if config.welcome && pending.is_none() {
             Screen::Welcome(Box::new(WelcomeView::new(false)), GuideFrom::Start)
@@ -997,6 +1011,8 @@ impl App {
             screen,
             guide: None,
             guide_clicked: false,
+            crash,
+            crash_clicked: false,
             songs,
             config,
             history,
@@ -2043,9 +2059,9 @@ impl App {
             rows.push((
                 format!("MIDI {}", i + 1),
                 format!(
-                    "{} ({state}, {:?}, {channel}, {} {})",
+                    "{} ({state}, {}, {channel}, {} {})",
                     d.name,
-                    d.preset,
+                    d.preset.label(),
                     t("min velocity", "最小ベロシティ"),
                     d.min_velocity
                 ),
@@ -3638,6 +3654,59 @@ impl App {
         }
     }
 
+    /// 前回のエラーを聞く板で、行を選ぶ
+    fn crash_step(&mut self, by: i32) {
+        if let Some((_, view)) = &mut self.crash
+            && view.step(by)
+        {
+            self.sfx.play(Se::Move);
+        }
+    }
+
+    fn crash_decide(&mut self) {
+        if let Some((_, view)) = &self.crash {
+            self.answer_crash(view.answer());
+        }
+    }
+
+    fn crash_cancel(&mut self) {
+        if let Some((_, view)) = &self.crash {
+            self.answer_crash(view.cancel());
+        }
+    }
+
+    /// 前回のエラーの板で決めた
+    fn answer_crash(&mut self, answer: crash::Answer) {
+        match answer {
+            // 板は出したままにして、もう一度開けるようにする
+            crash::Answer::See | crash::Answer::Again => {
+                self.sfx.play(Se::Decide);
+                let env = self.dev_environment();
+                let names = dev_report::Names::current();
+                if let Some((crash, view)) = &mut self.crash {
+                    let save = answer == crash::Answer::See;
+                    view.set_opened(crash.open(&env, &names, save));
+                }
+            }
+            crash::Answer::NotNow | crash::Answer::Close => {
+                self.sfx.play(Se::Cancel);
+                self.crash = None;
+            }
+            crash::Answer::Never => {
+                self.sfx.play(Se::Decide);
+                self.crash = None;
+                self.config.settings.set_raw(settings::CRASH_ASK, 0);
+                self.config.save();
+                let text = t(
+                    "The game won't ask again. You can turn it back on under General in Settings.",
+                    "次からは聞きません。設定 ＞ 全般 で元に戻せます",
+                );
+                self.toast_for(text.to_owned(), CRASH_TOAST_FOR);
+            }
+        }
+        crash::forget_last();
+    }
+
     fn title_move(&mut self, delta: i32) {
         if self.title.move_by(delta) {
             self.sfx.play(Se::Move);
@@ -3762,6 +3831,16 @@ impl App {
     }
 
     fn on_title_key(&mut self, code: KeyCode) {
+        if self.crash.is_some() {
+            match code {
+                KeyCode::ArrowUp => self.crash_step(-1),
+                KeyCode::ArrowDown => self.crash_step(1),
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => self.crash_decide(),
+                KeyCode::Escape | KeyCode::Backspace => self.crash_cancel(),
+                _ => {}
+            }
+            return;
+        }
         match code {
             KeyCode::ArrowUp => self.title_move(-1),
             KeyCode::ArrowDown => self.title_move(1),
@@ -5570,6 +5649,10 @@ impl App {
             check: self.checking(),
             step: match &self.screen {
                 Screen::Welcome(v, _) => v.scene(),
+                Screen::Title => match &self.crash {
+                    None => 0,
+                    Some((_, view)) => 1 + usize::from(view.opened()),
+                },
                 _ => 0,
             },
         };
@@ -5933,6 +6016,13 @@ impl App {
             return;
         }
         match &self.screen {
+            Screen::Title if self.crash.is_some() => match lane {
+                DrumLane::HT => self.crash_step(-1),
+                DrumLane::LT => self.crash_step(1),
+                DrumLane::CY | DrumLane::RD => self.crash_decide(),
+                DrumLane::LC => self.crash_cancel(),
+                _ => {}
+            },
             Screen::Title => match lane {
                 DrumLane::HT => self.title_move(-1),
                 DrumLane::LT => self.title_move(1),
@@ -6662,7 +6752,15 @@ impl App {
             .toast
             .as_ref()
             .filter(|(_, until)| Instant::now() < *until)
-            .map(|(t, _)| t.clone());
+            .map(|(t, _)| t.clone())
+            // 読み込めなかったなど、次に何かするまで出しておく知らせ
+            .or_else(|| {
+                let shown = matches!(
+                    self.screen,
+                    Screen::Title | Screen::Select | Screen::Drills(_) | Screen::Config(..)
+                );
+                self.message.clone().filter(|_| shown)
+            });
         let scanning = self.songs.scanning().is_some();
         self.feed_perf();
         let paused_panel = self.quick.is_some() && matches!(self.screen, Screen::Play(..));
@@ -6670,6 +6768,7 @@ impl App {
             self.screen,
             Screen::Play(..) | Screen::Loading(_) | Screen::Replay(_)
         );
+        let on_title = matches!(self.screen, Screen::Title);
         self.poll_update();
         self.poll_rollback();
         self.title.set_update(self.updater.status());
@@ -6707,15 +6806,19 @@ impl App {
             ));
             // 短い知らせはどの画面でも（F12 で画面を残したときなど）
             if let Some(t) = &toast {
-                // 一時停止の板を開いているときは、板と下の帯にかからないよう、レーンの見えている所に
-                let at = if paused_panel {
-                    (468.0, 300.0)
+                let (pos, pivot, w) = if paused_panel {
+                    // 一時停止の板を開いているときは、板と下の帯にかからないよう、レーンの見えている所に
+                    ((468.0, 300.0), egui::Align2::CENTER_TOP, 600.0)
                 } else if lanes_shown {
-                    (574.0, 676.0)
+                    ((574.0, 676.0), egui::Align2::CENTER_TOP, 600.0)
+                } else if on_title {
+                    // タイトルの下のほうには、メニューと「更新」の行と左下の知らせがある
+                    ((640.0, 40.0), egui::Align2::CENTER_TOP, 900.0)
                 } else {
                     // 操作の説明（画面の一番下）に重ねない
-                    (640.0, 652.0)
+                    ((640.0, 684.0), egui::Align2::CENTER_BOTTOM, 900.0)
                 };
+                let at = ui::ToastAt { pos, pivot, w };
                 ui::play_toast(
                     &ctx,
                     &Canvas::overlay(
@@ -6774,6 +6877,9 @@ impl App {
         self.select_mouse(mouse);
         if std::mem::take(&mut self.guide_clicked) {
             self.guide_input(welcome::Input::Decide);
+        }
+        if std::mem::take(&mut self.crash_clicked) {
+            self.crash_decide();
         }
         // 確かめを開いているあいだは、結果の画面のボタンも効かない
         if self.confirm.is_none() {
@@ -6890,9 +6996,17 @@ impl App {
                 let painter = ctx.layer_painter(egui::LayerId::background());
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
-                self.title.draw(&c, &mut self.gfx, scanning);
-                if let Some(msg) = &self.message {
-                    ui::message_overlay(&ctx, msg);
+                let covered = self.crash.is_some();
+                self.title.draw(&c, &mut self.gfx, scanning, covered);
+                if let Some((_, view)) = &mut self.crash {
+                    view.draw(&c, &mut self.gfx);
+                    let pressed = ctx.input(|i| {
+                        i.pointer
+                            .primary_pressed()
+                            .then(|| i.pointer.interact_pos())
+                            .flatten()
+                    });
+                    self.crash_clicked = pressed.is_some_and(|p| view.click(c.to_nx(p)));
                 }
             }
             Screen::Drills(m) => {
@@ -6901,9 +7015,6 @@ impl App {
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
                 m.draw(&c, &mut self.gfx);
-                if let Some(msg) = &self.message {
-                    ui::message_overlay(&ctx, msg);
-                }
             }
             Screen::Config(view, _) => {
                 let ctx = ui.ctx().clone();
@@ -6928,9 +7039,6 @@ impl App {
                 view.draw(&c, &mut self.gfx, &rows, &info);
                 if let Some(m) = &self.mixer {
                     m.draw(&c, &mut self.gfx);
-                }
-                if let Some(m) = &self.message {
-                    ui::message_overlay(&ctx, m);
                 }
             }
             Screen::End(e) => {
@@ -7032,9 +7140,6 @@ impl App {
                     } else {
                         q.draw_panel(&c, &mut self.gfx, &rows, &info);
                     }
-                }
-                if let Some(m) = &self.message {
-                    ui::message_overlay(&ctx, m);
                 }
                 *mouse = SelectMouse::read(&ctx, &c, &self.view);
             }
@@ -7505,11 +7610,16 @@ fn main() -> ExitCode {
     // （ログのファイルより先に。前回の遊んだときのログを押し出さないように）
     update::run_hooks();
     let log = logging::init();
+    crash::start();
     // 主のスレッドの panic は、ログに書いたうえで（`logging`）ここで受け、終わることを知らせる
     let error = match std::panic::catch_unwind(run) {
-        Ok(Ok(())) => return ExitCode::SUCCESS,
+        Ok(Ok(())) => {
+            crash::clear();
+            return ExitCode::SUCCESS;
+        }
         Ok(Err(e)) => {
             log::error!("{e:#}");
+            crash::note_error(&e);
             format!("{e:#}")
         }
         Err(_) => logging::main_panic().unwrap_or_else(|| "panic".to_owned()),
