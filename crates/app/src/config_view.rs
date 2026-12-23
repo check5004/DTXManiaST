@@ -313,6 +313,8 @@ pub enum ItemId {
     OpenEditor,
     /// クレジットの一覧をブラウザで開く
     OpenCredits,
+    /// プライバシーポリシーをブラウザで開く
+    OpenPrivacy,
     /// 新しい版を自分で確かめる（見つけたら落とし、落とし終えたら再起動して入れ替える）
     CheckUpdate,
     /// アプリの版（7 回続けて決定すると開発者モード）
@@ -2448,6 +2450,17 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     "非公式のファンメイド作品です。DTXMania（FROM）、DTXManiaNX（limyz・fisyher）、DTXManiaNX v2.0（BocuD）を作ってきた皆さんに感謝します。\n声: {}\n曲: Google の Lyria 3 で作成\nスキンの絵と音: DTXManiaST（CC BY 4.0）\n決定で、詳しい一覧をブラウザで開きます。",
                     crate::credits::VOICE
                 ),
+                None,
+            ));
+            s.at(" ").push(action(
+                ItemId::OpenPrivacy,
+                t("Privacy Policy", "プライバシーポリシー"),
+                t("Browser", "ブラウザ").to_owned(),
+                t(
+                    "What the app saves on your PC and what it sends over the internet.\nSelect to open the page in your browser.",
+                    "アプリが PC に保存するものと、インターネットに送るものの説明です。\n決定で、ブラウザで開きます。",
+                )
+                .to_owned(),
                 None,
             ));
             s.at(" ").push(action(
@@ -7533,6 +7546,21 @@ mod tests {
         assert_eq!(
             v.input(ConfigInput::Decide, &app).action,
             Some(ConfigAction::Run(ItemId::OpenCredits))
+        );
+    }
+
+    #[test]
+    fn the_privacy_policy_opens_from_general() {
+        // Discord の開発者の規約で、アプリから見つけやすくしておく
+        let c = Config::default();
+        let app = rows(Page::Cat(Cat::App), &info(&c));
+        let i = find(&app, ItemId::OpenPrivacy);
+        assert!(i > find(&app, ItemId::OpenCredits));
+        let mut v = at(Page::Cat(Cat::App), &app, ItemId::OpenPrivacy);
+        // 開くだけなので確かめない
+        assert_eq!(
+            v.input(ConfigInput::Decide, &app).action,
+            Some(ConfigAction::Run(ItemId::OpenPrivacy))
         );
     }
 

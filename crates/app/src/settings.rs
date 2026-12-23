@@ -784,6 +784,8 @@ pub const AUTO_VOLUME: &str = "auto_volume";
 pub const METRONOME_VOLUME: &str = "metronome_volume";
 pub const SE_VOLUME: &str = "se_volume";
 pub const BGM_SOUND: &str = "bgm_sound";
+/// 曲ごとの音量をそろえる（[`crate::song_level`]）
+pub const EVEN_SONGS: &str = "even_song_volume";
 pub const BGM_ADJUST: &str = "bgm_adjust";
 pub const METRONOME: &str = "metronome";
 /// 叩いた音を鳴らしているあいだ、つないでいる音源（V シリーズ）のキット全体の音を消す。
@@ -1765,6 +1767,18 @@ pub const ALL: &[Def] = &[
         desc: tr(
             "When OFF, the song's BGM is muted. Other sounds in the chart, such as sound effects, still play.",
             "OFF にすると、曲の BGM を鳴らしません。効果音など、譜面に入っているほかの音は鳴ります。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: EVEN_SONGS,
+        group: Group::Sound,
+        section: tr("Playback", "鳴らす音"),
+        name: tr("Normalize Song Volume", "曲ごとの音量をそろえる"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "When a song loads, measures how loud its BGM is and turns it up or down to a common level, so you don't have to change the volume for every song. The chart's drum sounds move with it, so their balance with the BGM stays the same. Song previews are evened out too.\nYour drum module's own sounds aren't changed. When OFF, songs play at their own volume.",
+            "曲を読み込むときに BGM の大きさを測り、どの曲も同じくらいの大きさになるよう上げ下げします。曲を変えるたびに音量を直さなくて済みます。譜面のドラムの音も一緒に動かすので、BGM との釣り合いは変わりません。選曲のプレビューもそろえます。\n電子ドラムの音源の音は変えません。OFF にすると、曲ごとの元の大きさで鳴らします。",
         ),
         in_play: false,
     },

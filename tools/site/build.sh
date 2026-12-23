@@ -12,15 +12,15 @@ for name in play.gif practice-menu.jpg result-analysis.jpg drills.jpg special-so
   cp "docs/readme/shots/$name" "$out/img/"
   cp "docs/readme/shots/${name%.*}.ja.${name##*.}" "$out/img/"
 done
-# ページが指している画像がそろっているか確かめる
+# ページが指している画像と、ほかのページ（"privacy/" のように / で終わるもの）がそろっているか確かめる
 missing=0
-for page in "$out/index.html" "$out/ja/index.html"; do
+while read -r page; do
   dir=$(dirname "$page")
-  for src in $(grep -oE '(src|href)="[^"#:]+\.(gif|jpg|png|css)"' "$page" | sed -E 's/^(src|href)="//; s/"$//'); do
+  for src in $(grep -oE '(src|href)="[^"#:]+(\.(gif|jpg|png|css)|/)"' "$page" | sed -E 's/^(src|href)="//; s/"$//; s|/$|/index.html|'); do
     if [ ! -f "$dir/$src" ]; then
       echo "見つからない: $page → $src" >&2
       missing=1
     fi
   done
-done
+done < <(find "$out" -name '*.html')
 exit "$missing"

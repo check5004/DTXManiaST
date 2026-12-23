@@ -63,14 +63,21 @@ impl SongSounds {
             path.parent().unwrap_or(Path::new(".")),
             rate,
         );
-        // 練習と同じく、パートの大きさをそろえ、ドラムの音のバランスのつまみをかけてから 1 本にまとめる
+        // 練習と同じく、パートの大きさをそろえ、ドラムの音のバランスのつまみと曲の音量をそろえる倍率をかけてから
+        // 1 本にまとめる
+        let song_db = if auto.evens_song() {
+            crate::song_level::song_shift_db(path, &chart_sounds.auto, [], &sounds, rate)
+        } else {
+            0.0
+        };
         let level = if auto.even_parts {
             let volume = |w| chart_sounds.gain_pan(w).0;
-            drum_mix::even_out(&note_parts, &sounds, volume, rate).0
+            drum_mix::even_out(&note_parts, &sounds, volume, rate, song_db).0
         } else {
             drum_mix::FLAT
         };
-        let gains = drum_mix::gains(&level, &auto.faders);
+        let song = drum_mix::gain(song_db);
+        let gains = drum_mix::gains(&level, &auto.faders).map(|g| g * song);
         Ok(Self {
             voices: drum_mix::scaled(&chart_sounds.auto, &gains),
             sounds,

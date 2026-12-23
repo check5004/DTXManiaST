@@ -227,9 +227,18 @@ impl Sfx {
         let (tx, done) = channel();
         std::thread::spawn(move || {
             for (path, rate) in rx {
+                // 曲ごとの音量をそろえる設定なら、プレビューも同じ大きさの目安にそろえる
                 let s = load_sound(&path, rate)
                     .map_err(|e| log::warn!("{}: {e:#}", path.display()))
-                    .ok();
+                    .ok()
+                    .map(|s| {
+                        let gain = crate::song_level::preview_gain(&s, rate);
+                        if gain == 1.0 {
+                            s
+                        } else {
+                            Sound::from_samples(s.samples().iter().map(|v| v * gain).collect())
+                        }
+                    });
                 if tx.send((path, s)).is_err() {
                     break;
                 }

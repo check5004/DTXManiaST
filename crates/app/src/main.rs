@@ -79,6 +79,7 @@ mod play_view;
 mod practice;
 mod practice_hud;
 mod practice_menu;
+mod privacy;
 mod progress;
 mod ranking_view;
 mod records_view;
@@ -103,6 +104,7 @@ mod shutter;
 mod skin;
 mod song_adder;
 mod song_audio;
+mod song_level;
 mod songs;
 mod sound_kinds;
 mod stretch;
@@ -963,6 +965,7 @@ fn apply_volumes(config: &Config) {
         config.settings.hit_dynamics(),
         config.settings.dynamics_by_touch(),
     );
+    song_level::set_previews(config.settings.flag(settings::EVEN_SONGS));
 }
 
 /// 2 回叩きと見なす間（上流と同じ 0.5 秒）
@@ -2665,6 +2668,7 @@ impl App {
                 bgm: v.flag(settings::BGM_SOUND),
                 shift_ms: v.number(settings::BGM_ADJUST) as f64,
                 even_parts: v.flag(settings::EVEN_PARTS),
+                even_song: v.flag(settings::EVEN_SONGS),
                 faders: self.config.drum_faders(),
             },
             metronome: v.flag(settings::METRONOME),
@@ -5142,6 +5146,27 @@ impl App {
                         "Couldn't open a browser. Please open {} yourself.",
                         "ブラウザを開けませんでした。{} を開いてください",
                         credits::url()
+                    ));
+                }
+            },
+            ItemId::OpenPrivacy => match privacy::open() {
+                Ok(editor::Opened::Opened) => {
+                    log::info!("opened the privacy policy: {}", privacy::url());
+                    self.config_toast(
+                        t(
+                            "Opened the privacy policy in your browser",
+                            "ブラウザでプライバシーポリシーを開きました",
+                        )
+                        .to_owned(),
+                    );
+                }
+                Ok(editor::Opened::Recently) => {}
+                Err(e) => {
+                    log::warn!("could not open the privacy policy: {e}");
+                    self.config_toast(tf!(
+                        "Couldn't open a browser. Please open {} yourself.",
+                        "ブラウザを開けませんでした。{} を開いてください",
+                        privacy::url()
                     ));
                 }
             },

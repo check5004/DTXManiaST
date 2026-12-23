@@ -1109,6 +1109,41 @@ impl Play {
         } else {
             None
         };
+        // 「曲を通して」で速度を変えたときは、自動で鳴らす音をもとの速さの時刻に戻しておく。曲の大きさを測るのも、
+        // 1 本にまとめるのも、もとの速さで行う
+        let at_song_speed: Option<Vec<AutoVoice>> = (speed != 1.0).then(|| {
+            chart_sounds
+                .auto
+                .iter()
+                .map(|v| AutoVoice {
+                    ms: v.ms * speed,
+                    len_ms: v.len_ms.map(|l| l * speed),
+                    ..v.clone()
+                })
+                .collect()
+        });
+        // 曲ごとの音量をそろえる上げ下げ。曲の音とドラムのパート全部に同じだけかける（釣り合いは変えない）。
+        // 上げるときの山は、叩いた音を鳴らすならその音も見る（基礎練習の音は作った音なのでそろえない）
+        let song_db = match &audio {
+            Some(a) if rules.auto_mix.evens_song() && drill.is_none() => {
+                let played: Vec<(u16, f32)> = if drum_sounds {
+                    note_parts
+                        .iter()
+                        .map(|&(w, _)| (w, chart_sounds.gain_pan(w).0))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                crate::song_level::song_shift_db(
+                    path,
+                    at_song_speed.as_deref().unwrap_or(&chart_sounds.auto),
+                    played,
+                    &sounds,
+                    a.rate(),
+                )
+            }
+            _ => 0.0,
+        };
         // パートの大きさをそろえる（基礎練習の音は作った音なのでそろえない）
         let part_gains = match &audio {
             Some(a) if rules.auto_mix.even_parts && drill.is_none() => {
@@ -1117,6 +1152,7 @@ impl Play {
                     &sounds,
                     |w| chart_sounds.gain_pan(w).0,
                     a.rate(),
+                    song_db,
                 );
                 log::info!(
                     "drum parts evened out: {}",
@@ -1138,7 +1174,9 @@ impl Play {
         if rules.auto_mix.faders != crate::drum_mix::UNITY {
             log::info!("drum mix faders: {:?}", rules.auto_mix.faders);
         }
-        let part_gains = crate::drum_mix::gains(&part_gains, &rules.auto_mix.faders);
+        let song_gain = crate::drum_mix::gain(song_db);
+        let part_gains =
+            crate::drum_mix::gains(&part_gains, &rules.auto_mix.faders).map(|g| g * song_gain);
         crate::audio::set_part_gains(&part_gains);
         let mut section_audio = Vec::new();
         // 練習でなければ、自動で鳴らす音（BGM・効果音など）は時刻が近づいたものから出力に渡す（`lay_auto`）。
@@ -1171,20 +1209,11 @@ impl Play {
         }
         // 「曲を通して」は、曲の音を 1 本にまとめ、演奏しながら選んだ速度に伸ばして鳴らす。自動で叩く音符の音は
         // 叩いた音と同じ響きになるよう、伸ばさずに時刻どおり鳴らす（等速なら曲の音もそのまま。`lay_auto`）
-        let song_audio = match (&audio, through) {
-            (Some(a), Some(o)) if o.speed.first_speed() != 100 => {
+        let song_audio = match (&audio, through, at_song_speed) {
+            (Some(a), Some(o), Some(mut voices)) => {
                 let started = std::time::Instant::now();
                 let percent = o.speed.first_speed();
-                let voices: Vec<AutoVoice> = chart_sounds
-                    .auto
-                    .iter()
-                    .filter(|v| v.lane.is_none())
-                    .map(|v| AutoVoice {
-                        ms: v.ms * speed,
-                        len_ms: v.len_ms.map(|l| l * speed),
-                        ..v.clone()
-                    })
-                    .collect();
+                voices.retain(|v| v.lane.is_none());
                 let mix = mix_bgm(
                     &crate::drum_mix::scaled(&voices, &part_gains),
                     &sounds,

@@ -17,8 +17,17 @@ pub struct AutoMix {
     pub shift_ms: f64,
     /// ドラムのパートの大きさをそろえる（[`crate::drum_mix::even_out`]。設定「パートの大きさをそろえる」）
     pub even_parts: bool,
+    /// 曲ごとの音量をそろえる（[`crate::song_level`]。設定「曲ごとの音量をそろえる」。BGM を鳴らさないときはそろえない）
+    pub even_song: bool,
     /// ドラムの音のバランスのつまみ（全曲のつまみに、この曲で変えた差を乗せたもの）
     pub faders: crate::drum_mix::Faders,
+}
+
+impl AutoMix {
+    /// 曲の音量をそろえるか（BGM を鳴らさないなら、測る曲の音が無いのでそろえない）
+    pub fn evens_song(&self) -> bool {
+        self.even_song && self.bgm
+    }
 }
 
 impl Default for AutoMix {
@@ -28,6 +37,7 @@ impl Default for AutoMix {
             bgm: true,
             shift_ms: 0.0,
             even_parts: false,
+            even_song: false,
             faders: crate::drum_mix::UNITY,
         }
     }
