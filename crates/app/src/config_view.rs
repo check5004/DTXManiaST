@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use dtx::{DrumLane, SoundKind};
+use dtx::{DrumLane, KindSet, SoundKind};
 use egui::Color32;
 use engine::input::{Preset, Target};
 use engine::practice::{
@@ -131,8 +131,8 @@ impl Cat {
     pub fn desc(self) -> &'static str {
         match self {
             Cat::Fav => t(
-                "The settings you change most. Same list as the Quick Settings you open by hitting RD on song select.",
-                "よく変える項目です。選曲で RD を叩いて開く簡易設定と同じ並びです。",
+                "The settings you change most. Same list as All Songs in the Quick Settings you open by hitting RD on song select.",
+                "よく変える項目です。選曲で RD を叩いて開く簡易設定の「全部の曲」と同じ並びです。",
             ),
             Cat::Display => t(
                 "Display mode, performance, and background video.",
@@ -267,11 +267,17 @@ pub enum ItemId {
     Lanes,
     /// 音量ミキサーへ
     Mixer,
+    /// ドラムの音のバランス（パートごとのつまみ）の画面へ。簡易設定ならこの曲、設定の画面なら全曲
+    DrumMix,
     /// 順に叩いて割り当てる
     AssignAll,
     Lane(DrumLane),
     /// 特殊な音（スプラッシュなど）を叩くパッド
     Kind(SoundKind),
+    /// 特殊な音をすべて叩くパッド（追加のパッド 1 枚にまとめる）
+    AllKinds,
+    /// 特殊な音の追加レーン（0 が 1 本目）を叩くパッド
+    ExtraLane(u8),
     ResetPads,
     /// MIDI の機器（ポートの何番目か）の一覧へ
     Device(usize),
@@ -312,6 +318,10 @@ pub enum ItemId {
     SongRecords,
     /// 簡易設定から、選んでいる曲の特殊な音の扱いへ
     SongSounds,
+    /// 選んでいる曲（難易度すべて）の、特殊な音の種類ごとの扱い（全部の曲の設定は変えない）
+    SongKind(SoundKind),
+    /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にする
+    SongQuiet,
     /// 簡易設定から、設定の画面へ
     AllSettings,
     /// 一時停止をやめて演奏に戻る
@@ -930,6 +940,64 @@ fn table_row(d: &'static settings::Def, v: &settings::Values) -> Row {
     )
 }
 
+/// 特殊な音の種類 `kind` の扱いの行。選択肢は使う追加レーンだけ（設定の「追加レーン」が使わないなら 叩く・自動）
+fn kind_row(kind: SoundKind, v: &settings::Values) -> Row {
+    use crate::sound_kinds::KindPlace;
+    let key = settings::sound_kind_key(kind);
+    let lanes = v.extra_lane_count();
+    let choices = KindPlace::choices(lanes);
+    let index = |p: KindPlace| choices.iter().position(|&c| c == p.within(lanes));
+    let at = index(v.kind_place(kind)).unwrap_or(0);
+    let default = settings::default_raw(key).and_then(|d| index(KindPlace::from_index(d as usize)));
+    let d = settings::def(key);
+    let label = |p: KindPlace| settings::SOUND_KIND_CHOICES[p.index()].label.get();
+    row(
+        ItemId::Table(key),
+        d.name.get(),
+        label(choices[at]).to_owned(),
+        d.desc.get().to_owned(),
+        Ctl::Choice {
+            labels: choices.iter().map(|&p| Cow::Borrowed(label(p))).collect(),
+            at,
+            default,
+        },
+    )
+}
+
+/// 設定の表の項目 `d` を出すか（追加レーンの設定は、使う追加レーンの分だけ）
+fn table_shown(d: &settings::Def, v: &settings::Values) -> bool {
+    let lanes = v.extra_lane_count();
+    if let Some(i) = settings::EXTRA_LANE_PLACES
+        .iter()
+        .chain(&settings::EXTRA_LANE_PADS)
+        .position(|&k| k == d.key)
+    {
+        return i % settings::EXTRA_LANE_PLACES.len() < lanes;
+    }
+    match d.key {
+        // 幅が変わるのは 2 本のときだけ（1 本なら右の列は小さくならない）
+        settings::EXTRA_LANE_WIDTH => lanes >= 2,
+        // 音源をつないでいるときだけ、叩いた音のすぐ下に機種の名前で出す（module_mute_row）
+        settings::MUTE_MODULE => false,
+        settings::CHART_EXTRA_LANES => lanes > 0,
+        _ => true,
+    }
+}
+
+/// 「叩いた音を鳴らすあいだ（機種）の音を消す」の行
+fn module_mute_row(model: &str, v: &settings::Values) -> Row {
+    let mut r = table_row(settings::def(settings::MUTE_MODULE), v);
+    r.name = tf!(
+        "Mute {model} With Hit Sounds",
+        "叩いた音を鳴らすあいだ {model} の音を消す"
+    );
+    r.desc = tf!(
+        "While Hit Sounds is ON, the app turns your {model}'s kit volume all the way down during play, so you hear only the app's sounds.\nIt turns the volume back when you pause, when the song ends, and when you quit. If the app closes unexpectedly or the {model} is unplugged or turned off, it turns the volume back the next time it finds your {model}.",
+        "「叩いた音」が ON のあいだ、演奏中は {model} のキットの音量を下げきって、アプリの音だけが聞こえるようにします。\n一時停止・曲の終わり・アプリを閉じたときに元の音量に戻します。アプリが途中で落ちたときや、{model} の USB を抜いた・電源を切ったときは、次に {model} とつながったときに戻します。"
+    );
+    r
+}
+
 /// 「アップデートを確認」の行。新しい版を見つけたら、決定でダウンロード、ダウンロードし終えたら再起動して
 /// アップデートする行になる（タイトルの「アップデート」の行と同じ）
 fn check_update_row(u: &update::View) -> Row {
@@ -1062,8 +1130,12 @@ impl Sections {
 
     /// 設定の表の分類 `group` の項目を、それぞれの小見出しへ
     fn table(&mut self, group: Group, v: &settings::Values) {
-        for d in settings::in_group(group) {
-            self.at(d.section.get()).push(table_row(d, v));
+        for d in settings::in_group(group).filter(|d| table_shown(d, v)) {
+            let row = match settings::SOUND_KIND_KEYS.iter().position(|&k| k == d.key) {
+                Some(i) => kind_row(SoundKind::ALL[i], v),
+                None => table_row(d, v),
+            };
+            self.at(d.section.get()).push(row);
         }
     }
 
@@ -1116,6 +1188,10 @@ pub struct ConfigInfo<'a> {
     pub lanes: BTreeMap<DrumLane, Vec<LaneSource>>,
     /// 特殊な音（スプラッシュなど）を叩けるパッド（機器ごと）
     pub kinds: BTreeMap<SoundKind, Vec<LaneSource>>,
+    /// 特殊な音をすべて叩けるパッド（機器ごと。追加のパッド 1 枚にまとめたとき）
+    pub all_kinds: Vec<LaneSource>,
+    /// 特殊な音の追加レーンを叩けるパッド（1 本目・2 本目。機器ごと）
+    pub extras: [Vec<LaneSource>; 2],
     /// MIDI の機器（OS が見せるポートの並び）
     pub devices: Vec<DeviceRow>,
     pub scanning: Option<Progress>,
@@ -1132,12 +1208,22 @@ pub struct ConfigInfo<'a> {
     pub import: Option<ImportInfo<'a>>,
     /// 曲ごとの音源のキット（簡易設定だけ。対応している音源をつないでいなければ None）
     pub kit: Option<KitInfo>,
+    /// つないでいる、パッドの音を消せる音源の機種の名前（`V51`。つないでいなければ None）
+    pub module: Option<String>,
     /// 更新のようす（「アップデートを確認」の行）
     pub update: update::View,
     /// 叩いて確かめているところか、その結果（設定の画面だけ）
     pub check: Option<&'a Check>,
     /// 選んでいる曲にある特殊な音（簡易設定だけ。開いたときに譜面から数える）
     pub song_kinds: &'a [KindCount],
+    /// 選んでいる曲の特殊な音の扱いが全部の曲の設定と違えば、その扱い（この曲だけの扱いか、譜面の追加レーン）
+    pub song_places: Option<crate::sound_kinds::KindPlaces>,
+    /// 選んでいる曲に自分の扱いが無いときの扱い（全部の曲の設定と譜面の追加レーン）
+    pub song_base: Option<crate::sound_kinds::KindPlaces>,
+    /// 選んでいる曲を、特殊な音の扱いを聞かずに始める曲にしている（読み込みの画面の板で決めたもの）
+    pub song_quiet: bool,
+    /// 選んでいる曲のドラムの音のバランスを、この曲だけ変えている
+    pub song_mixed: bool,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -1149,6 +1235,8 @@ pub struct KitInfo {
     pub at: u16,
     /// 選択肢（0 は「決めない」、1〜200 はキットの番号と名前）
     pub labels: Vec<String>,
+    /// 流している曲の見せ場の様子（説明の終わりに足す 1 行。流していなければ None）
+    pub status: Option<String>,
 }
 
 /// 他の DTXMania からの引き継ぎ（設定の画面に出すもの）
@@ -1286,15 +1374,43 @@ pub struct TimingInfo {
     pub advice: engine::lag::Advice,
 }
 
-/// 入力の補正（全体）の行のうしろに、この曲の補正とおすすめの行を足し、全体のおすすめを説明に書く
-fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
+/// 簡易設定の、この曲の項目の見出し
+fn this_song_heading() -> &'static str {
+    t("This Song", "この曲")
+}
+
+/// 簡易設定の、全部の曲の項目（よく使う設定）の見出し
+fn all_songs_heading() -> &'static str {
+    t("All Songs", "全部の曲")
+}
+
+/// おすすめのうち、入力の補正（全体）だけ（この曲の補正は今のまま）。
+/// 設定の画面はどの曲のことか出ないので、この曲の補正は変えない
+pub fn global_only(a: &engine::lag::Advice) -> engine::lag::Advice {
+    engine::lag::Advice {
+        song_ms: a.song_now,
+        ..*a
+    }
+}
+
+/// 入力の補正（全体）の行の説明に全体のおすすめを書き、この曲の補正とおすすめの行を足す。
+/// 簡易設定では、この曲の補正はこの曲の組の終わりに置き、おすすめは全体も変えるなら入力の補正（全体）の
+/// うしろ、この曲だけならこの曲の補正のうしろに置く（この曲の見出しの下で全部の曲が変わらないように）。
+/// 一時停止では入力の補正（全体）のうしろに続けて置く。設定の画面（`Page::Cat`）は全部の曲の設定だけなので、
+/// この曲の補正は出さず、おすすめも全体だけにする
+fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64, page: Page) {
     let Some(i) = rows
         .iter()
         .position(|r| r.id == Some(ItemId::Value(Setting::InputAdjust)))
     else {
         return;
     };
-    let a = &t.advice;
+    let settings_screen = matches!(page, Page::Cat(_));
+    let a = &if settings_screen {
+        global_only(&t.advice)
+    } else {
+        t.advice
+    };
     if let Some((_, n)) = a.global {
         let songs = count(n, "song", "songs", "曲");
         rows[i].desc.push_str(&if a.global_ms != a.global_now {
@@ -1310,12 +1426,11 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
             )
         });
     }
-    let mut add = Vec::new();
-    if let Some(at) = t.song_ms {
+    let song_row = t.song_ms.filter(|_| !settings_screen).map(|at| {
         let r = OFFSET_RANGE as i64;
         let mut desc = tf!(
-            "Offset for this song only (shared by all difficulties). It's added to the global offset and shifts both judgment and scrolling. Now {global_ms:+} + {at:+} = {:+} ms.",
-            "この曲だけの補正です（どの難易度にも効きます）。全体の補正に足して、判定と譜面の流れを一緒にずらします。今は {global_ms:+} + {at:+} = {:+} ms。",
+            "Offset for this song only (shared by all difficulties). It's added to the global offset and only shifts judgment. Now {global_ms:+} + {at:+} = {:+} ms.",
+            "この曲だけの補正です（どの難易度にも効きます）。全体の補正に足して、判定だけをずらします。今は {global_ms:+} + {at:+} = {:+} ms。",
             global_ms + at
         );
         match a.song {
@@ -1332,7 +1447,7 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
             )),
             _ => {}
         }
-        add.push(number(
+        number(
             ItemId::SongOffset,
             i18n::t("Song Offset", "この曲の補正"),
             at,
@@ -1340,32 +1455,70 @@ fn add_timing_rows(rows: &mut Vec<Row>, t: &TimingInfo, global_ms: i64) {
             Some(0),
             Fmt::Ms,
             desc,
-        ));
-    }
-    if let Some(text) = crate::lag_view::advice_text(a) {
-        add.push(Row {
+        )
+    });
+    let global_changes = a.global_ms != a.global_now;
+    let advice_row = crate::lag_view::advice_text(a).map(|text| {
+        let desc = match (global_changes, a.song_ms != a.song_now) {
+            (true, false) => i18n::t(
+                "Sets the global input offset to the median timing of your recent songs.",
+                "入力の補正（全体）を、最近の曲のずれの真ん中の値にします。",
+            ),
+            (false, _) => i18n::t(
+                "Sets this song's offset to the gap between this song's timing and the global offset.",
+                "この曲の補正を、この曲のずれと全体の補正との差にします。",
+            ),
+            (true, true) => i18n::t(
+                "Sets the offsets suggested by your recorded timing. Global uses the median of your recent songs; this song uses the gap between this song's timing and the global value.",
+                "記録したずれから出した値にします。全体は最近の曲のずれの中央値、この曲はこの曲のずれと全体との差です。",
+            ),
+        };
+        Row {
             tone: Tone::Strong,
             ..action(
                 ItemId::ApplyAdvice,
                 i18n::t("Apply Suggestion", "おすすめにする"),
                 text,
-                i18n::t("Sets the offsets suggested by your recorded timing. Global uses the median of your recent songs; this song uses the gap between this song's timing and the global value.", "記録したずれから出した値にします。全体は最近の曲のずれの中央値、この曲はこの曲のずれと全体との差です。")
-                    .to_owned(),
+                desc.to_owned(),
                 None,
             )
-        });
+        }
+    });
+    // 簡易設定でこの曲を選んでいれば、この曲の補正はこの曲の組の終わり（全部の曲の見出しの前）に
+    let song_end = rows
+        .iter()
+        .position(|r| matches!(r.ctl, Ctl::Heading) && r.name == all_songs_heading())
+        .filter(|&end| page == Page::Quick && end < i);
+    match (song_end, song_row) {
+        (Some(end), Some(song_row)) => {
+            // うしろから入れる（前に入れると i がずれる）
+            let mut song = vec![song_row];
+            match advice_row {
+                Some(r) if global_changes => rows.insert(i + 1, r),
+                Some(r) => song.push(r),
+                None => {}
+            }
+            rows.splice(end..end, song);
+        }
+        (_, song_row) => {
+            rows.splice(i + 1..i + 1, song_row.into_iter().chain(advice_row));
+        }
     }
-    rows.splice(i + 1..i + 1, add);
 }
 
 /// この曲の音源のキットの行（項目名と説明はつないでいる機種の名前）。選んでいるあいだは音源もそのキットにする
 fn kit_row(k: &KitInfo) -> Row {
     let at = usize::from(k.at).min(k.labels.len().saturating_sub(1));
     let m = &k.model;
-    let desc = i18n::tf!(
-        "Switches the {m} to this kit when this song starts, and back when you return to song select. The {m} changes as you choose and plays a short beat with a tom fill.",
-        "この曲を始めるときに {m} をこのキットにし、選曲に戻ると前のキットに戻します。選ぶと {m} も切り替わり、8 ビートとタム回しを鳴らします。"
+    // 説明の欄は 2 行。2 行目は、この行にいるあいだに流しているもの
+    let mut desc = i18n::tf!(
+        "Uses this kit on the {m} for this song, and switches back after.",
+        "この曲を始めるときに {m} をこのキットにし、選曲に戻ると元のキットに戻します。"
     );
+    if let Some(s) = &k.status {
+        desc.push('\n');
+        desc.push_str(s);
+    }
     row(
         ItemId::SongKit,
         &i18n::tf!("{m} Kit", "{m} のキット"),
@@ -1555,26 +1708,18 @@ fn check_rows(s: &mut Sections, c: &Check) {
         "It contains the model ({model}), the device name, the notes and velocities that arrived for each part, the hi-hat pedal range and the app version. It doesn't include folder paths or your PC's name.",
         "入るもの: 機種（{model}）、機器の名前、叩いた所ごとに届いたノート番号とベロシティ、ハイハットのペダルの値の幅、アプリのバージョン。フォルダの場所や PC の名前は入れません。"
     );
-    let (label, desc) = if model_check::can_send() {
-        (
+    s.at("").push(Row {
+        tone: Tone::Strong,
+        ..action(
+            ItemId::SendCheck(c.port),
             t("Send the Result", "結果を送る"),
+            String::new(),
             tf!(
                 "Opens a form in your browser with the result filled in. Check it and press Submit. No sign-in needed.\n{contents}",
                 "結果を入れたフォームをブラウザで開きます。中身を見てから「送信」を押してください。ログインは要りません。\n{contents}"
             ),
+            None,
         )
-    } else {
-        (
-            t("Copy the Result", "結果をコピーする"),
-            tf!(
-                "Copies the result as text to the clipboard.\n{contents}",
-                "結果を文字にしてクリップボードにコピーします。\n{contents}"
-            ),
-        )
-    };
-    s.at("").push(Row {
-        tone: Tone::Strong,
-        ..action(ItemId::SendCheck(c.port), label, String::new(), desc, None)
     });
     let summary = if skipped == 0 {
         tf!(
@@ -1712,9 +1857,11 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
     match page {
         Page::Cat(Cat::Fav) => s.at("").extend(favorites(c)),
         Page::Quick => {
-            let r = s.at("");
+            // この曲の項目と全部の曲の項目は見出しで分ける（曲の画面で全部の曲が変わると気づけないので）。
+            // 曲を選んでいなければ全部の曲の項目だけなので見出しは出さない
             // 区間練習は一番上（ドラムなら RD で開いて CY で決めるだけ）
             if info.song {
+                let r = s.at(this_song_heading());
                 let mut practice = action(
                     ItemId::PracticeSong,
                     t("Practice This Song", "この曲を区間練習"),
@@ -1744,22 +1891,42 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                         ItemId::SongSounds,
                         t("This Song's Special Sounds", "この曲の特殊な音"),
                         Page::SongSounds,
-                        sound_kinds::summary(info.song_kinds, &c.settings.auto_kinds()),
+                        sound_kinds::summary(
+                            info.song_kinds,
+                            &info.song_places.unwrap_or_else(|| c.settings.kind_places()),
+                        ),
                         t(
-                            "Choose whether to play splash, china and similar sounds yourself, or let sounds like clap play automatically.\nYou can also choose whether to ask before such songs start, here and in Settings > Auto & Grouping > Special Sounds.",
-                            "スプラッシュ・チャイナなどを叩くか、クラップなどを自動で鳴らすかを選びます。\n曲を始める前に聞くかどうかも、ここと 設定 ＞ 自動・叩き分け ＞ 特殊な音 で変えられます。",
+                            "How this song (every difficulty) handles splash, china, clap and similar sounds. For other songs, use Settings > Auto & Grouping > Special Sounds.",
+                            "この曲（どの難易度も）のスプラッシュ・チャイナ・クラップなどの扱いです。ほかの曲は 設定 ＞ 自動・叩き分け ＞ 特殊な音 で変えます。",
                         )
                         .to_owned(),
                     ));
                 }
+                // シンバルのチョークは全部の曲の設定なので、ここには置かない（設定 ＞ パッド ＞ シンバル）
                 if let Some(k) = &info.kit {
                     r.push(kit_row(k));
                 }
-                r.push(heading(" "));
+                r.push(action(
+                    ItemId::DrumMix,
+                    t("Drum Mix", "ドラムの音のバランス"),
+                    if info.song_mixed {
+                        t("Set for This Song", "この曲で調整")
+                    } else {
+                        t("Same as All Songs", "全曲と同じ")
+                    }
+                    .to_owned(),
+                    t(
+                        "Adjust how loud each part (BGM, hi-hat, snare…) plays in this song while it plays.\nThe change is used the next time you play this song, on every difficulty.",
+                        "この曲の音を流しながら、パート（BGM・ハイハット・スネア…）ごとの大きさを整えます。\n変えた値は、この曲を次に遊ぶときに使います（難易度はまとめて）。",
+                    )
+                    .to_owned(),
+                    None,
+                ));
+                // この曲の補正とおすすめは、このあと add_timing_rows がこの組の終わりに足す
             }
-            r.extend(favorites(c));
-            r.push(heading(" "));
-            r.push(action(
+            s.at(if info.song { all_songs_heading() } else { "" })
+                .extend(favorites(c));
+            s.at(" ").push(action(
                 ItemId::AllSettings,
                 t("All Settings", "すべての設定へ"),
                 String::new(),
@@ -1886,7 +2053,18 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at(t("Note Hiding", "音符を隠す"));
             s.table(Group::View, v);
         }
-        Page::Cat(Cat::Pads) => s.table(Group::Pads, v),
+        Page::Cat(Cat::Pads) => {
+            s.table(Group::Pads, v);
+            // 特殊な音を叩いたときの音は、つないでいる音源ならアプリがパッドの音を消す
+            if let Some(m) = &info.module {
+                for r in s.at(settings::kind_sound_section()) {
+                    r.desc = tf!(
+                        "The sound when you hit this kind of note.\nDrum Module: your {m}'s own sound.\nChart: the app plays the chart's sound and mutes that pad on your {m} just around these notes, then turns it back.\nWith Hit Sounds ON, the chart's sound plays either way.",
+                        "この音の音符を叩いたときの音です。\n電子ドラム: {m} の音のままです。\n譜面の音: アプリが譜面の音を鳴らし、{m} のそのパッドの音をこの音符の前後だけ消します（終わったら戻します）。\n「叩いた音」が ON なら、どちらでも譜面の音が鳴ります。"
+                    );
+                }
+            }
+        }
         Page::Cat(Cat::Timing) => {
             let r = s.at("");
             r.push(value_row(Setting::InputAdjust, c));
@@ -1899,39 +2077,88 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 .push(value_row(Setting::MasterVolume, c));
             s.at(t("Playback", "鳴らす音"))
                 .push(value_row(Setting::HitSound, c));
+            // 叩いた音を鳴らすあいだ音源の音を消す（対応している音源をつないでいるときだけ、機種の名前で）
+            if let Some(m) = &info.module {
+                s.at(t("Playback", "鳴らす音")).push(module_mute_row(m, v));
+            }
             s.table(Group::Sound, v);
+            // ドラムの音のバランスの画面へ（「パートの大きさをそろえる」の上）
+            let changed = c.drum_faders().iter().filter(|&&f| f != 100).count();
+            s.at(t("Drum Mix", "ドラムの音のバランス")).insert(
+                0,
+                action(
+                    ItemId::DrumMix,
+                    t("Part Levels", "パートごとの大きさ"),
+                    if changed == 0 {
+                        t("As Is", "そのまま").to_owned()
+                    } else {
+                        tf!("{changed} Changed", "{changed} パートを変更")
+                    },
+                    t(
+                        "Adjust how loud each part (BGM, hi-hat, snare…) plays, for every song. If a song is picked in song select, it plays while you adjust.\nTo change one song only, use Drum Mix in the quick settings (RD) in song select.",
+                        "パート（BGM・ハイハット・スネア…）ごとの大きさを、全部の曲について整えます。選曲で曲を選んでいれば、その曲を流しながら整えられます。\n1 曲だけ変えるときは、選曲の簡易設定（RD）の「ドラムの音のバランス」から。",
+                    )
+                    .to_owned(),
+                    None,
+                ),
+            );
             // 出力の小見出しの先頭に、音を出す機器（つないでいる機器で選択肢が変わるので表に無い）
             s.at(settings::OUTPUT_SECTION.get())
                 .insert(0, audio_device_row(c, &crate::output::devices()));
         }
         Page::Mixer => s.at("").extend(volume_rows(c)),
         Page::SongSounds => {
+            // この曲（難易度すべて）の扱いだけを変える。全部の曲の扱いと「曲を始める前に聞く」は設定の画面で
             let r = s.at("");
+            let global = c.settings.kind_places();
+            let places = info.song_places.unwrap_or(global);
+            let base = info.song_base.unwrap_or(global);
+            // 選べるのは、使う追加レーンの分だけ（設定の画面の行と同じ）
+            let lanes = c.settings.extra_lane_count();
+            let choices = sound_kinds::KindPlace::choices(lanes);
+            let labels: Vec<&'static str> = choices
+                .iter()
+                .map(|p| settings::SOUND_KIND_CHOICES[p.index()].label.get())
+                .collect();
+            let index = |p: sound_kinds::KindPlace| {
+                choices
+                    .iter()
+                    .position(|&c| c == p.within(lanes))
+                    .unwrap_or(0)
+            };
             // 説明は板の下の 2 行に収まるよう、設定の画面より短く（この曲のどこにいくつあるかも）
             for k in info.song_kinds {
-                let mut row =
-                    table_row(settings::def(settings::sound_kind_key(k.kind)), &c.settings);
                 let at = sound_kinds::where_text(k);
-                row.desc = if k.kind.is_cymbal() {
+                let desc = if lanes > 0 {
                     tf!(
-                        "{at}. Play: hit them on an extra cymbal or their lane's pad. Auto: they play by themselves and don't count.",
-                        "{at}。叩く: 追加のシンバルか、置かれたレーンのパッドで叩きます。自動: 音だけ鳴らし、判定に入れません。"
+                        "{at}. Play: hit them in their lane. Extra Lane: they get their own lane. Auto: they play by themselves and don't count.",
+                        "{at}。叩く: 元のレーンで叩きます。追加レーン: 追加レーンに出します。自動: 音だけ鳴らし、判定に入れません。"
                     )
                 } else {
                     tf!(
-                        "{at}. Play: hit them on their lane's pad or an assigned pad. Auto: they play by themselves and don't count.",
-                        "{at}。叩く: 置かれたレーンのパッドか、割り当てたパッドで叩きます。自動: 音だけ鳴らし、判定に入れません。"
+                        "{at}. Play: hit them in their lane. Auto: they play by themselves and don't count.",
+                        "{at}。叩く: 元のレーンで叩きます。自動: 音だけ鳴らし、判定に入れません。"
                     )
                 };
-                r.push(row);
+                r.push(choice(
+                    ItemId::SongKind(k.kind),
+                    sound_kinds::label(k.kind),
+                    &labels,
+                    index(places.get(k.kind)),
+                    Some(index(base.get(k.kind))),
+                    &desc,
+                ));
             }
-            let mut ask = table_row(settings::def(settings::ASK_SOUND_KINDS), &c.settings);
-            ask.desc = t(
-                "Choose how to handle special sounds before such a song starts. When OFF, hit HH twice on the loading screen to choose.",
-                "特殊な音がある曲を始める前に、扱いを選ぶ板を出します。OFF でも、読み込みの画面で HH を 2 回叩くと選べます。",
-            )
-            .to_owned();
-            r.push(ask);
+            // 聞かない設定なら、この曲だけ聞かない行は意味が無いので出さない
+            if c.settings.flag(settings::ASK_SOUND_KINDS) {
+                r.push(toggle(
+                    ItemId::SongQuiet,
+                    crate::kind_board::dont_ask_name(),
+                    info.song_quiet,
+                    false,
+                    crate::kind_board::dont_ask_desc(),
+                ));
+            }
         }
         Page::Cat(Cat::Input) => {
             let assigned = PADS.iter().filter(|l| info.lanes.contains_key(l)).count();
@@ -2194,6 +2421,22 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             }
             // スプラッシュなど、ドラムのレーンに無い音を叩く追加のパッド
             let kinds = s.at(t("Special Sounds", "特殊な音"));
+            let mut desc: String = info
+                .all_kinds
+                .iter()
+                .map(|s| format!("{}: {}\n", s.source, s.inputs.join(", ")))
+                .collect();
+            desc.push_str(t(
+                "For one extra pad that plays every special sound below. Select, then hit the pad to add it to all of them. If it's already on all of them, it's removed from all.\nThat pad hits only these sounds' notes, in any lane. To use a sound on a different pad, remove it from this pad in its own row.",
+                "追加のパッド 1 枚で、下の特殊な音をすべて叩くときに。決定してからパッドを叩くと、すべての音に追加します。すべてに割り当て済みのパッドなら、すべてから外します。\nこのパッドは、特殊な音の音符だけを、どのレーンにあっても取ります。一部の音だけ別のパッドにするときは、その音の行で外します。",
+            ));
+            kinds.push(row(
+                ItemId::AllKinds,
+                t("All Special Sounds", "特殊な音すべて"),
+                lane_value(&info.all_kinds),
+                desc,
+                Ctl::Lane(Target::Kinds(KindSet::ALL)),
+            ));
             for kind in SoundKind::ALL {
                 let sources = info.kinds.get(&kind).map_or(&[][..], Vec::as_slice);
                 let mut desc: String = sources
@@ -2206,14 +2449,40 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                     t("This pad hits only notes of this sound, in any lane. The pad of the note's lane works too.\n", "このパッドは、この音の音符だけを、どのレーンにあっても取ります。置かれたレーンのパッドでも取れます。\n")
                 });
                 desc.push_str(
-                    t("For an extra pad, like a splash cymbal. Select, then hit the pad to add it. If it's already assigned to this sound, it's removed.", "スプラッシュ用のシンバルなど、追加のパッドに。決定してからパッドを叩くと追加します。この音に割り当て済みなら外します。"),
+                    t("For an extra pad, like a splash cymbal. Select, then hit the pad to add it. If it's already assigned to this sound, it's removed.\nOne pad can be added to several sounds, and to an extra lane too.", "スプラッシュ用のシンバルなど、追加のパッドに。決定してからパッドを叩くと追加します。この音に割り当て済みなら外します。\n1 つのパッドを、いくつもの音と追加レーンに一緒に割り当てられます。"),
                 );
                 kinds.push(row(
                     ItemId::Kind(kind),
                     crate::sound_kinds::label(kind),
                     lane_value(sources),
                     desc,
-                    Ctl::Lane(Target::Kind(kind)),
+                    Ctl::Lane(Target::kind(kind)),
+                ));
+            }
+            // 特殊な音の追加レーンを叩くパッド（どの音を取るかは、その曲で追加レーンに出している音で決まる）
+            // 使う追加レーンの分だけ（設定の「追加レーン」が使わないなら出さない）
+            let extras = s.at(t("Extra Lanes", "追加レーン"));
+            let lanes = c.settings.extra_lane_count();
+            for (i, sources) in info.extras.iter().enumerate().take(lanes) {
+                let mut desc: String = sources
+                    .iter()
+                    .map(|s| format!("{}: {}\n", s.source, s.inputs.join(", ")))
+                    .collect();
+                desc.push_str(t(
+                    "For an extra pad placed where this lane is. It hits whatever sounds the song shows in this lane. In songs without this lane, it hits special sounds in their own lanes.\nSelect, then hit the pad to add it. A pad on the special sounds above keeps them too. If it's already on this lane, it's removed.",
+                    "追加レーンの位置に置いたパッドに。曲ごとにこのレーンに出している音を取ります。このレーンを出さない曲では、元のレーンにある特殊な音を取ります。\n決定してからパッドを叩くと追加します。上の特殊な音に割り当てたパッドも、そのまま両方に使えます。このレーンに割り当て済みなら外します。",
+                ));
+                let label = if i == 0 {
+                    t("Extra Lane 1", "追加レーン 1")
+                } else {
+                    t("Extra Lane 2", "追加レーン 2")
+                };
+                extras.push(row(
+                    ItemId::ExtraLane(i as u8),
+                    label,
+                    lane_value(sources),
+                    desc,
+                    Ctl::Lane(Target::Extra(i as u8)),
                 ));
             }
             let changed = c.has_custom_assignments();
@@ -2358,7 +2627,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             Page::Quick | Page::Pause | Page::Cat(Cat::Fav) | Page::Cat(Cat::Timing)
         )
     {
-        add_timing_rows(&mut out, t, get(Setting::InputAdjust, c));
+        add_timing_rows(&mut out, t, get(Setting::InputAdjust, c), page);
     }
     out
 }
@@ -2868,6 +3137,8 @@ pub struct ConfigView {
     leaving: bool,
     /// 選曲や一時停止に重ねる板（左の列が無く、一番上で戻ると閉じる）
     panel: bool,
+    /// カーソルのある項目（一覧を描いたか、操作したときのもの）
+    focused: Option<ItemId>,
 }
 
 impl Default for ConfigView {
@@ -2893,6 +3164,7 @@ impl ConfigView {
             entered: Instant::now(),
             leaving: false,
             panel: false,
+            focused: None,
         }
     }
 
@@ -2913,6 +3185,11 @@ impl ConfigView {
             && self.confirm.is_none()
             && self.wait.is_none()
             && self.flow.is_none()
+    }
+
+    /// カーソルのある項目（選ぶ窓を開いていれば、その項目）
+    pub fn focused(&self) -> Option<ItemId> {
+        self.picker.map(|p| p.id).or(self.focused)
     }
 
     /// 真ん中に出している一覧
@@ -3008,6 +3285,7 @@ impl ConfigView {
                 .unwrap_or(at)
         };
         *self.cursor_mut() = fixed;
+        self.focused = rows[fixed].id;
     }
 
     /// 出る（v2 と同じく、白へは消さずに App がシャッターを閉じる）
@@ -3303,8 +3581,8 @@ impl ConfigView {
                     ConfigAction::ToggleKey(lane, code),
                 ));
             }
-            // 特殊な音はパッドだけで叩く（キーは割り当てない）
-            Some((Target::Kind(_), _)) => return Some(Response::default()),
+            // 特殊な音と追加レーンはパッドだけで叩く（キーは割り当てない）
+            Some((Target::Kinds(_) | Target::Extra(_), _)) => return Some(Response::default()),
             None => {}
         }
         let lane = PADS[self.flow.as_ref()?.at];
@@ -4333,7 +4611,9 @@ fn draw_preview(
             preview_kit(c, g, info, None, (x, y, w, h));
         }
         Some(ItemId::Lane(lane)) => preview_kit(c, g, info, Some(lane), (x, y, w, h)),
-        Some(ItemId::Kind(_)) => preview_kit(c, g, info, None, (x, y, w, h)),
+        Some(ItemId::Kind(_) | ItemId::AllKinds | ItemId::ExtraLane(_)) => {
+            preview_kit(c, g, info, None, (x, y, w, h))
+        }
         Some(ItemId::ImportMidi(i) | ItemId::ImportMidiTarget(i)) => {
             preview_import_midi(c, g, info, i, (x, y, w, h));
         }
@@ -5074,10 +5354,16 @@ fn draw_wait(c: &Canvas, g: &mut Gfx, target: Target, since: Instant, info: &Con
         460.0,
     );
     let sources = match target {
-        Target::Lane(lane) => info.lanes.get(&lane),
-        Target::Kind(kind) => info.kinds.get(&kind),
+        Target::Lane(lane) => info.lanes.get(&lane).map(Vec::as_slice),
+        Target::Kinds(KindSet::ALL) => Some(info.all_kinds.as_slice()),
+        Target::Kinds(kinds) => kinds
+            .iter()
+            .next()
+            .and_then(|k| info.kinds.get(&k))
+            .map(Vec::as_slice),
+        Target::Extra(i) => info.extras.get(usize::from(i)).map(Vec::as_slice),
     };
-    let now = lane_value(sources.map_or(&[][..], Vec::as_slice));
+    let now = lane_value(sources.unwrap_or_default());
     ui::text_center(
         c,
         g,
@@ -5095,9 +5381,17 @@ fn draw_wait(c: &Canvas, g: &mut Gfx, target: Target, since: Instant, info: &Con
                 "A pad or key already assigned to this lane gets removed",
                 "このレーンに割り当て済みのパッドやキーなら外します",
             ),
-            Target::Kind(_) => t(
+            Target::Kinds(KindSet::ALL) => t(
+                "A pad already on all of them gets removed from all",
+                "すべてに割り当て済みのパッドなら、すべてから外します",
+            ),
+            Target::Kinds(_) => t(
                 "A pad already assigned to this sound gets removed",
                 "この音に割り当て済みのパッドなら外します",
+            ),
+            Target::Extra(_) => t(
+                "A pad already assigned to this lane gets removed",
+                "このレーンに割り当て済みのパッドなら外します",
             ),
         },
         640.0,
@@ -5336,7 +5630,13 @@ mod tests {
         ConfigInfo {
             config,
             song_kinds: &[],
+            song_places: None,
+            song_base: None,
+            song_quiet: false,
+            song_mixed: false,
             kinds: BTreeMap::new(),
+            all_kinds: Vec::new(),
+            extras: Default::default(),
             lanes: BTreeMap::from([(
                 DrumLane::SD,
                 vec![
@@ -5388,6 +5688,7 @@ mod tests {
             monitors: &[],
             import: None,
             kit: None,
+            module: None,
             update: update::View::default(),
             check: None,
         }
@@ -5691,7 +5992,13 @@ mod tests {
     fn every_table_item_appears_once_with_its_label() {
         let mut c = Config::default();
         c.settings.set_raw(settings::RISKY, 0);
-        let info = info(&c);
+        // 追加レーンの行は、2 本使うときに全部出る
+        c.settings.set_raw(settings::EXTRA_LANE_COUNT, 2);
+        // 音源の音を消す行は、音源をつないでいるときに出る
+        let info = ConfigInfo {
+            module: Some("V51".to_owned()),
+            ..info(&c)
+        };
         for d in settings::ALL.iter().filter(|d| settings::available(d)) {
             let found: Vec<Row> = CATS
                 .iter()
@@ -5730,17 +6037,58 @@ mod tests {
                 song_now: 0,
             },
         });
-        for page in [Page::Quick, Page::Pause, Page::Cat(Cat::Timing)] {
-            let rows = rows(page, &i);
-            let at = rows
-                .iter()
-                .position(|r| r.id == Some(ItemId::Value(Setting::InputAdjust)))
-                .unwrap();
-            assert_eq!(rows[at + 1].id, Some(ItemId::SongOffset), "{page:?}");
-            assert!(rows[at + 1].desc.contains("+3 + +0 = +3 ms"));
-            assert_eq!(rows[at + 2].id, Some(ItemId::ApplyAdvice));
-            assert_eq!(rows[at + 2].value, "この曲の補正 +0 → +10 ms");
-            assert!(rows[at].desc.contains("今のままでよさそうです"));
+        let pos = |rows: &[Row], id: ItemId| rows.iter().position(|r| r.id == Some(id));
+        // 一時停止: 入力の補正（全体）のうしろに続けて
+        let pause = rows(Page::Pause, &i);
+        let at = pos(&pause, ItemId::Value(Setting::InputAdjust)).unwrap();
+        assert_eq!(pause[at + 1].id, Some(ItemId::SongOffset));
+        assert!(pause[at + 1].desc.contains("+3 + +0 = +3 ms"));
+        assert_eq!(pause[at + 2].id, Some(ItemId::ApplyAdvice));
+        assert_eq!(pause[at + 2].value, "この曲の補正 +0 → +10 ms");
+        assert!(pause[at].desc.contains("今のままでよさそうです"));
+        // 簡易設定: この曲の補正と、この曲だけを変えるおすすめは「この曲」の組の終わり（「全部の曲」の見出しの前）
+        i.song = true;
+        let quick = rows(Page::Quick, &i);
+        assert_eq!(quick[0].name, "この曲");
+        let all = quick.iter().position(|r| r.name == "全部の曲").unwrap();
+        assert_eq!(quick[all - 2].id, Some(ItemId::SongOffset));
+        assert_eq!(quick[all - 1].id, Some(ItemId::ApplyAdvice));
+        let at = pos(&quick, ItemId::Value(Setting::InputAdjust)).unwrap();
+        assert!(at > all);
+        assert_ne!(quick[at + 1].id, Some(ItemId::SongOffset));
+        // 設定の画面は全部の曲の設定だけ（どの曲のことか出ないので、この曲の補正もこの曲だけのおすすめも無い）
+        for page in [Page::Cat(Cat::Fav), Page::Cat(Cat::Timing)] {
+            let list = rows(page, &i);
+            assert!(
+                !list
+                    .iter()
+                    .any(|r| matches!(r.id, Some(ItemId::SongOffset | ItemId::ApplyAdvice))),
+                "{page:?}"
+            );
+        }
+        // 全体も変えるおすすめは、簡易設定では入力の補正（全体）のうしろ。設定の画面では全体の分だけ
+        i.timing = Some(TimingInfo {
+            song_ms: Some(0),
+            advice: engine::lag::Advice {
+                global: Some((12.0, 6)),
+                song: None,
+                global_ms: 12,
+                song_ms: -4,
+                global_now: 3,
+                song_now: 0,
+            },
+        });
+        let quick = rows(Page::Quick, &i);
+        let at = pos(&quick, ItemId::Value(Setting::InputAdjust)).unwrap();
+        assert_eq!(quick[at + 1].id, Some(ItemId::ApplyAdvice));
+        assert_eq!(quick[at + 1].value, "全体 +3 → +12、この曲 +0 → -4 ms");
+        let all = quick.iter().position(|r| r.name == "全部の曲").unwrap();
+        assert_eq!(quick[all - 1].id, Some(ItemId::SongOffset));
+        for page in [Page::Cat(Cat::Fav), Page::Cat(Cat::Timing)] {
+            let list = rows(page, &i);
+            assert!(pos(&list, ItemId::SongOffset).is_none(), "{page:?}");
+            let at = pos(&list, ItemId::ApplyAdvice).unwrap();
+            assert_eq!(list[at].value, "入力の補正（全体 +3 → +12 ms）");
         }
         // 曲を選んでいなければ全体だけ。すすめるものが無ければ行も無い
         i.timing = Some(TimingInfo {
@@ -5860,6 +6208,7 @@ mod tests {
             labels: std::iter::once("決めない".to_owned())
                 .chain((1..=200).map(|k| format!("{k} Kit")))
                 .collect(),
+            status: None,
         }
     }
 
@@ -5880,7 +6229,39 @@ mod tests {
         assert_eq!(list[i].value, "12 Kit");
         // 項目名と説明はつないでいる機種の名前
         assert_eq!(list[i].name, "V31 のキット");
-        assert!(list[i].desc.contains("選ぶと V31 も切り替わり"));
+        assert!(
+            list[i]
+                .desc
+                .starts_with("この曲を始めるときに V31 をこのキットにし")
+        );
+        // 流している所は説明の終わりに
+        let playing = ConfigInfo {
+            kit: Some(KitInfo {
+                status: Some(
+                    "選曲で流れる所（小節 49〜56）を V31 のドラムで流しています。".to_owned(),
+                ),
+                ..kit_info(12)
+            }),
+            ..info(&c)
+        };
+        let list = rows(Page::Quick, &playing);
+        assert!(
+            list[find(&list, ItemId::SongKit)].desc.ends_with(
+                "戻します。\n選曲で流れる所（小節 49〜56）を V31 のドラムで流しています。"
+            )
+        );
+        // カーソルを置くと、その行にいると分かる
+        let mut v = ConfigView::panel(Page::Quick);
+        v.sync(&list);
+        assert_ne!(v.focused(), Some(ItemId::SongKit));
+        for _ in 0..list.len() {
+            if v.focused() == Some(ItemId::SongKit) {
+                break;
+            }
+            v.input(ConfigInput::Down, &list);
+            v.sync(&list);
+        }
+        assert_eq!(v.focused(), Some(ItemId::SongKit));
         // 曲を選んでいなければ出さない（BOX など）
         let no_song = ConfigInfo {
             song: false,
@@ -5897,7 +6278,8 @@ mod tests {
     fn quick_settings_open_this_songs_special_sounds() {
         let _ja = i18n::scoped(i18n::Lang::Ja);
         let mut c = Config::default();
-        c.settings.set_auto_kind(SoundKind::Clap, true);
+        c.settings
+            .set_kind_place(SoundKind::Clap, crate::sound_kinds::KindPlace::Auto);
         let kinds = [
             KindCount {
                 kind: SoundKind::China,
@@ -5919,6 +6301,7 @@ mod tests {
         let with_kinds = ConfigInfo {
             song: true,
             song_kinds: &kinds,
+            song_places: None,
             ..info(&c)
         };
         let list = rows(Page::Quick, &with_kinds);
@@ -5927,7 +6310,7 @@ mod tests {
         assert_eq!(list[i - 1].id, Some(ItemId::SongRecords));
         assert_eq!(list[i].name, "この曲の特殊な音");
         assert_eq!(list[i].value, "チャイナ 叩く・クラップ 自動");
-        // 開くと、この曲にある種類と「曲を始める前に聞く」
+        // 開くと、この曲にある種類と「この曲は次から聞かずに始める」（どれもこの曲の行。全部の曲の設定の行は無い）
         let mut v = ConfigView::panel(Page::Quick);
         *v.cursor_mut() = i;
         v.input(ConfigInput::Decide, &list);
@@ -5936,17 +6319,52 @@ mod tests {
         assert_eq!(
             ids(&page),
             [
-                ItemId::Table("sound_china"),
-                ItemId::Table("sound_clap"),
-                ItemId::Table(settings::ASK_SOUND_KINDS),
+                ItemId::SongKind(SoundKind::China),
+                ItemId::SongKind(SoundKind::Clap),
+                ItemId::SongQuiet,
             ]
         );
         assert!(
             page[0]
                 .desc
-                .starts_with("CY・LC に 48 個。叩く: 追加のシンバル")
+                .starts_with("CY・LC に 48 個。叩く: 元のレーン")
         );
         assert_eq!(page[1].value, "自動");
+        // この曲だけの扱いを使う曲は、行の値がその扱い。既定は設定と譜面のままの扱い
+        let mut own = c.settings.kind_places();
+        own.set(SoundKind::China, crate::sound_kinds::KindPlace::Auto);
+        let with_own = ConfigInfo {
+            song: true,
+            song_kinds: &kinds,
+            song_places: Some(own),
+            song_base: Some(c.settings.kind_places()),
+            ..info(&c)
+        };
+        let list = rows(Page::Quick, &with_own);
+        let i = find(&list, ItemId::SongSounds);
+        assert_eq!(list[i].value, "チャイナ 自動・クラップ 自動");
+        let page = rows(Page::SongSounds, &with_own);
+        assert_eq!(page[0].value, "自動");
+        assert_eq!(page[0].default_label().as_deref(), Some("叩く"));
+        // 「次から聞かずに始める」は、この曲の値。全部の曲で聞かない設定なら行を出さない
+        let quiet = |quiet: bool, ask: bool| {
+            let mut c = c.clone();
+            c.settings
+                .set_raw(settings::ASK_SOUND_KINDS, i64::from(ask));
+            let i = ConfigInfo {
+                song: true,
+                song_kinds: &kinds,
+                song_quiet: quiet,
+                ..info(&c)
+            };
+            rows(Page::SongSounds, &i)
+                .iter()
+                .find(|r| r.id == Some(ItemId::SongQuiet))
+                .map(|r| r.value.clone())
+        };
+        assert_eq!(quiet(true, true).as_deref(), Some("ON"));
+        assert_eq!(quiet(false, true).as_deref(), Some("OFF"));
+        assert_eq!(quiet(true, false), None);
         assert_eq!(
             page_title(Page::SongSounds, &with_kinds),
             "この曲の特殊な音"
@@ -6032,6 +6450,61 @@ mod tests {
         assert_eq!(
             v.input(ConfigInput::Decide, &list).action,
             Some(ConfigAction::Set(hit, 0))
+        );
+    }
+
+    #[test]
+    fn muting_the_module_is_offered_only_when_one_is_connected() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let config = Config::default();
+        let mute = ItemId::Table(settings::MUTE_MODULE);
+        let plain = rows(Page::Cat(Cat::Sound), &info(&config));
+        assert!(!plain.iter().any(|r| r.id == Some(mute)));
+        let with = ConfigInfo {
+            module: Some("V51".to_owned()),
+            ..info(&config)
+        };
+        let rows = rows(Page::Cat(Cat::Sound), &with);
+        // 叩いた音のすぐ下に、つないでいる機種の名前で（既定 ON）
+        let i = find(&rows, mute);
+        assert_eq!(rows[i - 1].id, Some(ItemId::Value(Setting::HitSound)));
+        assert_eq!(rows[i].name, "叩いた音を鳴らすあいだ V51 の音を消す");
+        assert_eq!(rows[i].value, "ON");
+        assert!(rows[i].desc.contains("次に V51 とつながったときに戻します"));
+    }
+
+    #[test]
+    fn special_hit_sounds_name_the_connected_module() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let mut config = Config::default();
+        config
+            .settings
+            .set_raw(settings::kind_sound_key(SoundKind::China), 1);
+        assert_eq!(
+            config.settings.chart_sound_kinds(),
+            KindSet::one(SoundKind::China)
+        );
+        let china = ItemId::Table(settings::kind_sound_key(SoundKind::China));
+        let plain = rows(Page::Cat(Cat::Pads), &info(&config));
+        let i = find(&plain, china);
+        assert_eq!(plain[i].value, "譜面の音");
+        assert!(plain[i].desc.contains("本体で下げてください"));
+        assert!(!plain[i].desc.contains("V51"));
+        // 見出しは種類の行の上
+        let head = plain[..i]
+            .iter()
+            .rposition(|r| r.ctl == Ctl::Heading)
+            .unwrap();
+        assert_eq!(plain[head].name, "特殊な音を叩いたときの音");
+        let with = ConfigInfo {
+            module: Some("V51".to_owned()),
+            ..info(&config)
+        };
+        let rows = rows(Page::Cat(Cat::Pads), &with);
+        assert!(
+            rows[find(&rows, china)]
+                .desc
+                .contains("V51 のそのパッドの音")
         );
     }
 
@@ -6145,6 +6618,67 @@ mod tests {
         v.input(ConfigInput::Cancel, &lanes);
         assert!(v.flow.is_none());
         assert!(v.toast.as_ref().unwrap().0.contains("2 レーン"));
+    }
+
+    #[test]
+    fn extra_lane_rows_follow_the_number_of_lanes() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let extra_rows = |c: &Config| {
+            rows(Page::Lanes, &info(c))
+                .iter()
+                .filter(|r| matches!(r.id, Some(ItemId::ExtraLane(_))))
+                .count()
+        };
+        let table = |c: &Config, key: &str| {
+            rows(Page::Cat(Cat::Pads), &info(c))
+                .into_iter()
+                .find(|r| r.id == Some(ItemId::Table(settings::def(key).key)))
+        };
+        let labels = |r: &Row| match &r.ctl {
+            Ctl::Choice { labels, at, .. } => (labels.join("・"), *at),
+            _ => panic!(),
+        };
+        // 使わない: 音ごとの選択肢は 叩く・自動、追加レーンの行は出さない（入力の画面も）
+        let mut c = Config::default();
+        assert_eq!(extra_rows(&c), 0);
+        assert_eq!(
+            labels(&table(&c, "sound_splash").unwrap()),
+            ("叩く・自動".to_owned(), 0)
+        );
+        assert_eq!(
+            labels(&table(&c, "sound_clap").unwrap()),
+            ("叩く・自動".to_owned(), 1)
+        );
+        for key in [
+            "extra_lane1_place",
+            "extra_lane2_pad",
+            settings::EXTRA_LANE_WIDTH,
+            settings::CHART_EXTRA_LANES,
+        ] {
+            assert!(table(&c, key).is_none(), "{key}");
+        }
+        assert_eq!(
+            table(&c, settings::EXTRA_LANE_COUNT).unwrap().value,
+            "使わない"
+        );
+        // 1 本: 1 本目の行だけ。スプラッシュは追加レーン 1 に入っている
+        c.settings.set_raw(settings::EXTRA_LANE_COUNT, 1);
+        assert_eq!(extra_rows(&c), 1);
+        let splash = table(&c, "sound_splash").unwrap();
+        assert_eq!(labels(&splash), ("叩く・追加レーン 1・自動".to_owned(), 1));
+        assert_eq!(splash.value, "追加レーン 1");
+        assert!(table(&c, "extra_lane1_place").is_some());
+        assert!(table(&c, "extra_lane2_place").is_none());
+        assert!(table(&c, settings::EXTRA_LANE_WIDTH).is_none());
+        assert!(table(&c, settings::CHART_EXTRA_LANES).is_some());
+        // 2 本: 全部
+        c.settings.set_raw(settings::EXTRA_LANE_COUNT, 2);
+        assert_eq!(extra_rows(&c), 2);
+        assert_eq!(
+            labels(&table(&c, "sound_clap").unwrap()),
+            ("叩く・追加レーン 1・追加レーン 2・自動".to_owned(), 3)
+        );
+        assert!(table(&c, settings::EXTRA_LANE_WIDTH).is_some());
     }
 
     #[test]
@@ -6361,9 +6895,10 @@ mod tests {
             dev[find(&dev, ItemId::CheckModel(0))].value,
             "1 / 2 が表のとおり"
         );
-        // 結果の一覧: 送る（フォームが無ければコピー）、まとめ、場所ごと、ペダル、もう一度
+        // 結果の一覧: 送る、まとめ、場所ごと、ペダル、もう一度
         let list = rows(Page::CheckResult(0), &info);
         assert_eq!(list[0].id, Some(ItemId::SendCheck(0)));
+        assert_eq!(list[0].name, "結果を送る");
         assert!(list.iter().any(|r| r.ctl == Ctl::Heading
             && r.name == "叩いた 2 か所のうち 1 か所が表のとおり（24 か所は飛ばした）"));
         let kick = &list[find(&list, ItemId::CheckStep(0))];
@@ -6602,10 +7137,13 @@ mod tests {
         let mut info = info(&config);
         let fav = ids(&rows(Page::Cat(Cat::Fav), &info));
         let quick = ids(&rows(Page::Quick, &info));
-        // 区間練習が一番上（開いたときに選んでいる）、その下に記録
-        assert_eq!(quick[..2], [ItemId::PracticeSong, ItemId::SongRecords]);
-        assert_eq!(quick[2..fav.len() + 2], fav[..]);
-        assert_eq!(quick[fav.len() + 2..], [ItemId::AllSettings]);
+        // 区間練習が一番上（開いたときに選んでいる）、その下に記録とこの曲の音のバランス
+        assert_eq!(
+            quick[..3],
+            [ItemId::PracticeSong, ItemId::SongRecords, ItemId::DrumMix]
+        );
+        assert_eq!(quick[3..fav.len() + 3], fav[..]);
+        assert_eq!(quick[fav.len() + 3..], [ItemId::AllSettings]);
         let list = rows(Page::Quick, &info);
         let mut v = ConfigView::panel(Page::Quick);
         assert_eq!(

@@ -6,6 +6,8 @@ use std::collections::HashMap;
 
 use dtx::{AutoChannel, Chart, DrumLane, LaneSound, TempoMap};
 
+use crate::drum_mix::Part;
+
 /// 自動で鳴らす音の鳴らし方（上流の BGM Sound、BGMAdjust）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AutoMix {
@@ -13,6 +15,10 @@ pub struct AutoMix {
     pub bgm: bool,
     /// BGM と効果音（0x61〜0x92）をずらすミリ秒（プラスで遅く。上流 `t各自動再生音チップの再生時刻を変更する`）
     pub shift_ms: f64,
+    /// ドラムのパートの大きさをそろえる（[`crate::drum_mix::even_out`]。設定「パートの大きさをそろえる」）
+    pub even_parts: bool,
+    /// ドラムの音のバランスのつまみ（全曲のつまみに、この曲で変えた差を乗せたもの）
+    pub faders: crate::drum_mix::Faders,
 }
 
 impl Default for AutoMix {
@@ -21,6 +27,8 @@ impl Default for AutoMix {
         Self {
             bgm: true,
             shift_ms: 0.0,
+            even_parts: false,
+            faders: crate::drum_mix::UNITY,
         }
     }
 }
@@ -75,6 +83,10 @@ pub struct AutoVoice {
     pub len_ms: Option<f64>,
     /// ハイハットの音の止め方での役目（ハイハットと左ペダルの音だけ）
     pub hat: Option<Hat>,
+    /// 自動で叩く音符の音なら、その音符のレーン（シンバルのチョークで止める音を探すのに使う）
+    pub lane: Option<DrumLane>,
+    /// 音量をかけるパート
+    pub part: Part,
 }
 
 /// 1 曲の譜面の音
@@ -86,6 +98,11 @@ pub struct ChartSounds {
     hidden: Vec<LaneSound>,
     /// 音ごとの音量と左右（どちらも既定なら入れない）
     mix: HashMap<u16, (f32, f32)>,
+    /// ドラムの音で、同じ音のファイルを大きい音量でも登録しているもの（ゴーストなど）の、そのいちばん大きい音量。
+    /// 強さが届く機器で叩いたときは、こちらの大きさにして強弱は叩いた強さに任せる（[`Self::hit_gain_pan`]）
+    full: HashMap<u16, f32>,
+    /// 音符の音のパート（[`Self::set_parts`]。無い音はレーンのパート）
+    parts: HashMap<u16, Part>,
 }
 
 impl ChartSounds {
@@ -111,6 +128,8 @@ impl ChartSounds {
             empty_hits: tempo.empty_hit_sounds(chart),
             hidden: tempo.hidden_sounds(chart),
             mix,
+            full: full_volumes(chart),
+            parts: HashMap::new(),
         };
         sounds.auto = tempo
             .auto_sounds(chart)
@@ -130,11 +149,26 @@ impl ChartSounds {
                     len_ms: a.cut_ms.map(|cut| cut - a.ms),
                     // 0x84 は自動で鳴らす閉じたハイハット（上流は 0x11 と同じに扱う）
                     hat: (a.channel == AutoChannel::Drum(0x84)).then_some(Hat::Closed),
+                    lane: None,
+                    part: Part::of_auto(a.channel),
                 }
             })
             .collect();
         sounds.auto.sort_by(|a, b| a.ms.total_cmp(&b.ms));
         sounds
+    }
+
+    /// 音符の音（音の番号とパート、音符ごと）から、音ごとのパートを決める。自動で叩くレーンの音符を足す前に呼ぶ
+    pub fn set_parts(&mut self, uses: &[(u16, Part)]) {
+        self.parts = crate::drum_mix::wav_parts(uses);
+    }
+
+    /// レーン `lane` で鳴らす音 `wav` のパート
+    pub fn part_of(&self, wav: u16, lane: DrumLane) -> Part {
+        self.parts
+            .get(&wav)
+            .copied()
+            .unwrap_or_else(|| Part::of_lane(lane))
     }
 
     /// 自動で叩くレーンの音符（時刻、音、レーン）を、自動で鳴らす音に足す（音量と左右はその音のもの）
@@ -150,6 +184,8 @@ impl ChartSounds {
                     pan,
                     len_ms: None,
                     hat: Hat::of_lane(lane),
+                    lane: Some(lane),
+                    part: self.part_of(wav, lane),
                 }
             })
             .collect();
@@ -186,6 +222,13 @@ impl ChartSounds {
         }
     }
 
+    /// シンバルのチョーク: 自動で叩くシンバルの音を、同じレーンの後のチョーク（時刻、レーン）の時刻で止める。
+    /// 握れば鳴っている音がみな止まるのと同じく、チョークより前に鳴り始めたそのレーンの音をすべて止める
+    /// （同じ時刻に鳴り始める音は止めない）。自動で鳴らす音をすべて足してから呼ぶ
+    pub fn choke(&mut self, chokes: impl IntoIterator<Item = (f64, DrumLane)>) {
+        choke_voices(&mut self.auto, chokes);
+    }
+
     /// 読んでおく音（自動で鳴らす音、空打ちの音、見えない音符）
     pub fn wavs(&self) -> impl Iterator<Item = u16> + '_ {
         self.auto
@@ -198,6 +241,16 @@ impl ChartSounds {
     /// 音 `wav` の音量（0〜1）と左右（-1〜1）
     pub fn gain_pan(&self, wav: u16) -> (f32, f32) {
         self.mix.get(&wav).copied().unwrap_or((1.0, 0.0))
+    }
+
+    /// 叩いた音 `wav` の音量と左右。`by_touch`（強さが届く機器で、譜面の強弱を叩いた強さに任せる）なら、
+    /// 同じ音のファイルを小さい音量で登録した音（ゴーストなど）も、そのファイルのいちばん大きい音量にする
+    pub fn hit_gain_pan(&self, wav: u16, by_touch: bool) -> (f32, f32) {
+        let (gain, pan) = self.gain_pan(wav);
+        match self.full.get(&wav) {
+            Some(&full) if by_touch => (full, pan),
+            _ => (gain, pan),
+        }
     }
 
     /// 曲の時刻 `ms` にレーン `lane` を音符の無い所で叩いたときの音。空打ちの音（0xB1〜）を決めてあればそれ
@@ -218,6 +271,55 @@ impl ChartSounds {
             .min_by(|a, b| (a.ms - ms).abs().total_cmp(&(b.ms - ms).abs()))
             .map(|s| (s.ms, s.wav))
     }
+}
+
+/// シンバルのチョーク（[`ChartSounds::choke`]）: 時刻の順に並べた音 `voices` のうち、自動で叩くシンバルの音を、
+/// 同じレーンの後のチョーク（時刻、レーン）の時刻で止める
+pub fn choke_voices(voices: &mut [AutoVoice], chokes: impl IntoIterator<Item = (f64, DrumLane)>) {
+    for (at, lane) in chokes {
+        let end = voices.partition_point(|v| v.ms < at);
+        for v in voices[..end].iter_mut().filter(|v| v.lane == Some(lane)) {
+            let len = at - v.ms;
+            v.len_ms = Some(v.len_ms.map_or(len, |l| l.min(len)));
+        }
+    }
+}
+
+/// 叩いた音になりうるチャンネル（ドラムのレーン、見えない音符 0x31〜0x3C、空打ちの音 0xB1〜0xBE）
+fn hit_channel(c: u8) -> bool {
+    DrumLane::from_channel(c).is_some() || matches!(c, 0x31..=0x3C | 0xB1..=0xBE)
+}
+
+/// 叩いた音になりうる音のうち、同じ音のファイルをもっと大きい音量でも登録しているものの、そのいちばん大きい音量（0〜1）。
+/// 譜面の作者は、ゴーストや弱い打ちを、同じファイルを小さい `#VOLUME` で登録し直して書く（手元の 335 譜面の 74 %）
+fn full_volumes(chart: &Chart) -> HashMap<u16, f32> {
+    let mut wavs: Vec<u16> = chart
+        .chips
+        .iter()
+        .filter(|c| hit_channel(c.channel))
+        .map(|c| c.value)
+        .collect();
+    wavs.sort_unstable();
+    wavs.dedup();
+    // ファイルの名前（大文字小文字と区切りの違いは同じとみなす） → いちばん大きい音量
+    let file = |w: u16| {
+        chart
+            .wav(w)
+            .map(|f| f.trim().replace('\\', "/").to_lowercase())
+    };
+    let mut loudest: HashMap<String, u8> = HashMap::new();
+    for &w in &wavs {
+        if let Some(f) = file(w) {
+            let v = loudest.entry(f).or_insert(0);
+            *v = (*v).max(chart.wav_volume(w));
+        }
+    }
+    wavs.into_iter()
+        .filter_map(|w| {
+            let full = *loudest.get(&file(w)?)?;
+            (full > chart.wav_volume(w)).then_some((w, f32::from(full) / 100.0))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -242,7 +344,9 @@ mod tests {
                     gain: 1.0,
                     pan: 0.0,
                     len_ms: None,
-                    hat: None
+                    hat: None,
+                    lane: None,
+                    part: Part::Bgm,
                 },
                 AutoVoice {
                     ms: 2000.0,
@@ -250,7 +354,9 @@ mod tests {
                     gain: 0.6,
                     pan: -0.5,
                     len_ms: Some(1000.0),
-                    hat: None
+                    hat: None,
+                    lane: None,
+                    part: Part::Bgm,
                 },
                 AutoVoice {
                     ms: 3000.0,
@@ -258,11 +364,30 @@ mod tests {
                     gain: 0.6,
                     pan: -0.5,
                     len_ms: None,
-                    hat: None
+                    hat: None,
+                    lane: None,
+                    part: Part::Bgm,
                 },
             ]
         );
         assert_eq!(s.gain_pan(9), (1.0, 0.0));
+    }
+
+    #[test]
+    fn quieter_copies_of_a_drum_sound_get_its_full_volume_by_touch() {
+        // スネアを 100 と 40（ゴースト）で登録、ハイハットは 70 だけ、BGM の同じファイルは数えない
+        let s = sounds(
+            "#BPM 120\n#WAV02: sounds/snare.wav\n#WAV0C: Sounds\\Snare.WAV\n#VOLUME0C 40\n#WAV03: hh.wav\n#VOLUME03 70\n\
+             #WAV04: kick.wav\n#VOLUME04 50\n#WAV05: kick.wav\n#VOLUME05 30\n\
+             #00112: 020C\n#00111: 03\n#00101: 05\n#00113: 0400\n",
+        );
+        assert_eq!(s.hit_gain_pan(0x0C, false), (0.4, 0.0));
+        assert_eq!(s.hit_gain_pan(0x0C, true), (1.0, 0.0));
+        assert_eq!(s.hit_gain_pan(2, true), (1.0, 0.0));
+        // ほかに登録の無い音は、譜面の音量のまま
+        assert_eq!(s.hit_gain_pan(3, true), (0.7, 0.0));
+        // BGM のチャンネルでだけ使う大きさは数えない
+        assert_eq!(s.hit_gain_pan(4, true), (0.5, 0.0));
     }
 
     #[test]
@@ -310,6 +435,33 @@ mod tests {
     }
 
     #[test]
+    fn chokes_cut_the_auto_cymbals_before_them_in_their_lane() {
+        use DrumLane::*;
+        let mut s = sounds("#BPM 120\n#00101: 09\n");
+        s.add_auto_notes([
+            (1000.0, 1, CY),
+            (1500.0, 1, CY),
+            (1500.0, 2, LC),
+            (2500.0, 1, CY),
+        ]);
+        s.choke([(2000.0, CY), (2500.0, CY)]);
+        let len = |ms: f64, wav: u16| {
+            s.auto
+                .iter()
+                .find(|v| v.ms == ms && v.wav == wav)
+                .unwrap()
+                .len_ms
+        };
+        // 2000ms のチョークで、前に鳴った右シンバルをどちらも止める。左シンバルと BGM は止めない
+        assert_eq!(len(1000.0, 1), Some(1000.0));
+        assert_eq!(len(1500.0, 1), Some(500.0));
+        assert_eq!(len(1500.0, 2), None);
+        assert_eq!(len(2000.0, 9), None);
+        // 同じ時刻に鳴り始める音は止めない
+        assert_eq!(len(2500.0, 1), None);
+    }
+
+    #[test]
     fn auto_mix_scales_drops_and_shifts() {
         // BGM（01）とギター（03）は 2000ms、SE01（02）は 3000ms
         let text = "#BPM 120\n#00101: 01\n#00161: 0002\n#00120: 0300\n";
@@ -320,6 +472,7 @@ mod tests {
             AutoMix {
                 bgm: false,
                 shift_ms: 600.0,
+                ..AutoMix::default()
             },
         );
         let got: Vec<(f64, u16, f32)> = s.auto.iter().map(|a| (a.ms, a.wav, a.gain)).collect();
@@ -343,5 +496,26 @@ mod tests {
         let mut w: Vec<u16> = s.wavs().collect();
         w.sort();
         assert_eq!(w, vec![7, 8, 9]);
+    }
+
+    #[test]
+    fn sounds_carry_their_drum_part() {
+        // 01 は BGM、09 は 0x85（自動で鳴らすシンバル）、0A は CY のレーンのスプラッシュ（特殊な音）、0B は SD
+        let text = "#BPM 120\n#WAV0A: splash.wav\n#00101: 01\n#00185: 09\n#00116: 0A\n#00112: 0B\n";
+        let chart = dtx::parse(text);
+        let tempo = TempoMap::build(&chart);
+        let notes = tempo.drum_notes(&chart);
+        let uses = crate::drum_mix::note_parts(&notes, &chart.sound_kinds(&notes));
+        let mut s = ChartSounds::new(&chart, &tempo);
+        s.set_parts(&uses);
+        let parts: Vec<(u16, Part)> = s.auto.iter().map(|a| (a.wav, a.part)).collect();
+        assert_eq!(parts, vec![(1, Part::Bgm), (9, Part::Cy)]);
+        s.add_auto_notes(notes.iter().map(|n| (n.ms, n.wav, n.lane)));
+        let part = |w: u16| s.auto.iter().find(|a| a.wav == w).map(|a| a.part);
+        assert_eq!(part(0x0A), Some(Part::Special));
+        assert_eq!(part(0x0B), Some(Part::Sd));
+        // 音符に無い音（空打ちの音など）は鳴らすレーンのパート
+        assert_eq!(s.part_of(0x0A, DrumLane::CY), Part::Special);
+        assert_eq!(s.part_of(0x20, DrumLane::HHO), Part::Hh);
     }
 }

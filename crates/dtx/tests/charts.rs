@@ -25,6 +25,14 @@ struct Expected {
     rim_names: Option<BTreeMap<String, String>>,
     /// ドラムのレーンに無い音（スプラッシュ・クラップなど）の音符の、音の番号とレーンの組ごとの種類（省略できる）
     sound_kinds: Option<Vec<ExpectedKind>>,
+    /// 譜面が決めた特殊な音の追加レーン（1 本目・2 本目の種類。省略できる）
+    extra_lanes: Option<[Vec<String>; 2]>,
+    /// シンバルのチョーク（止める時刻と、止めるシンバルのレーン。省略できる）
+    chokes: Option<Vec<ExpectedNote>>,
+    /// 譜面に書いたライドのベルの印（`#RIDEBELL`）の `#WAVzz` の番号（省略できる）
+    ride_bells: Option<Vec<String>>,
+    /// ライドのレーンの音のうち、名前がベルらしいものの `#WAVzz` の番号（省略できる）
+    ride_bell_named: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -189,6 +197,51 @@ fn shared_test_charts() {
                 .collect();
             want.sort_unstable();
             assert_eq!(got, want, "{name}: sound kinds");
+        }
+        if let Some(want) = &expected.extra_lanes {
+            let got = chart.extra_lanes().expect("extra lanes");
+            for (i, kinds) in want.iter().enumerate() {
+                let got: Vec<&str> = got.kinds(i).iter().map(|k| k.key()).collect();
+                assert_eq!(got, *kinds, "{name}: extra lane {}", i + 1);
+            }
+        }
+        if let Some(want) = &expected.chokes {
+            let got = tempo.chokes(&chart);
+            let got_ms: Vec<(f64, &str)> = got.iter().map(|c| (c.ms, c.lane.name())).collect();
+            let want_ms: Vec<(f64, &str)> = want.iter().map(|c| (c.ms, c.lane.as_str())).collect();
+            assert_eq!(got_ms.len(), want_ms.len(), "{name}: chokes {got_ms:?}");
+            for (i, (g, w)) in got_ms.iter().zip(&want_ms).enumerate() {
+                assert!(
+                    (g.0 - w.0).abs() < 0.01 && g.1 == w.1,
+                    "{name}: choke {i}: got {g:?}, want {w:?}"
+                );
+            }
+            for (i, (c, w)) in got.iter().zip(want).enumerate() {
+                if let Some(m) = w.measure {
+                    assert_eq!(c.at.measure, m, "{name}: choke {i}: measure");
+                }
+                if let Some(pos) = &w.pos {
+                    assert_eq!(
+                        (c.at.num, c.at.den),
+                        fraction(pos),
+                        "{name}: choke {i}: pos"
+                    );
+                }
+            }
+        }
+        if let Some(want) = &expected.ride_bells {
+            let got = chart.ride_bell_marks().expect("ride bell marks");
+            let want: std::collections::BTreeSet<u16> = want.iter().map(|w| wav(w)).collect();
+            assert_eq!(got, want, "{name}: ride bells");
+        }
+        if let Some(want) = &expected.ride_bell_named {
+            let got: std::collections::BTreeSet<u16> = notes
+                .iter()
+                .filter(|n| n.lane == dtx::DrumLane::RD && chart.ride_bell_named(n.wav))
+                .map(|n| n.wav)
+                .collect();
+            let want: std::collections::BTreeSet<u16> = want.iter().map(|w| wav(w)).collect();
+            assert_eq!(got, want, "{name}: ride bell names");
         }
         if let Some(want) = &expected.rim_names {
             let got: BTreeMap<u16, String> = chart

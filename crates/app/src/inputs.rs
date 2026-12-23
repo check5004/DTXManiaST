@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
-use dtx::{DrumLane, SoundKind};
+use dtx::{DrumLane, KindSet, SoundKind};
 use engine::input::{MidiMessage, MidiProfile, Normalizer, Preset, Target};
 use i18n::{t, tf};
 use winit::keyboard::KeyCode;
@@ -40,11 +40,13 @@ pub fn lane_label(lane: DrumLane) -> &'static str {
     }
 }
 
-/// 割り当て先の画面に出す名前（レーンか、スプラッシュなどの特殊な音）
-pub fn target_label(target: Target) -> &'static str {
+/// 割り当て先の画面に出す名前（レーンか、スプラッシュなどの特殊な音。いくつもなら並べる）
+pub fn target_label(target: Target) -> String {
     match target {
-        Target::Lane(lane) => lane_label(lane),
-        Target::Kind(kind) => crate::sound_kinds::label(kind),
+        Target::Lane(lane) => lane_label(lane).to_owned(),
+        Target::Kinds(kinds) => crate::sound_kinds::set_label(kinds),
+        Target::Extra(0) => t("Extra Lane 1", "追加レーン 1").to_owned(),
+        Target::Extra(_) => t("Extra Lane 2", "追加レーン 2").to_owned(),
     }
 }
 
@@ -176,6 +178,7 @@ pub fn device_mut<'a>(
                 retrigger_ms: 0,
                 disabled: false,
                 notes,
+                usual_velocity: Default::default(),
             });
             config.midi_devices.len() - 1
         }
@@ -193,14 +196,41 @@ pub fn assign_note(config: &mut Config, ports: &[PortInfo], port: usize, note: u
 }
 
 fn set_note(d: &mut MidiDevice, note: u8, lane: &str) {
-    d.notes.retain(|p| p.note != note);
-    d.notes.push(PadNote {
-        note,
-        lane: lane.to_owned(),
-    });
+    set_note_targets(d, note, &[lane.to_owned()]);
 }
 
-/// 機器のノートを、レーンか特殊な音（スプラッシュなど）に足す。もうそこに割り当ててあれば外す。足したら `true`
+/// ノートの割り当てを、`names` の割り当て先を順に重ねたものにする（特殊な音の種類と追加レーンを一緒に持つときは 2 つ）
+fn set_note_targets(d: &mut MidiDevice, note: u8, names: &[String]) {
+    d.notes.retain(|p| p.note != note);
+    for name in names {
+        d.notes.push(PadNote {
+            note,
+            lane: name.clone(),
+        });
+    }
+}
+
+/// 特殊な音のパッドの割り当て（種類と追加レーン）を、設定のファイルに書く割り当て先の並びに。どちらも無ければ外す
+fn special_targets(kinds: KindSet, extra: Option<u8>) -> Vec<String> {
+    let mut out = Vec::new();
+    if !kinds.is_empty() {
+        out.push(Target::Kinds(kinds).name());
+    }
+    if let Some(i) = extra {
+        out.push(Target::Extra(i).name());
+    }
+    if out.is_empty() {
+        out.push(UNASSIGNED.to_owned());
+    }
+    out
+}
+
+/// 機器のノートを、レーンか特殊な音（スプラッシュなど）か追加レーンに足す。もうそこに割り当ててあれば外す。足したら `true`。
+///
+/// 特殊な音は、1 つのノートにいくつも足せる（追加のシンバル 1 枚で、スプラッシュもカウベルも叩くとき）。
+/// 組（[`KindSet::ALL`] など）を足すときは、組のどれかがまだ無ければ組をすべて足し、すべてあれば組をすべて外す。
+/// 追加レーンは、特殊な音と一緒に持てる（どちらを足しても、もう片方は残る）。
+/// レーンを叩くノートに特殊な音か追加レーンを足すと、レーンからは外れる（逆も同じ）
 pub fn toggle_note(
     config: &mut Config,
     ports: &[PortInfo],
@@ -208,21 +238,55 @@ pub fn toggle_note(
     note: u8,
     target: Target,
 ) -> bool {
-    let assigned = profiles(config, ports)
-        .get(port)
-        .and_then(|p| target_notes(p, target))
-        .is_some_and(|notes| notes.contains(&note));
+    let profile = profiles(config, ports).into_iter().nth(port);
+    let kinds = profile
+        .as_ref()
+        .map_or(KindSet::EMPTY, |p| p.note_kinds(note));
+    let extra = profile.as_ref().and_then(|p| p.note_extra(note));
+    let (added, names) = match target {
+        Target::Lane(lane) => {
+            let assigned = profile
+                .as_ref()
+                .is_some_and(|p| p.note_target(note) == Some(target));
+            let name = if assigned {
+                UNASSIGNED.to_owned()
+            } else {
+                lane.name().to_owned()
+            };
+            (!assigned, vec![name])
+        }
+        Target::Kinds(k) => {
+            let added = !kinds.includes(k);
+            let now = if added {
+                kinds.union(k)
+            } else {
+                kinds.minus(k)
+            };
+            (added, special_targets(now, extra))
+        }
+        Target::Extra(i) => {
+            let assigned = extra == Some(i);
+            let now = (!assigned).then_some(i);
+            (!assigned, special_targets(kinds, now))
+        }
+    };
     if let Some(d) = device_mut(config, ports, port) {
-        set_note(d, note, if assigned { UNASSIGNED } else { target.name() });
+        set_note_targets(d, note, &names);
     }
-    !assigned
+    added
 }
 
-/// 機器の設定で、割り当て先 `target` を叩くノート
-fn target_notes(p: &MidiProfile, target: Target) -> Option<Vec<u8>> {
+/// 機器の設定で、割り当て先 `target` を叩くノート（特殊な音の組なら、組の種類をすべて持つノート）
+fn target_notes(p: &MidiProfile, target: Target) -> Vec<u8> {
     match target {
-        Target::Lane(lane) => p.lane_notes().remove(&lane),
-        Target::Kind(kind) => p.kind_notes().remove(&kind),
+        Target::Lane(lane) => p.lane_notes().remove(&lane).unwrap_or_default(),
+        Target::Extra(i) => p.extra_notes(i),
+        Target::Kinds(kinds) => p
+            .notes
+            .iter()
+            .filter(|(_, m)| m.kinds.includes(kinds))
+            .map(|(&n, _)| n)
+            .collect(),
     }
 }
 
@@ -233,17 +297,36 @@ pub fn toggle_key(config: &mut Config, code: KeyCode, lane: DrumLane) -> bool {
     !assigned
 }
 
-/// レーンか特殊な音の割り当てを、今つながっている機器とキーボードからすべて外す
+/// レーンか特殊な音の割り当てを、今つながっている機器とキーボードからすべて外す。
+/// 特殊な音は、ほかの音にも割り当てたノートなら、その音の割り当ては残す
 pub fn clear_lane(config: &mut Config, ports: &[PortInfo], target: Target) {
     let profiles = profiles(config, ports);
     for (port, p) in profiles.iter().enumerate() {
-        let notes = target_notes(p, target).unwrap_or_default();
+        let notes: Vec<(u8, Vec<String>)> = match target {
+            Target::Lane(_) => target_notes(p, target)
+                .into_iter()
+                .map(|n| (n, vec![UNASSIGNED.to_owned()]))
+                .collect(),
+            // 追加レーンだけ外し、特殊な音の種類は残す
+            Target::Extra(i) => p
+                .notes
+                .iter()
+                .filter(|(_, m)| m.extra == Some(i))
+                .map(|(&n, m)| (n, special_targets(m.kinds, None)))
+                .collect(),
+            Target::Kinds(kinds) => p
+                .notes
+                .iter()
+                .filter(|(_, m)| m.kinds.meets(kinds))
+                .map(|(&n, m)| (n, special_targets(m.kinds.minus(kinds), m.extra)))
+                .collect(),
+        };
         if notes.is_empty() {
             continue;
         }
         if let Some(d) = device_mut(config, ports, port) {
-            for note in notes {
-                set_note(d, note, UNASSIGNED);
+            for (note, names) in notes {
+                set_note_targets(d, note, &names);
             }
         }
     }
@@ -455,6 +538,38 @@ pub fn lane_sources(config: &Config, ports: &[PortInfo]) -> BTreeMap<DrumLane, V
     out
 }
 
+/// 特殊な音の追加レーン `lane`（0 が 1 本目）を叩けるパッド（開いている MIDI の機器ごと）
+pub fn extra_sources(config: &Config, ports: &[PortInfo], lane: u8) -> Vec<LaneSource> {
+    ports
+        .iter()
+        .zip(profiles(config, ports))
+        .filter(|(port, _)| port.open)
+        .filter_map(|(port, p)| {
+            let notes = target_notes(&p, Target::Extra(lane));
+            (!notes.is_empty()).then(|| LaneSource {
+                source: port.name.clone(),
+                inputs: notes.iter().map(u8::to_string).collect(),
+            })
+        })
+        .collect()
+}
+
+/// 特殊な音の組 `kinds` の種類をすべて叩けるパッド（開いている MIDI の機器ごと。設定の画面の「特殊な音すべて」の行）
+pub fn kind_set_sources(config: &Config, ports: &[PortInfo], kinds: KindSet) -> Vec<LaneSource> {
+    ports
+        .iter()
+        .zip(profiles(config, ports))
+        .filter(|(port, _)| port.open)
+        .filter_map(|(port, p)| {
+            let notes = target_notes(&p, Target::Kinds(kinds));
+            (!notes.is_empty()).then(|| LaneSource {
+                source: port.name.clone(),
+                inputs: notes.iter().map(u8::to_string).collect(),
+            })
+        })
+        .collect()
+}
+
 /// 特殊な音（スプラッシュなど）ごとの、叩けるパッド（開いている MIDI の機器。キーボードでは割り当てない）
 pub fn kind_sources(config: &Config, ports: &[PortInfo]) -> BTreeMap<SoundKind, Vec<LaneSource>> {
     let mut out: BTreeMap<SoundKind, Vec<LaneSource>> = BTreeMap::new();
@@ -514,17 +629,21 @@ impl MidiMonitor {
                 let lane = profile.and_then(|p| p.note_target(note));
                 let soft = profile.is_some_and(|p| velocity < p.min_velocity);
                 let result = match (accepted, lane) {
-                    (false, _) => "ignored (other channel)",
-                    (true, Some(_)) if soft => "ignored (too soft)",
+                    (false, _) => "ignored (other channel)".to_owned(),
+                    (true, Some(_)) if soft => "ignored (too soft)".to_owned(),
                     (true, Some(l)) => l.name(),
-                    (true, None) => "not assigned",
+                    (true, None) => "not assigned".to_owned(),
                 };
                 // 設定の画面に出す文（ログは英語のまま）
                 let shown = match (accepted, lane) {
-                    (false, _) => t("Ignored (other channel)", "無視（ほかのチャンネル）"),
-                    (true, Some(_)) if soft => t("Ignored (too soft)", "無視（弱すぎる）"),
+                    (false, _) => {
+                        t("Ignored (other channel)", "無視（ほかのチャンネル）").to_owned()
+                    }
+                    (true, Some(_)) if soft => {
+                        t("Ignored (too soft)", "無視（弱すぎる）").to_owned()
+                    }
                     (true, Some(l)) => target_label(l),
-                    (true, None) => t("Not assigned", "割り当てなし"),
+                    (true, None) => t("Not assigned", "割り当てなし").to_owned(),
                 };
                 self.last.insert(
                     port,
@@ -727,6 +846,126 @@ mod tests {
         assert!(!keyboard_map(&c).contains(&(KeyCode::KeyD, DrumLane::SD)));
         assert!(toggle_key(&mut c, KeyCode::KeyD, DrumLane::SD));
         assert!(keyboard_map(&c).contains(&(KeyCode::KeyD, DrumLane::SD)));
+    }
+
+    #[test]
+    fn one_extra_pad_takes_several_special_sounds() {
+        use SoundKind::*;
+        let mut c = Config::default();
+        let ports = [port("V51", "v51")];
+        let kinds = |c: &Config| profiles(c, &ports)[0].note_kinds(27);
+        // 追加のシンバル（AUX の 27）にスプラッシュ、次にカウベルを足すと、どちらも残る
+        assert!(toggle_note(&mut c, &ports, 0, 27, Target::kind(Splash)));
+        assert!(toggle_note(&mut c, &ports, 0, 27, Target::kind(Cowbell)));
+        let both: KindSet = [Splash, Cowbell].into_iter().collect();
+        assert_eq!(kinds(&c), both);
+        assert_eq!(c.midi_devices[0].notes.len(), 1);
+        assert_eq!(c.midi_devices[0].notes[0].lane, "splash+cowbell");
+        // 保存して読み直しても同じ
+        let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!(kinds(&back), both);
+        // 1 つだけ外せる
+        assert!(!toggle_note(&mut c, &ports, 0, 27, Target::kind(Splash)));
+        assert_eq!(kinds(&c), KindSet::one(Cowbell));
+        // 「特殊な音すべて」は、足りない音をすべて足す。もう一度でまとめて外す
+        assert!(toggle_note(
+            &mut c,
+            &ports,
+            0,
+            27,
+            Target::Kinds(KindSet::ALL)
+        ));
+        assert_eq!(kinds(&c), KindSet::ALL);
+        let all = kind_set_sources(&c, &ports, KindSet::ALL);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].inputs, ["27"]);
+        assert_eq!(kind_sources(&c, &ports).len(), SoundKind::ALL.len());
+        assert!(!toggle_note(
+            &mut c,
+            &ports,
+            0,
+            27,
+            Target::Kinds(KindSet::ALL)
+        ));
+        assert_eq!(profiles(&c, &ports)[0].note_target(27), None);
+        // Delete で 1 つの音を外しても、ほかの音は残る
+        toggle_note(&mut c, &ports, 0, 27, Target::Kinds(KindSet::ALL));
+        clear_lane(&mut c, &ports, Target::kind(China));
+        assert_eq!(kinds(&c), KindSet::ALL.minus(KindSet::one(China)));
+        // レーンに割り当てると、特殊な音からは外れる
+        assert!(toggle_note(
+            &mut c,
+            &ports,
+            0,
+            27,
+            Target::Lane(DrumLane::CY)
+        ));
+        assert!(kinds(&c).is_empty());
+        assert_eq!(profiles(&c, &ports)[0].note_lane(27), Some(DrumLane::CY));
+    }
+
+    #[test]
+    fn extra_lane_and_special_sounds_share_one_pad() {
+        // 特殊な音すべてに割り当てたパッドを、追加レーン 1 にも足せる（前は片方が外れていた）
+        let mut c = Config::default();
+        let ports = [port("V51", "v51")];
+        let state = |c: &Config| {
+            let p = &profiles(c, &ports)[0];
+            (p.note_kinds(27), p.note_extra(27))
+        };
+        assert!(toggle_note(
+            &mut c,
+            &ports,
+            0,
+            27,
+            Target::Kinds(KindSet::ALL)
+        ));
+        assert!(toggle_note(&mut c, &ports, 0, 27, Target::Extra(0)));
+        assert_eq!(state(&c), (KindSet::ALL, Some(0)));
+        assert_eq!(extra_sources(&c, &ports, 0)[0].inputs, ["27"]);
+        assert_eq!(kind_set_sources(&c, &ports, KindSet::ALL)[0].inputs, ["27"]);
+        // 保存して読み直しても同じ
+        let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!(state(&back), (KindSet::ALL, Some(0)));
+        // 特殊な音を外しても追加レーンは残り、追加レーンを外しても特殊な音は残る
+        assert!(!toggle_note(
+            &mut c,
+            &ports,
+            0,
+            27,
+            Target::Kinds(KindSet::ALL)
+        ));
+        assert_eq!(state(&c), (KindSet::EMPTY, Some(0)));
+        assert!(toggle_note(
+            &mut c,
+            &ports,
+            0,
+            27,
+            Target::kind(SoundKind::Splash)
+        ));
+        assert!(!toggle_note(&mut c, &ports, 0, 27, Target::Extra(0)));
+        assert_eq!(state(&c), (KindSet::one(SoundKind::Splash), None));
+        // 追加レーン 2 に変えると 1 からは外れる
+        toggle_note(&mut c, &ports, 0, 27, Target::Extra(0));
+        assert!(toggle_note(&mut c, &ports, 0, 27, Target::Extra(1)));
+        assert_eq!(state(&c), (KindSet::one(SoundKind::Splash), Some(1)));
+        // Delete で追加レーンを外しても特殊な音は残る。特殊な音の Delete も追加レーンを残す
+        clear_lane(&mut c, &ports, Target::Extra(1));
+        assert_eq!(state(&c), (KindSet::one(SoundKind::Splash), None));
+        toggle_note(&mut c, &ports, 0, 27, Target::Extra(1));
+        clear_lane(&mut c, &ports, Target::kind(SoundKind::Splash));
+        assert_eq!(state(&c), (KindSet::EMPTY, Some(1)));
+        // レーンに割り当てると両方外れる
+        toggle_note(&mut c, &ports, 0, 27, Target::kind(SoundKind::China));
+        assert!(toggle_note(
+            &mut c,
+            &ports,
+            0,
+            27,
+            Target::Lane(DrumLane::CY)
+        ));
+        assert_eq!(state(&c), (KindSet::EMPTY, None));
+        assert_eq!(c.midi_devices[0].notes.len(), 1);
     }
 
     #[test]

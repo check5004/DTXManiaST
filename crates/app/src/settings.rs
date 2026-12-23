@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use dtx::{DrumLane, SoundKind};
+use dtx::{DrumLane, KindSet, SoundKind};
+
+use crate::sound_kinds::{KindPlace, KindPlaces};
 use engine::judge::{BdGroup, CyGroup, FtGroup, HhGroup, HitWindows, LaneGroups};
 use i18n::{EMPTY, Tr, tr};
 use serde::{Deserialize, Serialize};
@@ -188,15 +190,20 @@ pub const LBD_GRAPHICS: &str = "lbd_graphics";
 /// スネアのリムの音符の出し方（リムショットとクロススティックに分けるかも）
 pub const RIM_GRAPHICS: &str = "rim_graphics";
 /// スプラッシュ・チャイナの音符の札（[`crate::sound_kinds`]）
-pub const CYMBAL_TAGS: &str = "cymbal_tags";
+/// 特殊な音の音符の見た目。キーは札を付けていた頃の名前のまま（そのとき「区別しない」にした人はそのまま）
+pub const SPECIAL_NOTES: &str = "cymbal_tags";
 /// 自動で鳴らす特殊な音（クラップなど）の音符を出すか
 pub const AUTO_SOUND_NOTES: &str = "auto_sound_notes";
+/// ライドのベルの音符の見た目（[`crate::bell_look`]。区別しないならベルを見分けない）
+pub const RIDE_BELL: &str = "ride_bell";
 /// スネアの音符を違う所で叩いたら、判定の下に札を出す
 pub const STROKE_TAGS: &str = "stroke_tags";
 /// クロススティックの音符をリム（リムショット）で叩いても合っているとする
 pub const CROSS_RIM_OK: &str = "cross_rim_ok";
 /// ずれのバー（叩いた音符のずれを、判定の線の時刻を真ん中にした横の目盛りに印で出す）
 pub const HIT_ERROR_BAR: &str = "hit_error_bar";
+/// 今の BPM と曲中のテンポの変化（[`crate::tempo_hud`]）
+pub const TEMPO_CUES: &str = "tempo_cues";
 /// 譜面の動画（上流 `bAVIEnabled` と `nMovieAlpha`）
 pub const AVI: &str = "avi";
 pub const MOVIE_ALPHA: &str = "movie_alpha";
@@ -391,9 +398,19 @@ const RIM_GRAPHICS_CHOICES: &[Choice] = choices![
     "off" => tr("OFF", "区別しない"),
 ];
 
-/// スプラッシュ・チャイナの音符の札
-const CYMBAL_TAGS_CHOICES: &[Choice] = choices![
-    "tags" => tr("Labels", "札を付ける"),
+/// 特殊な音の音符の見た目（並びは [`crate::kind_look::KindLook`] と同じ。札の頃の "tags" は既定になる）
+const SPECIAL_NOTES_CHOICES: &[Choice] = choices![
+    "both" => tr("Shape & Color", "形と色"),
+    "shape" => tr("Shape", "形"),
+    "color" => tr("Color", "色"),
+    "off" => tr("OFF", "区別しない"),
+];
+
+/// ライドのベルの音符の見た目（並びは [`crate::bell_look::BellLook`] と同じ）
+const RIDE_BELL_CHOICES: &[Choice] = choices![
+    "dome" => tr("Dome", "山"),
+    "diamond" => tr("Diamond", "ひし形"),
+    "gold" => tr("Gold Dome", "金色の山"),
     "off" => tr("OFF", "区別しない"),
 ];
 
@@ -476,6 +493,25 @@ pub const FT_PRIORITY: &str = "ft_priority";
 pub const CY_PRIORITY: &str = "cy_priority";
 /// 閉じたハイハットと左ペダルで、鳴っているハイハットの音を止める（上流の Muting LP）
 pub const MUTING_LP: &str = "muting_lp";
+/// 譜面のシンバルのチョーク（握って止める所）の扱い（並びは [`crate::game::ChokeMode`] と同じ）
+pub const CHOKE: &str = "choke";
+/// チョークの印の形（並びは [`crate::choke_look::ChokeLook`] と同じ）
+pub const CHOKE_GRAPHICS: &str = "choke_graphics";
+/// 自分で握ったチョークを拾い、結果の画面から譜面に書けるようにする
+pub const PICK_CHOKES: &str = "pick_chokes";
+
+const CHOKE_CHOICES: &[Choice] = choices![
+    "grab" => tr("Grab", "自分で握る"),
+    "auto" => tr("Auto", "自動で止める"),
+    "off" => tr("OFF", "使わない"),
+];
+
+const CHOKE_GRAPHICS_CHOICES: &[Choice] = choices![
+    "line_clamp" => tr("Line and Clamp", "線でつなぎ、挟む形"),
+    "line" => tr("Line to the Stop", "線でつなぐ"),
+    "outline" => tr("Outline", "白抜き"),
+    "clamp" => tr("Clamp", "挟む形"),
+];
 
 const GROUP_SECTION: Tr = tr("Pad Grouping", "叩き分け");
 /// 叩き分けを共通にしたとき鳴らす音（NX では Group の隣）
@@ -541,8 +577,13 @@ const fn priority(key: &'static str, name: Tr, desc: Tr) -> Def {
     }
 }
 
-/// 特殊な音（ドラムのレーンに無い音。スプラッシュ・チャイナ・クラップなど）を曲を始める前に聞く
-pub const ASK_SOUND_KINDS: &str = "ask_sound_kinds";
+/// 特殊な音（ドラムのレーンに無い音。スプラッシュ・チャイナ・クラップなど）を曲を始める前に聞く。
+/// 板で「この曲は次から聞かずに」にした曲は、ON でも聞かない（曲ごとの記録）
+pub const ASK_SOUND_KINDS: &str = "ask_special_sounds";
+
+/// 0.20 までの「曲を始める前に聞く」のキー。板の「次からは聞かずに」が全部の曲について書いていたので、
+/// 曲ごとに変えたときに読まずに消し、どの曲も一度は聞き直す（[`Values::upgrade`]）
+const OLD_ASK_SOUND_KINDS: &str = "ask_sound_kinds";
 
 /// 特殊な音の種類ごとの扱いのキー（[`SoundKind::ALL`] の並び）
 pub const SOUND_KIND_KEYS: [&str; 7] = [
@@ -563,11 +604,27 @@ pub fn sound_kind_key(kind: SoundKind) -> &'static str {
 
 const SOUND_KIND_SECTION: Tr = tr("Special Sounds", "特殊な音");
 
-/// 特殊な音の扱い（叩くか自動で鳴らすか）
+/// 特殊な音の追加レーンの設定の欄（使う数・場所・パッドの絵・幅・譜面の追加レーン）
+const EXTRA_LANE_SECTION: Tr = tr("Extra Lanes", "追加レーン");
+
+/// 特殊な音の追加レーンを使う数（使わない・1 本・2 本）。使わない追加レーンにした種類は元のレーンで叩く
+pub const EXTRA_LANE_COUNT: &str = "extra_lanes";
+
+/// 追加レーンを使い始めたとき（使わない → 1 本・2 本）、どの種類も追加レーンに出していなければ出す種類。
+/// 1 本なら全部を 1 本目、2 本ならシンバルを 1 本目・カウベルを 2 本目（[`Values::fill_extra_lanes`]）
+const EXTRA_LANE_STARTERS: [SoundKind; 3] =
+    [SoundKind::Splash, SoundKind::China, SoundKind::Cowbell];
+
+/// 特殊な音の扱い（置かれたレーンで叩く、追加レーンで叩く、自動で鳴らす。[`crate::sound_kinds::KindPlace`] の順）
 pub const SOUND_KIND_CHOICES: &[Choice] = choices![
     "play" => tr("Play", "叩く"),
+    "lane1" => tr("Extra Lane 1", "追加レーン 1"),
+    "lane2" => tr("Extra Lane 2", "追加レーン 2"),
     "auto" => tr("Auto", "自動"),
 ];
+
+/// [`SOUND_KIND_CHOICES`] の「自動」の番号
+const SOUND_KIND_AUTO: usize = 3;
 
 /// 特殊な音の種類 1 つ。`auto` は既定で自動にするか
 const fn sound_kind(key: &'static str, name: Tr, auto: bool, desc: Tr) -> Def {
@@ -578,21 +635,133 @@ const fn sound_kind(key: &'static str, name: Tr, auto: bool, desc: Tr) -> Def {
         name,
         kind: Kind::Choice {
             choices: SOUND_KIND_CHOICES,
-            default: auto as usize,
+            default: if auto { SOUND_KIND_AUTO } else { 0 },
         },
         desc,
         in_play: false,
     }
 }
 
+/// 特殊な音を叩いたときに鳴らす音のキー（[`SoundKind::ALL`] の並び）。0 が電子ドラム、1 が譜面の音
+pub const KIND_SOUND_KEYS: [&str; 7] = [
+    "kind_sound_splash",
+    "kind_sound_china",
+    "kind_sound_cowbell",
+    "kind_sound_clap",
+    "kind_sound_tambourine",
+    "kind_sound_shaker",
+    "kind_sound_percussion",
+];
+
+/// 特殊な音の種類 `kind` を叩いたときに鳴らす音のキー
+pub fn kind_sound_key(kind: SoundKind) -> &'static str {
+    let i = SoundKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+    KIND_SOUND_KEYS[i]
+}
+
+const KIND_SOUND_SECTION: Tr = tr("Special Hit Sounds", "特殊な音を叩いたときの音");
+
+/// 特殊な音を叩いたときの音の小見出し
+pub fn kind_sound_section() -> &'static str {
+    KIND_SOUND_SECTION.get()
+}
+
+/// 特殊な音を叩いたときの音の選択肢
+const KIND_SOUND_CHOICES: &[Choice] = choices![
+    "module" => tr("Drum Module", "電子ドラム"),
+    "chart" => tr("Chart", "譜面の音"),
+];
+
+/// 特殊な音を叩いたときの音。既定は電子ドラム
+const fn kind_sound(key: &'static str, name: Tr) -> Def {
+    Def {
+        key,
+        group: Group::Pads,
+        section: KIND_SOUND_SECTION,
+        name,
+        kind: Kind::Choice {
+            choices: KIND_SOUND_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "The sound when you hit this kind of note.\nDrum Module: your drum module's own sound.\nChart: the app plays the chart's sound. Turn that pad down on your module.\nWith Hit Sounds ON, the chart's sound plays either way.",
+            "この音の音符を叩いたときの音です。\n電子ドラム: 電子ドラムの音のままです。\n譜面の音: アプリが譜面の音を鳴らします。電子ドラムのそのパッドの音量は本体で下げてください。\n「叩いた音」が ON なら、どちらでも譜面の音が鳴ります。",
+        ),
+        in_play: false,
+    }
+}
+
+/// 特殊な音の追加レーン 1 本目・2 本目を差し込む所（[`crate::lane_layout::EXTRA_PLACES`] の添字）
+pub const EXTRA_LANE_PLACES: [&str; 2] = ["extra_lane1_place", "extra_lane2_place"];
+/// 特殊な音の追加レーン 1 本目・2 本目のパッドの絵（[`crate::lane_layout::ExtraPad`]）
+pub const EXTRA_LANE_PADS: [&str; 2] = ["extra_lane1_pad", "extra_lane2_pad"];
+
+/// 追加レーンを差し込む所の選択肢（並びは [`crate::lane_layout::EXTRA_PLACES`] と同じ）
+const EXTRA_PLACE_CHOICES: &[Choice] = choices![
+    "left" => tr("Left Edge", "左の端"),
+    "lc" => tr("Right of LC", "LC の右"),
+    "hh" => tr("Right of HH", "HH の右"),
+    "lp" => tr("Right of LP", "LP の右"),
+    "sd" => tr("Right of SD", "SD の右"),
+    "ht" => tr("Right of HT", "HT の右"),
+    "bd" => tr("Right of BD", "BD の右"),
+    "lt" => tr("Right of LT", "LT の右"),
+    "ft" => tr("Right of FT", "FT の右"),
+    "cy" => tr("Right of CY", "CY の右"),
+    "rd" => tr("Right of RD", "RD の右"),
+    "right" => tr("Right Edge", "右の端"),
+];
+
+/// 追加レーンのパッドの絵の選択肢（並びは [`crate::lane_layout::ExtraPad`] と同じ）
+const EXTRA_PAD_CHOICES: &[Choice] = choices![
+    "cymbal" => tr("Cymbal", "シンバル"),
+    "drum" => tr("Drum", "太鼓"),
+];
+
+/// 追加レーン `i`（0 が 1 本目）を差し込む所の設定
+const fn extra_lane_place(i: usize, name: Tr, desc: Tr, default: usize) -> Def {
+    Def {
+        key: EXTRA_LANE_PLACES[i],
+        group: Group::Pads,
+        section: EXTRA_LANE_SECTION,
+        name,
+        kind: Kind::Choice {
+            choices: EXTRA_PLACE_CHOICES,
+            default,
+        },
+        desc,
+        in_play: false,
+    }
+}
+
+/// 追加レーン `i` のパッドの絵の設定
+const fn extra_lane_pad(i: usize, name: Tr, desc: Tr) -> Def {
+    Def {
+        key: EXTRA_LANE_PADS[i],
+        group: Group::Pads,
+        section: EXTRA_LANE_SECTION,
+        name,
+        kind: Kind::Choice {
+            choices: EXTRA_PAD_CHOICES,
+            default: 0,
+        },
+        desc,
+        in_play: false,
+    }
+}
+/// 特殊な音の追加レーンを足して広がったレーンを、細くして元の幅に収めるか
+pub const EXTRA_LANE_WIDTH: &str = "extra_lane_width";
+/// 譜面が決めた追加レーン（`#EXLANE1`・`#EXLANE2`）を使う
+pub const CHART_EXTRA_LANES: &str = "chart_extra_lanes";
+
 const CYMBAL_KIND_DESC: Tr = tr(
-    "Notes whose sound is named like this (they sit in the CY, LC or RD lane).\nPlay: hit them on a pad assigned to this sound in Input, or on the pad of their lane. Auto: they play by themselves and don't count.",
-    "音の名前でこの音と分かった音符です（CY・LC・RD などのレーンにあります）。\n叩く: 入力でこの音に割り当てたパッドか、置かれたレーンのパッドで叩きます。自動: 音だけ鳴らし、判定に入れません。",
+    "Notes whose sound is named like this (they sit in the CY, LC or RD lane).\nPlay: hit them on a pad assigned to this sound in Input, or on the pad of their lane. Extra Lane: show them in an extra lane of their own (when Extra Lanes below is on). Auto: they play by themselves and don't count.",
+    "音の名前でこの音と分かった音符です（CY・LC・RD などのレーンにあります）。\n叩く: 入力でこの音に割り当てたパッドか、置かれたレーンのパッドで叩きます。追加レーン: 足したレーンに出します（下の「追加レーン」を使うとき）。自動: 音だけ鳴らし、判定に入れません。",
 );
 
 const AUTO_KIND_DESC: Tr = tr(
-    "Notes whose sound is named like this (authors put them in a nearby lane, like HT or SD).\nAuto: they play by themselves and don't count toward your score. Play: hit them like any note in their lane, or on a pad assigned to this sound.",
-    "音の名前でこの音と分かった音符です（作者が HT や SD など近いレーンに置いています）。\n自動: 音だけ鳴らし、判定やスコアに入れません。叩く: 置かれたレーンの音符として、またはこの音に割り当てたパッドで叩きます。",
+    "Notes whose sound is named like this (authors put them in a nearby lane, like HT or SD).\nAuto: they play by themselves and don't count toward your score. Play: hit them like any note in their lane, or on a pad assigned to this sound. Extra Lane: show them in an extra lane of their own (when Extra Lanes below is on).",
+    "音の名前でこの音と分かった音符です（作者が HT や SD など近いレーンに置いています）。\n自動: 音だけ鳴らし、判定やスコアに入れません。叩く: 置かれたレーンの音符として、またはこの音に割り当てたパッドで叩きます。追加レーン: 足したレーンに出します（下の「追加レーン」を使うとき）。",
 );
 
 /// 音量と鳴らすもの（上流の ChipVolume、AutoVolume、BGM Sound、BGMAdjust、Metronome）
@@ -604,6 +773,51 @@ pub const SE_VOLUME: &str = "se_volume";
 pub const BGM_SOUND: &str = "bgm_sound";
 pub const BGM_ADJUST: &str = "bgm_adjust";
 pub const METRONOME: &str = "metronome";
+/// 叩いた音を鳴らしているあいだ、つないでいる音源（V シリーズ）のキット全体の音を消す。
+/// 画面には音源をつないでいるときだけ、機種の名前で出す（config_view）
+pub const MUTE_MODULE: &str = "mute_module_with_hit_sounds";
+
+/// 叩く強さで叩いた音の大きさを変える度合い（[`crate::touch::Response::ALL`] と同じ並び）
+pub const HIT_DYNAMICS: &str = "hit_dynamics";
+/// 譜面が同じ音を小さい音量で別に登録した音符（ゴーストなど）を、強さが届く機器では叩いた強さに任せるか
+pub const CHART_DYNAMICS: &str = "chart_dynamics";
+
+const HIT_DYNAMICS_SECTION: Tr = tr("Hit Dynamics", "叩く強さ");
+
+/// ドラムのパートの大きさをそろえる（[`crate::drum_mix::even_out`]）
+pub const EVEN_PARTS: &str = "even_parts";
+
+const DRUM_MIX_SECTION: Tr = tr("Drum Mix", "ドラムの音のバランス");
+
+const HIT_DYNAMICS_CHOICES: &[Choice] = &[
+    Choice {
+        key: "off",
+        label: tr("Off", "変えない"),
+    },
+    Choice {
+        key: "low",
+        label: tr("Low", "小さく"),
+    },
+    Choice {
+        key: "normal",
+        label: tr("Normal", "ふつう"),
+    },
+    Choice {
+        key: "high",
+        label: tr("High", "大きく"),
+    },
+];
+
+const CHART_DYNAMICS_CHOICES: &[Choice] = &[
+    Choice {
+        key: "touch",
+        label: tr("By Velocity", "叩いた強さで"),
+    },
+    Choice {
+        key: "chart",
+        label: tr("As Charted", "譜面のまま"),
+    },
+];
 
 /// 音量ミキサーの系統ごとの音量（全体の音量の下に並べる順。[`crate::audio::Bus::ALL`] と同じ並び）
 pub const VOLUMES: [&str; 4] = [AUTO_VOLUME, CHIP_VOLUME, METRONOME_VOLUME, SE_VOLUME];
@@ -1077,13 +1291,23 @@ pub const ALL: &[Def] = &[
         in_play: false,
     },
     view_choice(
-        CYMBAL_TAGS,
+        SPECIAL_NOTES,
         VIEW_ORDER,
-        tr("Splash & China Notes", "スプラッシュ・チャイナの音符"),
-        CYMBAL_TAGS_CHOICES,
+        tr("Special Sound Notes", "特殊な音の音符"),
+        SPECIAL_NOTES_CHOICES,
         tr(
-            "Notes whose sound is named Splash or China get a small SPLASH or CHINA label above them.\nWith OFF, they look like normal notes in their lane.",
-            "音の名前でスプラッシュ・チャイナと分かった音符の上に、SPLASH・CHINA の小さな札を付けます。\n「区別しない」にすると、置かれたレーンの普通の音符と同じ見た目になります。",
+            "How splash and china notes look. Shape: splash is short, china has upturned ends. Color: splash is white, china is orange.\nClaps, cowbells and such that you play are split in three. With OFF, they look like normal notes.",
+            "スプラッシュ・チャイナの音符の見た目です。形: スプラッシュは短く、チャイナは両はしが反った形に。色: スプラッシュは白、チャイナは橙に。\n「叩く」にしたクラップなどは 3 つに切った音符です。「区別しない」は普通の音符と同じ見た目です。",
+        ),
+    ),
+    view_choice(
+        CHOKE_GRAPHICS,
+        VIEW_ORDER,
+        tr("Choke Marks", "チョークの印"),
+        CHOKE_GRAPHICS_CHOICES,
+        tr(
+            "How the spot to grab a cymbal (a choke) looks. Line and Clamp: a line runs from the cymbal note up to two arrows pinching from both sides. Line: the line ends in an outlined note. Outline: just the outlined note. Clamp: just the arrows.",
+            "シンバルを握って止める所（チョーク）の見た目です。線でつなぎ、挟む形: シンバルの音符から止める所まで線を伸ばし、先に両はしから挟む三角。線でつなぐ: 線の先にふちだけの音符。白抜き: ふちだけの音符だけ。挟む形: 挟む三角だけ。",
         ),
     ),
     view_choice(
@@ -1094,6 +1318,16 @@ pub const ALL: &[Def] = &[
         tr(
             "Notes for sounds set to Auto under Special Sounds (like clap). Hidden only plays the sound; Faint shows them pale so you can see where they are.",
             "特殊な音で「自動」にした音（クラップなど）の音符です。「出さない」は音だけ鳴らし、「薄く出す」はどこで鳴るか分かるよう薄く流します。",
+        ),
+    ),
+    view_choice(
+        RIDE_BELL,
+        VIEW_ORDER,
+        tr("Ride Bell Notes", "ライドのベルの音符"),
+        RIDE_BELL_CHOICES,
+        tr(
+            "How ride notes played on the bell (cup) look. Bells are found by their sound, or by bell marks set in DTX Web Editor.\nWith OFF they look like normal ride notes. Judgment never changes.",
+            "ライドの音符のうち、ベル（カップ）の音の音符の見た目です。音で見分け、DTX Web Editor でベルの印を付けた譜面はそれに従います。\n「区別しない」は普通のライドの音符と同じ見た目です。判定は変わりません。",
         ),
     ),
     view_choice(
@@ -1186,6 +1420,14 @@ pub const ALL: &[Def] = &[
         tr(
             "Whether to show your combo count.",
             "コンボの数を出すかどうか。",
+        ),
+    ),
+    view_toggle(
+        TEMPO_CUES,
+        tr("BPM and Tempo Changes", "BPM とテンポの変化"),
+        tr(
+            "Shows the current BPM in the left column (in the practice panel on the right during practice). Two measures before the tempo changes mid-song, the next BPM and a beat countdown appear, and the bar line where it changes turns orange (faster) or blue (slower).\nSmall wobbles in tempo aren't shown. In practice, the BPM is the tempo you actually hear.",
+            "左の列（練習では右の練習の欄）に今の BPM を出します。曲の途中でテンポが変わるときは、2 小節前から次の BPM と残りの拍を出し、変わる所の小節線を、速くなるならオレンジ、遅くなるなら青にします。\n小さな揺れは知らせません。練習では、実際に鳴るテンポを出します。",
         ),
     ),
     Def {
@@ -1287,14 +1529,41 @@ pub const ALL: &[Def] = &[
         in_play: false,
     },
     Def {
+        key: CHOKE,
+        group: Group::Pads,
+        section: tr("Cymbals", "シンバル"),
+        name: tr("Cymbal Chokes", "シンバルのチョーク"),
+        kind: Kind::Choice {
+            choices: CHOKE_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "Some charts mark where to grab a cymbal to stop its sound (a choke).\nGrab: you grab the cymbal edge. It's counted apart from your score. Drum kits that can't send chokes stop the sound for you.\nAuto: the sound always stops by itself. OFF: chokes are ignored.",
+            "シンバルを握って音を止める所（チョーク）が書いてある譜面の扱いです。\n自分で握る: ふちを握って止めます。スコアとは別に数えます。チョークを送れない電子ドラムでは自動で止めます。\n自動で止める: いつも自動で止めます。使わない: チョークを無視します。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: PICK_CHOKES,
+        group: Group::Pads,
+        section: tr("Cymbals", "シンバル"),
+        name: tr("Pick Up My Chokes", "自分で握ったチョークを拾う"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "When you grab a cymbal within 4 seconds of hitting it, and the chart has no choke there, the spot is remembered. After the song, the Details page of the result shows them, and you can add them to the chart (FT twice, or C).\nNeeds a drum kit that sends chokes.",
+            "シンバルを叩いて 4 秒以内に握り、譜面にチョークが無い所なら、その所を覚えておきます。曲のあとの結果の 2 ページ目（詳しい結果）に出し、譜面に書き足せます（FT を 2 回か C）。\nチョークを送れる電子ドラムで使えます。",
+        ),
+        in_play: false,
+    },
+    Def {
         key: ASK_SOUND_KINDS,
         group: Group::Pads,
         section: SOUND_KIND_SECTION,
         name: tr("Ask Before Playing", "曲を始める前に聞く"),
         kind: Kind::Toggle { default: true },
         desc: tr(
-            "Songs can have sounds the drum lanes don't have, like splash, china or clap. When ON, you choose below how to handle them each time such a song starts.\nWhen OFF, songs start with the settings below. Hit HH twice on the loading screen to choose again.",
-            "スプラッシュ・チャイナ・クラップなど、ドラムのレーンに無い音がある曲を始めるとき、下の扱いをその場で選びます。\nOFF にすると聞かずに下の設定で始めます。読み込みの画面で HH を 2 回叩くと選び直せます。",
+            "Songs can have sounds the drum lanes don't have, like splash, china or clap. When ON, such a song asks how to handle them before it starts, until you choose \"Don't Ask Again for This Song\" for it.\nWhen OFF, no song asks. Hit HH twice on the loading screen to choose again.",
+            "スプラッシュ・チャイナ・クラップなど、ドラムのレーンに無い音がある曲を始めるとき、扱いをその場で選びます。「この曲は次から聞かずに始める」にした曲は聞きません。\nOFF にすると、どの曲も聞かずに始めます。読み込みの画面で HH を 2 回叩くと選び直せます。",
         ),
         in_play: false,
     },
@@ -1334,6 +1603,99 @@ pub const ALL: &[Def] = &[
         tr("Other Percussion", "そのほかの打楽器"),
         true,
         AUTO_KIND_DESC,
+    ),
+    Def {
+        key: EXTRA_LANE_COUNT,
+        group: Group::Pads,
+        section: EXTRA_LANE_SECTION,
+        name: tr("Extra Lanes", "追加レーン"),
+        kind: Kind::Choice {
+            choices: choices![
+                "off" => tr("Off", "使わない"),
+                "1" => tr("1 Lane", "1 本"),
+                "2" => tr("2 Lanes", "2 本"),
+            ],
+            default: 0,
+        },
+        desc: tr(
+            "Extra lanes for special sounds like splash or cowbell, for a kit with extra pads.\nOff: special sounds stay in their lanes. 1 or 2 Lanes: choose which sounds go to each lane in Special Sounds above. A lane shows in songs that have its sounds.",
+            "スプラッシュやカウベルなどの特殊な音を、いつものレーンとは別のレーンに出します。パッドを足したセット向けです。\n使わない: 特殊な音は元のレーンに出します。1 本・2 本: どの音をどのレーンに出すかは、上の「特殊な音」で選びます。その音がある曲にだけレーンが出ます。",
+        ),
+        in_play: false,
+    },
+    extra_lane_place(
+        0,
+        tr("Extra Lane 1 Position", "追加レーン 1 の場所"),
+        tr(
+            "Where Extra Lane 1 goes: at the left or right edge, or just right of a lane. Put it where its pad is on your kit.",
+            "追加レーン 1 を出す場所です。左の端か右の端、または選んだレーンのすぐ右に出します。叩くパッドの場所に合わせられます。",
+        ),
+        0,
+    ),
+    extra_lane_pad(
+        0,
+        tr("Extra Lane 1 Pad", "追加レーン 1 のパッド"),
+        tr(
+            "The pad drawn under Extra Lane 1. Pick Drum for drum sounds. It doesn't change how notes are judged.",
+            "追加レーン 1 の下に出すパッドの絵です。太鼓の音を出すなら太鼓にします。判定は変わりません。",
+        ),
+    ),
+    extra_lane_place(
+        1,
+        tr("Extra Lane 2 Position", "追加レーン 2 の場所"),
+        tr(
+            "Where Extra Lane 2 goes: at the left or right edge, or just right of a lane. If both lanes are in the same place, Extra Lane 1 is on the left.",
+            "追加レーン 2 を出す場所です。左の端か右の端、または選んだレーンのすぐ右に出します。1 と同じ場所なら 1 の右に出します。",
+        ),
+        11,
+    ),
+    extra_lane_pad(
+        1,
+        tr("Extra Lane 2 Pad", "追加レーン 2 のパッド"),
+        tr(
+            "The pad drawn under Extra Lane 2. Pick Drum for drum sounds. It doesn't change how notes are judged.",
+            "追加レーン 2 の下に出すパッドの絵です。太鼓の音を出すなら太鼓にします。判定は変わりません。",
+        ),
+    ),
+    Def {
+        key: EXTRA_LANE_WIDTH,
+        group: Group::Pads,
+        section: EXTRA_LANE_SECTION,
+        name: tr("Extra Lane Width", "追加レーンの幅"),
+        kind: Kind::Choice {
+            choices: choices![
+                "fit" => tr("Fit (Narrower Lanes)", "細くして収める"),
+                "wide" => tr("Full Width", "そのままの幅"),
+            ],
+            default: 1,
+        },
+        desc: tr(
+            "Fit: all lanes get a little narrower so the screen layout stays the same. Full Width: lanes keep their width, and the combo and jacket on the right get smaller.",
+            "細くして収める: レーンを少しずつ細くして、画面の並びはそのままにします。そのままの幅: レーンの幅は変えず、右のコンボやジャケットを小さくします。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: CHART_EXTRA_LANES,
+        group: Group::Pads,
+        section: EXTRA_LANE_SECTION,
+        name: tr("Use the Song's Extra Lanes", "曲で決めた追加レーンを使う"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "Some songs say which sounds go to the extra lanes (set in DTX Web Editor). When ON, those songs use their own extra lanes instead of the Special Sounds settings, up to the number of lanes above. Sounds set to Auto stay auto.",
+            "どの音を追加レーンに出すかを決めてある曲があります（DTX Web Editor で決められます）。ON なら、その曲では「特殊な音」の設定の代わりに曲で決めた追加レーンを使います（上で選んだ本数まで）。自動にした音は自動のままです。",
+        ),
+        in_play: false,
+    },
+    kind_sound("kind_sound_splash", tr("Splash", "スプラッシュ")),
+    kind_sound("kind_sound_china", tr("China", "チャイナ")),
+    kind_sound("kind_sound_cowbell", tr("Cowbell", "カウベル")),
+    kind_sound("kind_sound_clap", tr("Clap", "クラップ")),
+    kind_sound("kind_sound_tambourine", tr("Tambourine", "タンバリン")),
+    kind_sound("kind_sound_shaker", tr("Shaker", "シェイカー")),
+    kind_sound(
+        "kind_sound_percussion",
+        tr("Other Percussion", "そのほかの打楽器"),
     ),
     volume(
         AUTO_VOLUME,
@@ -1394,6 +1756,63 @@ pub const ALL: &[Def] = &[
             "拍ごとにクリックを鳴らします（小節の頭は強く）。演奏中も一時停止から切り替えられます。\n区間練習では、「練習」の設定の「メトロノーム」に従います。",
         ),
         in_play: true,
+    },
+    Def {
+        key: MUTE_MODULE,
+        group: Group::Sound,
+        section: tr("Playback", "鳴らす音"),
+        name: tr(
+            "Mute Drum Module With Hit Sounds",
+            "叩いた音を鳴らすあいだ電子ドラムの音を消す",
+        ),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "While Hit Sounds is ON, turns your drum module's kit volume all the way down during play, so you hear only the app's sounds.",
+            "「叩いた音」が ON のあいだ、演奏中は電子ドラムのキットの音量を下げきって、アプリの音だけが聞こえるようにします。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: HIT_DYNAMICS,
+        group: Group::Sound,
+        section: HIT_DYNAMICS_SECTION,
+        name: tr("Velocity Sensitivity", "叩く強さで音量を変える"),
+        kind: Kind::Choice {
+            choices: HIT_DYNAMICS_CHOICES,
+            default: 2,
+        },
+        desc: tr(
+            "Changes how loud the chart's drum sounds play by how hard you hit, on e-drums and pads that send velocity.\nHit at your usual strength and they play as charted; harder is louder, softer is quieter. Your usual strength is learned per device and pad from your hits. The keyboard always plays as charted.",
+            "電子ドラムやパッドで叩いた強さで、叩いた音（譜面の音）の大きさを変えます。\nいつもの強さで叩くと譜面どおり、強く叩くと大きく、弱く叩くと小さく鳴ります。いつもの強さは、機器とパッドごとに叩いた音から覚えます。キーボードはいつも譜面どおりです。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: CHART_DYNAMICS,
+        group: Group::Sound,
+        section: HIT_DYNAMICS_SECTION,
+        name: tr("Ghost Note Volume", "譜面の強弱（ゴーストなど）"),
+        kind: Kind::Choice {
+            choices: CHART_DYNAMICS_CHOICES,
+            default: 0,
+        },
+        desc: tr(
+            "Many charts play the same sound quieter for ghost notes and soft hits.\nBy Velocity: on devices that send velocity, those notes play at the sound's normal volume and your hit sets how loud they are. As Charted: they stay quieter as the chart sets them. The keyboard and auto lanes always play as charted.",
+            "譜面には、同じ音を小さい音量で鳴らす音符（ゴーストや弱い打ち）がよくあります。\n叩いた強さで: 強さが届く機器では、その音符もその音のふつうの大きさにして、大きさは叩いた強さで決めます。譜面のまま: 譜面どおり小さく鳴らします。キーボードと自動で叩くレーンは、いつも譜面どおりです。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: EVEN_PARTS,
+        group: Group::Sound,
+        section: DRUM_MIX_SECTION,
+        name: tr("Balance Drum Parts", "パートの大きさをそろえる"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "When a song loads, measures how loud each drum part (hi-hat, cymbals, toms and so on) is and brings them closer to a typical balance. The snare and bass drum stay as the song has them, so the balance with the BGM doesn't change.\nWhen OFF, the drums play at the chart's own volumes.",
+            "曲を読み込むときに、ハイハット・シンバル・タムなどパートごとに音の大きさを測り、よくある釣り合いに近づけます。スネアとバスドラムは曲のままなので、BGM との釣り合いは変わりません。\nOFF にすると、譜面どおりの大きさで鳴らします。",
+        ),
+        in_play: false,
     },
     Def {
         key: AUDIO_OUTPUT,
@@ -1658,6 +2077,9 @@ impl Values {
                 if key == DARK {
                     self.apply_dark(i);
                 }
+                if key == EXTRA_LANE_COUNT {
+                    self.fill_extra_lanes();
+                }
             }
             Kind::Number { min, max, step, .. } => {
                 self.set(key, toml::Value::Integer(snap(v, min, max, step)));
@@ -1715,6 +2137,26 @@ impl Values {
             self.set_vsync(if on { Vsync::On } else { Vsync::Off });
             changed = true;
         }
+        if self.0.remove(OLD_ASK_SOUND_KINDS).is_some() {
+            changed = true;
+        }
+        // 0.21 までは、音を追加レーンにした数だけ追加レーンを出していた（使う・使わないの設定は 0.22 から）
+        if !self.0.contains_key(EXTRA_LANE_COUNT) {
+            let used = SoundKind::ALL
+                .into_iter()
+                .filter_map(|k| match self.kind_place(k) {
+                    KindPlace::Lane(i) => Some(i + 1),
+                    _ => None,
+                })
+                .max();
+            if let Some(n) = used {
+                self.set(
+                    EXTRA_LANE_COUNT,
+                    toml::Value::String(n.min(dtx::EXTRA_LANES).to_string()),
+                );
+                changed = true;
+            }
+        }
         changed
     }
 
@@ -1729,6 +2171,28 @@ impl Values {
     /// 低遅延のときのバッファの長さ（ミリ秒。0 は自動）
     pub fn audio_buffer_ms(&self) -> u32 {
         self.number(AUDIO_BUFFER).clamp(0, 20) as u32
+    }
+
+    /// 追加レーンを使い始めたとき、どの種類も使う追加レーンに出していなければ、よく使う種類を出す
+    /// （ON にしたのに何も出ない、にならないように。設定の画面で、すぐ上の音ごとの扱いに見える）
+    fn fill_extra_lanes(&mut self) {
+        let lanes = self.extra_lane_count();
+        if lanes == 0 || !self.kind_places().extra_lanes().is_empty() {
+            return;
+        }
+        for (i, kind) in EXTRA_LANE_STARTERS.into_iter().enumerate() {
+            if self.kind_place(kind) == KindPlace::Auto {
+                continue;
+            }
+            // 2 本ならシンバル（スプラッシュ・チャイナ）を 1 本目、カウベルを 2 本目
+            let lane = if lanes >= 2 && i == 2 { 1 } else { 0 };
+            self.set_kind_place(kind, KindPlace::Lane(lane));
+        }
+    }
+
+    /// 使う追加レーンの数（0〜2。設定の「追加レーン」）
+    pub fn extra_lane_count(&self) -> usize {
+        self.choice(EXTRA_LANE_COUNT)
     }
 
     /// 垂直同期
@@ -1803,6 +2267,16 @@ impl Values {
         [HH_PRIORITY, FT_PRIORITY, CY_PRIORITY].map(|k| self.choice(k) == 1)
     }
 
+    /// 叩く強さで叩いた音の大きさを変える度合い
+    pub fn hit_dynamics(&self) -> crate::touch::Response {
+        crate::touch::Response::ALL[self.choice(HIT_DYNAMICS)]
+    }
+
+    /// 強さが届く機器で、譜面の小さい音量の音符（ゴーストなど）を叩いた強さに任せる
+    pub fn dynamics_by_touch(&self) -> bool {
+        self.choice(CHART_DYNAMICS) == 0
+    }
+
     /// MISS のゲージの減りにかける数
     pub fn damage_factor(&self) -> f64 {
         DAMAGE_FACTORS[self.choice(DAMAGE_LEVEL)]
@@ -1832,15 +2306,52 @@ impl Values {
 
     /// 自動で鳴らす特殊な音の種類（特殊な音で「自動」にしたもの）
     pub fn auto_kinds(&self) -> Vec<SoundKind> {
-        SoundKind::ALL
-            .into_iter()
-            .filter(|&k| self.choice(sound_kind_key(k)) == 1)
-            .collect()
+        self.kind_places().auto_kinds()
     }
 
-    /// 特殊な音の種類 `kind` を自動にするか、叩くかを決める
-    pub fn set_auto_kind(&mut self, kind: SoundKind, auto: bool) {
-        self.set_raw(sound_kind_key(kind), i64::from(auto));
+    /// 特殊な音の種類 `kind` の扱い
+    pub fn kind_place(&self, kind: SoundKind) -> KindPlace {
+        KindPlace::from_index(self.choice(sound_kind_key(kind)))
+    }
+
+    /// 特殊な音の種類 `kind` の扱いを決める（画面からは設定の表の行で変える。[`Values::set_kind_choice`]）
+    pub fn set_kind_place(&mut self, kind: SoundKind, place: KindPlace) {
+        self.set_raw(sound_kind_key(kind), place.index() as i64);
+    }
+
+    /// 叩いたら譜面の音を鳴らす特殊な音の種類（特殊な音を叩いたときの音で「譜面の音」にしたもの）
+    pub fn chart_sound_kinds(&self) -> KindSet {
+        SoundKind::ALL
+            .into_iter()
+            .filter(|&k| self.choice(kind_sound_key(k)) == 1)
+            .fold(KindSet::EMPTY, |s, k| s.union(KindSet::one(k)))
+    }
+
+    /// 特殊な音の種類ごとの扱い（全部の曲の設定）。使わない追加レーンにした種類は、元のレーンで叩く
+    pub fn kind_places(&self) -> KindPlaces {
+        KindPlaces(SoundKind::ALL.map(|k| self.kind_place(k))).within(self.extra_lane_count())
+    }
+
+    /// 特殊な音の種類 `kind` の扱いを、設定の画面の選択肢（[`KindPlace::choices`]。使う追加レーンだけ）の
+    /// `i` 番目にする
+    pub fn set_kind_choice(&mut self, kind: SoundKind, i: usize) {
+        let choices = KindPlace::choices(self.extra_lane_count());
+        if let Some(&p) = choices.get(i) {
+            self.set_kind_place(kind, p);
+        }
+    }
+
+    /// 特殊な音の追加レーン 1 本目・2 本目を差し込む所
+    pub fn extra_lane_places(&self) -> [crate::lane_layout::ExtraPlace; 2] {
+        EXTRA_LANE_PLACES.map(|k| crate::lane_layout::ExtraPlace::from_index(self.choice(k)))
+    }
+
+    /// 特殊な音の追加レーン 1 本目・2 本目のパッドの絵
+    pub fn extra_lane_pads(&self) -> [crate::lane_layout::ExtraPad; 2] {
+        EXTRA_LANE_PADS.map(|k| match self.choice(k) {
+            1 => crate::lane_layout::ExtraPad::Drum,
+            _ => crate::lane_layout::ExtraPad::Cymbal,
+        })
     }
 }
 
@@ -2039,6 +2550,12 @@ mod tests {
         // 2 回目は何もしない
         assert!(!v.upgrade());
 
+        // 前の「曲を始める前に聞く」は読まずに消し、どの曲も聞き直す
+        let mut ask: Values = toml::from_str("ask_sound_kinds = false\n").unwrap();
+        assert!(ask.upgrade());
+        assert!(ask.flag(ASK_SOUND_KINDS));
+        assert!(ask.is_empty());
+
         let mut off: Values = toml::from_str("fullscreen = false\n").unwrap();
         assert!(off.upgrade());
         assert_eq!(off.display_mode(), DisplayMode::Window);
@@ -2049,6 +2566,68 @@ mod tests {
             toml::from_str("fullscreen = true\ndisplay_mode = \"borderless\"\n").unwrap();
         assert!(both.upgrade());
         assert_eq!(both.display_mode(), DisplayMode::Borderless);
+    }
+
+    #[test]
+    fn extra_lanes_are_switched_on_and_off() {
+        use SoundKind::*;
+        let mut v = Values::default();
+        // 既定は使わない。追加レーンにしていた種類も、元のレーンで叩く
+        assert_eq!(v.extra_lane_count(), 0);
+        v.set_kind_place(Splash, KindPlace::Lane(1));
+        assert_eq!(v.kind_places().get(Splash), KindPlace::Play);
+        assert!(v.kind_places().extra_lanes().is_empty());
+        // 1 本にすると、どの種類も使う追加レーンに無い（2 本目のスプラッシュは元のレーン）ので、
+        // よく使う種類を 1 本目に入れる（自動の種類はそのまま）
+        v.set_raw(EXTRA_LANE_COUNT, 1);
+        assert_eq!(
+            [Splash, China, Cowbell, Clap].map(|k| v.kind_places().get(k)),
+            [
+                KindPlace::Lane(0),
+                KindPlace::Lane(0),
+                KindPlace::Lane(0),
+                KindPlace::Auto
+            ]
+        );
+        // 使わないに戻して 2 本にしても、選んだ扱いはそのまま
+        v.set_raw(EXTRA_LANE_COUNT, 0);
+        v.set_raw(EXTRA_LANE_COUNT, 2);
+        assert_eq!(v.kind_places().get(Cowbell), KindPlace::Lane(0));
+        // 何も入れていない設定から 2 本なら、シンバルが 1 本目、カウベルが 2 本目
+        let mut fresh = Values::default();
+        fresh.set_raw(EXTRA_LANE_COUNT, 2);
+        assert_eq!(
+            [Splash, China, Cowbell].map(|k| fresh.kind_places().get(k)),
+            [KindPlace::Lane(0), KindPlace::Lane(0), KindPlace::Lane(1)]
+        );
+        // 設定の画面の選択肢は、使う追加レーンだけ（使わないなら 叩く・自動）
+        let mut off = Values::default();
+        off.set_kind_choice(Splash, 1);
+        assert_eq!(off.kind_place(Splash), KindPlace::Auto);
+        fresh.set_kind_choice(Clap, 2);
+        assert_eq!(fresh.kind_place(Clap), KindPlace::Lane(1));
+    }
+
+    #[test]
+    fn old_extra_lane_kinds_switch_the_lanes_on() {
+        // 0.21 までに音を追加レーンにしていたら、その本数で使う
+        let mut two: Values =
+            toml::from_str("sound_splash = \"lane1\"\nsound_cowbell = \"lane2\"\n").unwrap();
+        assert!(two.upgrade());
+        assert_eq!(two.extra_lane_count(), 2);
+        assert!(!two.upgrade());
+        let mut one: Values = toml::from_str("sound_china = \"lane1\"\n").unwrap();
+        assert!(one.upgrade());
+        assert_eq!(one.extra_lane_count(), 1);
+        // 追加レーンにしていなければ使わない（キーも書かない）
+        let mut none: Values = toml::from_str("sound_clap = \"play\"\n").unwrap();
+        assert!(!none.upgrade());
+        assert_eq!(none.extra_lane_count(), 0);
+        // 新しいキーがあればそのまま
+        let mut set: Values =
+            toml::from_str("extra_lanes = \"off\"\nsound_splash = \"lane1\"\n").unwrap();
+        assert!(!set.upgrade());
+        assert_eq!(set.extra_lane_count(), 0);
     }
 
     #[test]

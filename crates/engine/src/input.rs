@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use dtx::{DrumLane, SoundKind};
+use dtx::{DrumLane, KindSet, SoundKind};
 use i18n::t;
 
 use crate::drum_models::{self, DrumModel, Hh};
@@ -358,32 +358,56 @@ pub struct NoteMapping {
     pub hh_open: bool,
     /// ハイハットの半開きだけに使うノート（HH と HHO のどちらの音符も取れる）
     pub hh_half: bool,
-    /// ドラムのレーンに無い音（スプラッシュなど）のパッドとして割り当てた。そのパッドは、この種類の音符だけを
-    /// どのレーンでも取る（[`Target::Kind`]）
-    pub kind: Option<SoundKind>,
+    /// ドラムのレーンに無い音（スプラッシュなど）のパッドとして割り当てた種類（空ならレーンのパッド）。
+    /// そのパッドは、この組の種類の音符だけをどのレーンでも取る（[`Target::Kinds`]）。
+    /// 追加のパッド 1 枚に、スプラッシュもカウベルもまとめて割り当てられる
+    pub kinds: KindSet,
+    /// 特殊な音の追加レーン（0 が 1 本目）のパッドとして割り当てた（[`Target::Extra`]）。
+    /// 叩くと、その曲でそのレーンに出している種類の音符を取る。`kinds` と一緒に持てる（どちらの音符も取る）
+    pub extra: Option<u8>,
 }
 
 /// 割り当て先: 譜面のレーンか、ドラムのレーンに無い音の種類（スプラッシュに使う追加のシンバルなど）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Target {
     Lane(DrumLane),
-    Kind(SoundKind),
+    /// ドラムのレーンに無い音の種類。1 つか、いくつも（追加のパッド 1 枚で、スプラッシュもカウベルも叩くとき）
+    Kinds(KindSet),
+    /// 特殊な音の追加レーン（0 が 1 本目）。どの種類を取るかは曲ごとに決まる（その曲でそのレーンに出す種類）
+    Extra(u8),
 }
 
+/// 特殊な音の追加レーンの数（[`Target::Extra`]）
+pub const EXTRA_TARGETS: u8 = 2;
+
 impl Target {
-    /// 設定のファイルに書く名前（レーンは `HH`、種類は `splash`）
-    pub fn name(self) -> &'static str {
+    /// 種類 1 つ
+    pub fn kind(kind: SoundKind) -> Self {
+        Self::Kinds(KindSet::one(kind))
+    }
+
+    /// 設定のファイルに書く名前（レーンは `HH`、種類は `splash`、いくつもなら `splash+cowbell`、
+    /// 追加レーンは `extra1`・`extra2`）
+    pub fn name(self) -> String {
         match self {
-            Self::Lane(l) => l.name(),
-            Self::Kind(k) => k.key(),
+            Self::Lane(l) => l.name().to_owned(),
+            Self::Kinds(k) => k.key(),
+            Self::Extra(i) => format!("extra{}", i + 1),
         }
     }
 
     /// [`Target::name`] の逆
     pub fn from_name(name: &str) -> Option<Self> {
+        if let Some(n) = name.strip_prefix("extra") {
+            return n
+                .parse::<u8>()
+                .ok()
+                .filter(|n| (1..=EXTRA_TARGETS).contains(n))
+                .map(|n| Self::Extra(n - 1));
+        }
         DrumLane::from_name(name)
             .map(Self::Lane)
-            .or_else(|| SoundKind::from_key(name).map(Self::Kind))
+            .or_else(|| KindSet::from_key(name).map(Self::Kinds))
     }
 }
 
@@ -425,7 +449,8 @@ impl MidiProfile {
                     articulation: z.articulation,
                     hh_open: z.hh != Hh::Closed,
                     hh_half: z.hh == Hh::Half,
-                    kind: None,
+                    kinds: KindSet::EMPTY,
+                    extra: None,
                 },
             );
         }
@@ -484,7 +509,8 @@ impl MidiProfile {
                     articulation,
                     hh_open,
                     hh_half: false,
-                    kind: None,
+                    kinds: KindSet::EMPTY,
+                    extra: None,
                 },
             );
         }
@@ -500,7 +526,7 @@ impl MidiProfile {
     pub fn apply_lanes(&mut self, notes: &[(u8, DrumLane)]) {
         use Articulation::*;
         for &(note, lane) in notes {
-            if let Some(m) = self.notes.get(&note).filter(|m| m.kind.is_none()) {
+            if let Some(m) = self.notes.get(&note).filter(|m| m.kinds.is_empty()) {
                 let same = match m.pad {
                     Pad::HiHat => matches!(lane, DrumLane::HH | DrumLane::HHO),
                     pad => pad_lane(pad) == Some(lane),
@@ -530,7 +556,8 @@ impl MidiProfile {
                     articulation,
                     hh_open,
                     hh_half: false,
-                    kind: None,
+                    kinds: KindSet::EMPTY,
+                    extra: None,
                 },
             );
         }
@@ -543,32 +570,63 @@ impl MidiProfile {
         for &(note, target) in overrides {
             match target {
                 Some(Target::Lane(lane)) => self.apply_lanes(&[(note, lane)]),
-                Some(Target::Kind(kind)) => self.apply_kind(note, kind),
+                Some(Target::Kinds(kinds)) => self.apply_kinds(note, kinds),
+                Some(Target::Extra(i)) => self.apply_extra(note, i),
                 None => self.unassign([note]),
             }
         }
     }
 
     /// ノートを、ドラムのレーンに無い音の種類のパッドにする（スプラッシュに使う追加のシンバルなど）。
-    /// 前の割り当ては消す。叩くと、その種類の音符だけをどのレーンでも取る
-    pub fn apply_kind(&mut self, note: u8, kind: SoundKind) {
-        self.notes.insert(
-            note,
-            NoteMapping {
-                pad: Pad::Aux,
-                articulation: Articulation::Head,
-                hh_open: false,
-                hh_half: false,
-                kind: Some(kind),
-            },
-        );
+    /// レーンの割り当てとほかの種類は消す。追加レーンの割り当て（[`MidiProfile::apply_extra`]）は残す。
+    /// 叩くと、`kinds` の種類の音符だけをどのレーンでも取る。`kinds` が空なら種類の割り当てを外す
+    pub fn apply_kinds(&mut self, note: u8, kinds: KindSet) {
+        let extra = self.notes.get(&note).and_then(|m| m.extra);
+        if kinds.is_empty() && extra.is_none() {
+            self.unassign([note]);
+            return;
+        }
+        self.notes.insert(note, Self::special(kinds, extra));
+    }
+
+    /// ノートを、特殊な音の追加レーン `lane`（0 が 1 本目）のパッドにする。レーンの割り当ては消す。
+    /// 特殊な音の種類の割り当て（[`MidiProfile::apply_kinds`]）は残す（1 枚のパッドで、種類も追加レーンも取る）
+    pub fn apply_extra(&mut self, note: u8, lane: u8) {
+        let kinds = self.note_kinds(note);
+        self.notes.insert(note, Self::special(kinds, Some(lane)));
+    }
+
+    /// 特殊な音（種類・追加レーン）のパッドの割り当て
+    fn special(kinds: KindSet, extra: Option<u8>) -> NoteMapping {
+        NoteMapping {
+            pad: Pad::Aux,
+            articulation: Articulation::Head,
+            hh_open: false,
+            hh_half: false,
+            kinds,
+            extra,
+        }
+    }
+
+    /// ノートを割り当てた追加レーン（0 が 1 本目。追加レーンのパッドでなければ `None`）
+    pub fn note_extra(&self, note: u8) -> Option<u8> {
+        self.notes.get(&note).and_then(|m| m.extra)
+    }
+
+    /// 追加レーン `lane` のパッドにしたノート番号（設定の画面に出す）
+    pub fn extra_notes(&self, lane: u8) -> Vec<u8> {
+        self.notes
+            .iter()
+            .filter(|(_, m)| m.extra == Some(lane))
+            .map(|(&n, _)| n)
+            .collect()
     }
 
     /// 種類ごとのノート番号（設定の画面に出す）
     pub fn kind_notes(&self) -> BTreeMap<SoundKind, Vec<u8>> {
         let mut out: BTreeMap<SoundKind, Vec<u8>> = BTreeMap::new();
         for (&note, m) in &self.notes {
-            if let Some(k) = m.kind {
+            for k in m.kinds.iter() {
                 out.entry(k).or_default().push(note);
             }
         }
@@ -582,18 +640,28 @@ impl MidiProfile {
         }
     }
 
-    /// ノートの割り当て先（レーンか、スプラッシュなどの特殊な音）。割り当てが無ければ `None`
+    /// ノートの割り当て先（レーンか、スプラッシュなどの特殊な音）。割り当てが無ければ `None`。
+    /// 特殊な音の種類と追加レーンの両方を割り当てたノートは種類（追加レーンは [`MidiProfile::note_extra`]）
     pub fn note_target(&self, note: u8) -> Option<Target> {
-        match self.notes.get(&note)?.kind {
-            Some(kind) => Some(Target::Kind(kind)),
+        let kinds = self.note_kinds(note);
+        if !kinds.is_empty() {
+            return Some(Target::Kinds(kinds));
+        }
+        match self.notes.get(&note).and_then(|m| m.extra) {
+            Some(i) => Some(Target::Extra(i)),
             None => self.note_lane(note).map(Target::Lane),
         }
+    }
+
+    /// ノートを割り当てた特殊な音の種類（レーンのパッドか、割り当てが無ければ空）
+    pub fn note_kinds(&self, note: u8) -> KindSet {
+        self.notes.get(&note).map_or(KindSet::EMPTY, |m| m.kinds)
     }
 
     /// ノートのレーン（割り当てが無いか、レーンの無いパッドなら `None`）。ハイハットはノートの開閉で決める
     pub fn note_lane(&self, note: u8) -> Option<DrumLane> {
         let m = self.notes.get(&note)?;
-        if m.kind.is_some() {
+        if !m.kinds.is_empty() || m.extra.is_some() {
             return None;
         }
         match m.pad {
@@ -640,8 +708,10 @@ pub enum InputEvent {
         host_us: i64,
         /// 譜面のレーン（割り当てが無いパッドと、種類のパッドは `None`。記録には残せる）
         lane: Option<DrumLane>,
-        /// ドラムのレーンに無い音の種類のパッド（[`Target::Kind`]）なら、その種類
-        kind: Option<SoundKind>,
+        /// ドラムのレーンに無い音の種類のパッド（[`Target::Kinds`]）なら、その種類（ほかは空）
+        kinds: KindSet,
+        /// 特殊な音の追加レーンのパッド（[`Target::Extra`]）なら、そのレーン（0 が 1 本目）
+        extra: Option<u8>,
         pad: Pad,
         articulation: Articulation,
         velocity: u8,
@@ -651,8 +721,18 @@ pub enum InputEvent {
         /// 音源は開いたか閉じたかを決めて送るが、どちらのつもりかはわからないので、判定は HH と HHO の両方で取れる
         half_open: bool,
     },
-    /// シンバルを握って止めた
-    Choke { host_us: i64, pad: Pad },
+    /// シンバルを握って止めた（チョーク）。握り始めたときだけ（面とふちの 2 つのノートから届いても、
+    /// 離すまで 1 回）
+    Choke {
+        host_us: i64,
+        pad: Pad,
+        /// 握ったパッドのレーン（種類と追加レーンのパッドは `None`）
+        lane: Option<DrumLane>,
+        /// ドラムのレーンに無い音の種類のパッド（[`Target::Kinds`]）なら、その種類（ほかは空）
+        kinds: KindSet,
+        /// 特殊な音の追加レーンのパッド（[`Target::Extra`]）なら、そのレーン（0 が 1 本目）
+        extra: Option<u8>,
+    },
     /// ハイハットのペダルが動いた
     HiHatPedal { host_us: i64, value: u8 },
 }
@@ -710,6 +790,8 @@ pub struct Normalizer {
     /// この機器から届いたペダルの値の、いちばん小さい値（開いた所）と大きい値（閉じた所）
     pedal_range: Option<(u8, u8)>,
     last_hit_us: BTreeMap<Pad, i64>,
+    /// いま握っているシンバル（パッドと、種類・追加レーンのパッドならその割り当て）
+    gripped: Vec<(Pad, KindSet, Option<u8>)>,
 }
 
 impl Normalizer {
@@ -719,6 +801,7 @@ impl Normalizer {
             hh_pedal: None,
             pedal_range: None,
             last_hit_us: BTreeMap::new(),
+            gripped: Vec::new(),
         }
     }
 
@@ -761,11 +844,30 @@ impl Normalizer {
                 if !self.profile.choke_by_aftertouch {
                     return None;
                 }
-                let m = self.profile.notes.get(&note)?;
-                let is_cymbal = matches!(m.pad, Pad::Crash1 | Pad::Crash2 | Pad::Ride | Pad::HiHat);
-                (is_cymbal && pressure > 0).then_some(InputEvent::Choke {
+                let m = *self.profile.notes.get(&note)?;
+                // シンバルのパッドと、特殊な音（スプラッシュなど）のパッド
+                let special = !m.kinds.is_empty() || m.extra.is_some();
+                if !special && !matches!(m.pad, Pad::Crash1 | Pad::Crash2 | Pad::Ride | Pad::HiHat)
+                {
+                    return None;
+                }
+                // 握ると 127（デジタルのパッドは握り方で 1〜127）、離すと 0。面とふちのノートの両方に届くので、
+                // 0 から上がったときだけ握ったとする
+                let key = (m.pad, m.kinds, m.extra);
+                if pressure == 0 {
+                    self.gripped.retain(|k| *k != key);
+                    return None;
+                }
+                if self.gripped.contains(&key) {
+                    return None;
+                }
+                self.gripped.push(key);
+                Some(InputEvent::Choke {
                     host_us,
                     pad: m.pad,
+                    lane: if special { None } else { self.lane_for(m) },
+                    kinds: m.kinds,
+                    extra: m.extra,
                 })
             }
             MidiMessage::NoteOn { note, velocity, .. } => {
@@ -784,12 +886,13 @@ impl Normalizer {
                 self.last_hit_us.insert(m.pad, host_us);
                 Some(InputEvent::Hit {
                     host_us,
-                    lane: if m.kind.is_some() {
-                        None
-                    } else {
+                    lane: if m.kinds.is_empty() && m.extra.is_none() {
                         self.lane_for(m)
+                    } else {
+                        None
                     },
-                    kind: m.kind,
+                    kinds: m.kinds,
+                    extra: m.extra,
                     pad: m.pad,
                     articulation: m.articulation,
                     velocity,
@@ -1061,15 +1164,26 @@ mod tests {
             note,
             pressure,
         };
-        assert_eq!(
-            n.feed(at(49, 127), 5),
+        let grip = |host_us| {
             Some(InputEvent::Choke {
-                host_us: 5,
-                pad: Pad::Crash1
+                host_us,
+                pad: Pad::Crash1,
+                lane: Some(DrumLane::LC),
+                kinds: KindSet::EMPTY,
+                extra: None,
             })
-        );
+        };
+        assert_eq!(n.feed(at(49, 127), 5), grip(5));
+        // 同じシンバルのふち（55）にも届くが、離すまでは 1 回
+        assert_eq!(n.feed(at(55, 127), 5), None);
         assert_eq!(n.feed(at(49, 0), 6), None);
+        assert_eq!(n.feed(at(55, 0), 6), None);
         assert_eq!(n.feed(at(38, 127), 7), None);
+        // 離したあとは、また握れる。デジタルのパッドは握り方で 1〜127 の間を送り続ける
+        assert_eq!(n.feed(at(55, 40), 8), grip(8));
+        assert_eq!(n.feed(at(55, 90), 9), None);
+        assert_eq!(n.feed(at(55, 0), 10), None);
+        assert_eq!(n.feed(at(49, 127), 11), grip(11));
     }
 
     #[test]
@@ -1208,7 +1322,8 @@ mod tests {
                 articulation: Articulation::Bow,
                 hh_open: true,
                 hh_half: true,
-                kind: None,
+                kinds: KindSet::EMPTY,
+                extra: None,
             },
         );
         let mut n = Normalizer::new(p);
@@ -1261,8 +1376,8 @@ mod tests {
         // Roland の AUX（27）をスプラッシュに、クラッシュ 2 のエッジ（52）をチャイナに
         let mut p = MidiProfile::roland_vdrums();
         p.apply_overrides(&[
-            (27, Some(Target::Kind(SoundKind::Splash))),
-            (52, Some(Target::Kind(SoundKind::China))),
+            (27, Some(Target::kind(SoundKind::Splash))),
+            (52, Some(Target::kind(SoundKind::China))),
         ]);
         assert_eq!(p.note_lane(27), None);
         assert_eq!(p.note_lane(52), None);
@@ -1272,20 +1387,100 @@ mod tests {
         );
         assert!(!p.lane_notes()[&DrumLane::CY].contains(&52));
         let mut n = Normalizer::new(p.clone());
-        let Some(InputEvent::Hit { lane, kind, .. }) = n.feed(on(27, 100), 0) else {
+        let Some(InputEvent::Hit { lane, kinds, .. }) = n.feed(on(27, 100), 0) else {
             panic!()
         };
-        assert_eq!((lane, kind), (None, Some(SoundKind::Splash)));
+        assert_eq!((lane, kinds), (None, KindSet::one(SoundKind::Splash)));
         // レーンに戻せる（前のバージョンと同じ割り当てでも、種類のパッドのままにしない）
         p.apply_overrides(&[(52, Some(Target::Lane(DrumLane::CY)))]);
         assert_eq!(p.note_lane(52), Some(DrumLane::CY));
         assert!(!p.kind_notes().contains_key(&SoundKind::China));
         assert_eq!(
             Target::from_name("splash"),
-            Some(Target::Kind(SoundKind::Splash))
+            Some(Target::kind(SoundKind::Splash))
         );
         assert_eq!(Target::from_name("CY"), Some(Target::Lane(DrumLane::CY)));
-        assert_eq!(Target::Kind(SoundKind::China).name(), "china");
+        assert_eq!(Target::kind(SoundKind::China).name(), "china");
+    }
+
+    #[test]
+    fn one_pad_can_take_several_kinds() {
+        // 追加のシンバル 1 枚（55）で、スプラッシュもカウベルも叩く
+        use SoundKind::*;
+        let both: KindSet = [Splash, Cowbell].into_iter().collect();
+        let mut p = MidiProfile::general_midi();
+        p.apply_overrides(&[(55, Target::from_name("splash+cowbell"))]);
+        assert_eq!(p.note_kinds(55), both);
+        assert_eq!(p.note_target(55), Some(Target::Kinds(both)));
+        assert_eq!(p.note_lane(55), None);
+        assert_eq!(
+            p.kind_notes(),
+            BTreeMap::from([(Splash, vec![55]), (Cowbell, vec![55])])
+        );
+        assert_eq!(Target::Kinds(both).name(), "splash+cowbell");
+        // 追加レーンのパッド
+        assert_eq!(Target::Extra(1).name(), "extra2");
+        assert_eq!(Target::from_name("extra1"), Some(Target::Extra(0)));
+        assert_eq!(Target::from_name("extra3"), None);
+        p.apply_overrides(&[(56, Target::from_name("extra2"))]);
+        assert_eq!(p.note_target(56), Some(Target::Extra(1)));
+        assert_eq!(p.note_lane(56), None);
+        assert_eq!(p.extra_notes(1), vec![56]);
+        let mut n = Normalizer::new(p.clone());
+        let Some(InputEvent::Hit { lane, extra, .. }) = n.feed(on(56, 100), 0) else {
+            panic!()
+        };
+        assert_eq!((lane, extra), (None, Some(1)));
+        let Some(InputEvent::Hit { lane, kinds, .. }) =
+            Normalizer::new(p.clone()).feed(on(55, 90), 0)
+        else {
+            panic!()
+        };
+        assert_eq!((lane, kinds), (None, both));
+        // あとの割り当てが前の組を置き換える（足すのは設定の画面で組を作ってから）
+        p.apply_overrides(&[(55, Some(Target::kind(China)))]);
+        assert_eq!(p.note_kinds(55), KindSet::one(China));
+        p.apply_kinds(55, KindSet::EMPTY);
+        assert_eq!(p.note_target(55), None);
+    }
+
+    #[test]
+    fn one_pad_can_take_kinds_and_an_extra_lane() {
+        // 特殊な音と追加レーンは排他でない（1 枚の追加シンバルで両方）
+        use SoundKind::*;
+        let both: KindSet = [Splash, China].into_iter().collect();
+        let mut p = MidiProfile::general_midi();
+        p.apply_overrides(&[
+            (55, Target::from_name("splash+china")),
+            (55, Target::from_name("extra1")),
+        ]);
+        assert_eq!(p.note_kinds(55), both);
+        assert_eq!(p.note_extra(55), Some(0));
+        assert_eq!(p.extra_notes(0), vec![55]);
+        assert_eq!(p.note_lane(55), None);
+        // 逆の順でも同じ
+        let mut q = MidiProfile::general_midi();
+        q.apply_overrides(&[
+            (55, Target::from_name("extra1")),
+            (55, Target::from_name("splash+china")),
+        ]);
+        assert_eq!((q.note_kinds(55), q.note_extra(55)), (both, Some(0)));
+        // 叩くと種類と追加レーンの両方が届く
+        let Some(InputEvent::Hit {
+            lane, kinds, extra, ..
+        }) = Normalizer::new(p.clone()).feed(on(55, 100), 0)
+        else {
+            panic!()
+        };
+        assert_eq!((lane, kinds, extra), (None, both, Some(0)));
+        // 種類だけ外しても追加レーンは残る
+        p.apply_kinds(55, KindSet::EMPTY);
+        assert_eq!(p.note_target(55), Some(Target::Extra(0)));
+        // レーンに割り当てると両方外れる
+        p.apply_kinds(55, both);
+        p.apply_overrides(&[(55, Some(Target::Lane(DrumLane::CY)))]);
+        assert_eq!(p.note_lane(55), Some(DrumLane::CY));
+        assert_eq!((p.note_kinds(55), p.note_extra(55)), (KindSet::EMPTY, None));
     }
 
     #[test]

@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use dtx::{DrumLane, DrumNote, NotePos, SoundKind};
+use dtx::{DrumLane, DrumNote, ExtraLanes, KindSet, NotePos, SoundKind};
 use engine::input::Articulation;
 use engine::judge::{
     BdGroup, CyGroup, FtGroup, HhGroup, Hit, HitWindows, Judge, Judgement, LaneGroups, Tally,
@@ -24,8 +24,8 @@ pub struct Take {
     pub ms: f64,
     pub lane: DrumLane,
     /// ドラムのレーンに無い音（スプラッシュなど）のパッドで叩いた。その種類の音符だけを取る。
-    /// リプレイの打撃は None（記録の音符のレーンで叩く。レーンのパッドでも種類の音符は取れる）
-    pub kind: Option<SoundKind>,
+    /// リプレイの打撃は空（記録の音符のレーンで叩く。レーンのパッドでも種類の音符は取れる）
+    pub kinds: KindSet,
     pub velocity: u8,
     pub articulation: Option<Articulation>,
     pub hh_pedal: Option<u8>,
@@ -44,6 +44,8 @@ pub struct RecordedRules {
     pub auto: Vec<DrumLane>,
     /// 自動で鳴らした特殊な音の種類（クラップなど。この仕組みより前の記録には無く、どれも叩く音符だった）
     pub auto_kinds: Vec<SoundKind>,
+    /// 特殊な音の追加レーンに出した種類（この仕組みより前の記録と、使っていないプレイには無い）
+    pub extra_lanes: ExtraLanes,
     /// この曲の補正（ミリ秒）
     pub song_offset_ms: f64,
     /// 早すぎた GOOD と POOR を取り直す判定で遊んだ（0.15.2 から。前の版の記録には無い）
@@ -105,6 +107,16 @@ impl RecordedRules {
                 .collect(),
             _ => Vec::new(),
         };
+        let extra_lanes = match get("extra_lanes") {
+            Some(Json::Arr(a)) if a.len() == dtx::EXTRA_LANES => {
+                let value = |i: usize| match &a[i] {
+                    Json::Str(s) => Some(s.as_str()),
+                    _ => None,
+                };
+                ExtraLanes::from_values([value(0), value(1)]).unwrap_or_default()
+            }
+            _ => ExtraLanes::NONE,
+        };
         Self {
             windows: windows("windows_ms"),
             pedal_windows: windows("pedal_windows_ms"),
@@ -116,6 +128,7 @@ impl RecordedRules {
             gauge,
             auto,
             auto_kinds,
+            extra_lanes,
             song_offset_ms: get("song_offset_ms").and_then(Json::num).unwrap_or(0.0),
             retake: matches!(get("retake"), Some(Json::Bool(true))),
         }
@@ -133,6 +146,11 @@ impl RecordedRules {
         rules.gauge = self.gauge.unwrap_or_default();
         rules.auto = self.auto.clone();
         rules.auto_kinds = self.auto_kinds.clone();
+        // 追加レーンは遊んだときの並び（譜面の追加レーンも、遊んだときに使っていればここに入っている）
+        rules.extra_lanes = self.extra_lanes;
+        rules.chart_extra_lanes = false;
+        // 遊んだときの追加レーンのまま（今の設定で使っていなくても出す）
+        rules.extra_lane_count = dtx::EXTRA_LANES;
         rules.retake = self.retake;
         rules.metronome = false;
     }
@@ -208,7 +226,7 @@ pub fn takes(notes: &[DrumNote], hits: &[NoteHit], strays: &[StrayHit]) -> (Vec<
         out.push(Take {
             ms: notes[i].ms + offset,
             lane: h.lane,
-            kind: None,
+            kinds: KindSet::EMPTY,
             velocity: h.velocity.unwrap_or(100),
             articulation: h.articulation,
             hh_pedal: h.hh_pedal,
@@ -218,7 +236,7 @@ pub fn takes(notes: &[DrumNote], hits: &[NoteHit], strays: &[StrayHit]) -> (Vec<
     out.extend(strays.iter().map(|s| Take {
         ms: s.at_ms,
         lane: s.lane,
-        kind: None,
+        kinds: KindSet::EMPTY,
         velocity: s.velocity,
         articulation: s.articulation,
         hh_pedal: s.hh_pedal,
@@ -318,6 +336,8 @@ pub struct Feed {
     pub matched: Vec<Option<usize>>,
     /// 打撃ごとの、鳴らす音とその音のレーン（鳴らす音が無ければ None）
     pub sounds: Vec<Option<(u16, DrumLane)>>,
+    /// 打撃ごとの、叩いた音にかける倍率（強さで音量を変えないときと、強さの無い記録は None。[`crate::touch::replay_levels`]）
+    pub levels: Vec<Option<f32>>,
     /// 次に判定にかける打撃と、次に出力へ渡す音
     pub next_hit: usize,
     pub next_sound: usize,

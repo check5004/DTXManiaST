@@ -2,7 +2,7 @@
 //! 決めたフレームに鳴らす。出力のコールバックごとに「このバッファが鳴るホスト時刻」を時計に渡す。
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
@@ -16,6 +16,7 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
+use crate::drum_mix::{self, Part};
 use crate::output::Device;
 use crate::xa;
 
@@ -342,6 +343,23 @@ fn bus_gains() -> [f32; 4] {
     std::array::from_fn(|i| f32::from(BUS_VOLUME[i].load(Ordering::Relaxed)) / 100.0)
 }
 
+/// パートごとの音量の倍率（f32 のビット、[`Part::index`] の並び）。譜面の音にだけかける（ドラムのミキサーと、
+/// パートの大きさをそろえる仕組み）
+static PART_GAIN: [AtomicU32; drum_mix::PARTS] =
+    [const { AtomicU32::new(0x3f80_0000) }; drum_mix::PARTS];
+
+/// パートごとの音量の倍率を変える。鳴っている音にもすぐ効く
+pub fn set_part_gains(gains: &drum_mix::Gains) {
+    for (a, g) in PART_GAIN.iter().zip(gains) {
+        a.store(g.max(0.0).to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// パートごとの音量の倍率
+fn part_gains() -> drum_mix::Gains {
+    std::array::from_fn(|i| f32::from_bits(PART_GAIN[i].load(Ordering::Relaxed)))
+}
+
 /// バッファの `j` フレーム目（全部で `n`）の音量。`from` から `to` へ直線で移し、最後のフレームで `to` になる
 fn ramp((from, to): (f32, f32), j: u64, n: u64) -> f32 {
     if from == to {
@@ -400,6 +418,8 @@ enum Command {
         pan: f32,
         tag: u8,
         bus: Bus,
+        /// パートの音量をかける（譜面の音）
+        part: Option<Part>,
         /// 同じ音の重なりを [`MAX_OVERLAP`] までにする（譜面の音）
         limit: bool,
         /// 叩いた時刻。あれば、鳴らし始めた時刻を入れて知らせ返す（FPS と遅延の表示）
@@ -447,6 +467,8 @@ struct Voice {
     tag: u8,
     /// 音量をかける系統
     bus: Bus,
+    /// 音量をかけるパート（譜面の音だけ）
+    part: Option<Part>,
     /// 同じ音の重なりの数え方
     overlap: Overlap,
 }
@@ -465,6 +487,7 @@ impl Voice {
             fade_out: false,
             tag: 0,
             bus,
+            part: None,
             overlap: Overlap::Free,
         }
     }
@@ -544,12 +567,14 @@ impl Mixer {
                 pan,
                 tag,
                 bus,
+                part,
                 limit,
                 ..
             } => {
                 let mut v = Voice::whole(sound, now, gain, bus);
                 v.pan = pan;
                 v.tag = tag;
+                v.part = part;
                 if limit {
                     v.overlap = Overlap::Pending;
                 }
@@ -686,6 +711,8 @@ pub(crate) struct Lane {
     frames_done: u64,
     /// 直前のバッファの終わりの系統ごとの音量
     buses: [f32; 4],
+    /// 直前のバッファの終わりのパートごとの音量の倍率（譜面の音）
+    parts: drum_mix::Gains,
     fade: u64,
 }
 
@@ -750,17 +777,22 @@ impl Lane {
         scratch.resize(data.len(), 0.0);
         self.mixer.prepare(self.frames_done, n);
         let to_buses = bus_gains();
+        let to_parts = part_gains();
         for v in &self.mixer.voices {
             let b = v.bus.index();
+            let (from, to) = v
+                .part
+                .map_or((1.0, 1.0), |p| (self.parts[p.index()], to_parts[p.index()]));
             v.mix(
                 scratch,
                 channels,
                 (self.frames_done, n),
                 self.fade,
-                (self.buses[b], to_buses[b]),
+                (self.buses[b] * from, to_buses[b] * to),
             );
         }
         self.buses = to_buses;
+        self.parts = to_parts;
         let end = self.frames_done + n;
         self.mixer.voices.retain(|v| v.end() > end);
         if pause != self.was_paused {
@@ -821,6 +853,7 @@ impl AudioOut {
             mixer: Mixer::new(fade),
             frames_done: 0,
             buses: bus_gains(),
+            parts: part_gains(),
             fade,
         })?;
         Ok(Self {
@@ -898,9 +931,39 @@ impl AudioOut {
     /// 曲の時刻 `song_ms` に鳴らし、止めるときの目印 `tag`（ビットの組。0 は止めない）を付ける。
     /// `stop` で、まだ鳴り始めていなければ取りやめ、鳴っていれば止める（メトロノーム）
     pub fn play_at_tagged(&mut self, sound: &Sound, song_ms: f64, gain: f32, tag: u8, bus: Bus) {
+        self.play_at_with(sound, song_ms, gain, (tag, bus, None), false);
+    }
+
+    /// [`AudioOut::play_at_tagged`] と同じで、頭に短いフェードをかける（曲の途中を切り出した音を鳴らし始めるとき）
+    pub fn play_at_fading_in(&mut self, sound: &Sound, song_ms: f64, gain: f32, tag: u8, bus: Bus) {
+        self.play_at_with(sound, song_ms, gain, (tag, bus, None), true);
+    }
+
+    /// 曲の時刻 `song_ms` に、止めるときの目印 `tag` を付け、系統 `bus` とパート `part` の音量で鳴らす。
+    /// `fade_in` なら頭に短いフェードをかける（ドラムのミキサーの試聴の BGM）
+    pub fn play_at_part(
+        &mut self,
+        sound: &Sound,
+        song_ms: f64,
+        (tag, bus, part): (u8, Bus, Part),
+        fade_in: bool,
+    ) {
+        self.play_at_with(sound, song_ms, 1.0, (tag, bus, Some(part)), fade_in);
+    }
+
+    fn play_at_with(
+        &mut self,
+        sound: &Sound,
+        song_ms: f64,
+        gain: f32,
+        (tag, bus, part): (u8, Bus, Option<Part>),
+        fade_in: bool,
+    ) {
         let frame = self.frame_at(song_ms).max(0.0) as u64;
         let mut v = Voice::whole(sound.clone(), frame, gain, bus);
         v.tag = tag;
+        v.part = part;
+        v.fade_in = fade_in;
         let _ = self.tx.push(Command::At(v));
     }
 
@@ -934,6 +997,7 @@ impl AudioOut {
             fade_out: p.cut_end,
             tag: 0,
             bus,
+            part: None,
             overlap: Overlap::Free,
         }));
     }
@@ -947,20 +1011,21 @@ impl AudioOut {
     /// 譜面の音を曲の時刻 `song_ms` に、音量 `gain` と左右 `pan` で、系統 `bus` に鳴らす。
     /// `len_ms` があれば、そこで短いフェードで切る（次の音で前の音を止めるチャンネル）。
     /// `tag`（0 は付けない）を付けると、[`stop`](Self::stop) と [`stop_at`](Self::stop_at) で止められる。
-    /// 同じ音の重なりは [`MAX_OVERLAP`] まで
+    /// パート `part` の音量もかける。同じ音の重なりは [`MAX_OVERLAP`] まで
     pub fn play_chip(
         &mut self,
         sound: &Sound,
         song_ms: f64,
         len_ms: Option<f64>,
         (gain, pan): (f32, f32),
-        (bus, tag): (Bus, u8),
+        (bus, tag, part): (Bus, u8, Part),
     ) {
         let frame = self.frame_at(song_ms);
         let rate = f64::from(self.rate);
         let mut v = Voice::whole(sound.clone(), frame.max(0.0) as u64, gain, bus);
         v.pan = pan;
         v.tag = tag;
+        v.part = Some(part);
         v.overlap = Overlap::Pending;
         // 出力を始める前の部分は飛ばす
         if frame < 0.0 {
@@ -986,14 +1051,14 @@ impl AudioOut {
         self.play_tagged(sound, gain, 0, bus);
     }
 
-    /// 叩いた音をすぐ鳴らす。左右 `pan` と、止めるときの目印 `tag`（ビットの組。0 は止めない）を付ける。
-    /// 同じ音の重なりは [`MAX_OVERLAP`] まで。鳴らし始めた時刻を `timing` に入れて、
+    /// 叩いた音をすぐ鳴らす。左右 `pan` と、止めるときの目印 `tag`（ビットの組。0 は止めない）を付け、
+    /// パート `part` の音量もかける。同じ音の重なりは [`MAX_OVERLAP`] まで。鳴らし始めた時刻を `timing` に入れて、
     /// [`AudioOut::take_timings`] で知らせ返す
     pub fn play_hit(
         &mut self,
         sound: &Sound,
         (gain, pan): (f32, f32),
-        tag: u8,
+        (tag, part): (u8, Part),
         timing: Option<HitTiming>,
     ) {
         let _ = self.tx.push(Command::Now {
@@ -1002,6 +1067,7 @@ impl AudioOut {
             pan,
             tag,
             bus: Bus::Hits,
+            part: Some(part),
             limit: true,
             timing,
         });
@@ -1015,6 +1081,7 @@ impl AudioOut {
             pan: 0.0,
             tag,
             bus,
+            part: None,
             limit: false,
             timing: None,
         });
@@ -1107,6 +1174,7 @@ mod tests {
             fade_out: false,
             tag: 0,
             bus: Bus::Song,
+            part: None,
             overlap: Overlap::Free,
         };
         let mut out = vec![0.0; 6 * 2];
@@ -1173,6 +1241,7 @@ mod tests {
                 pan: 0.0,
                 tag: 1,
                 bus: Bus::Hits,
+                part: None,
                 limit: false,
                 timing: None,
             },

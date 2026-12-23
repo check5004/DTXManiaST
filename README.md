@@ -106,7 +106,7 @@ Plug in your kit by USB-MIDI before starting and it's found automatically. The s
 
 - **Settings for each kit.** Every MIDI device keeps its own settings: on or off, model, channel, minimum velocity, double trigger filter and pad mapping. A kit and a pad controller can stay plugged in together.
 - **Models from Roland, YAMAHA, Alesis, EFNOTE, Millenium, Simmons and GEWA**, mapped from the makers' official documents ([supported models](docs/drum-models.md)). Models not yet tried on a real kit are marked BETA.
-- **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match. If you own a BETA model, sharing the result in an [issue](https://github.com/check5004/DTXManiaST/issues) helps take the mark off.
+- **Check by Hitting** walks you through each pad, rim, edge and hi-hat position and shows whether the notes match. If you own a BETA model, **Send the Result** opens a short form with the result filled in (no sign-in needed). It helps take the mark off.
 - **Assign by Hitting.** The game names each lane in turn and you hit the pad for it.
 - **A drum kit for each song on Roland V71, V51 and V31.** Choose a kit in Quick Settings and the module switches to it while the song loads, then goes back when you return to song select. Choosing a kit plays a short beat on the module so you can hear it.
 - **Left bass drum** for twin pedals, with four ways to show it, and a **mixer** for the whole game, the music, your hit sounds, the metronome and sound effects.
@@ -120,7 +120,7 @@ Plug in your kit by USB-MIDI before starting and it's found automatically. The s
 - **Stray hits.** If a hit lands far too early, like the soft hi-hat some modules send when you press the pedal, a hit closer to the note can still take it.
 - **Velocity.** Accent drills show whether your accents stood out, compared with your own normal strokes.
 
-<p align="center"><img src="docs/readme/shots/special-sounds.jpg" width="720" alt="Loading screen of a song with special sounds: a panel lists Splash (8 in LC, Play), Cowbell (12 in RD, Play) and Clap (6 in SD, Auto), a Don't Ask Next Time switch and a Start with These Settings button."><br><sub>Before a song with splash, cowbell or clap sounds, choose which ones you play.</sub></p>
+<p align="center"><img src="docs/readme/shots/special-sounds.jpg" width="720" alt="Loading screen of a song with special sounds: a panel lists Splash (8 in LC, Play), Cowbell (12 in RD, Play) and Clap (6 in SD, Auto), a Don't Ask Again for This Song switch and a Start with These Settings button."><br><sub>Before a song with splash, cowbell or clap sounds, choose which ones you play.</sub></p>
 
 ### Run it from your kit
 
@@ -210,9 +210,9 @@ Every note you play is recorded, so the game knows where you slip. Press <kbd>P<
 
 ## Make your own charts
 
-<p align="center"><a href="https://check5004.github.io/dtx-mania-web-editor/"><img src="docs/readme/shots/editor.png" width="800" alt="DTX Web Editor: a 10-lane chart in the middle, the drum hits and spectrum of the original song beside it, and a track for each instrument below."></a><br><sub>DTX Web Editor, looping the chorus of the demo song “Neon Skyline”.</sub></p>
+<p align="center"><a href="https://dtxeditor.tates.app/"><img src="docs/readme/shots/editor.png" width="800" alt="DTX Web Editor: a 10-lane chart in the middle, the drum hits and spectrum of the original song beside it, and a track for each instrument below."></a><br><sub>DTX Web Editor, looping the chorus of the demo song “Neon Skyline”.</sub></p>
 
-[**DTX Web Editor**](https://check5004.github.io/dtx-mania-web-editor/) is a free drum chart editor by the same author. It runs in your browser with nothing to install, on a PC, iPad or iPhone, and saves song folders you can play in DTXManiaST and DTXMania.
+[**DTX Web Editor**](https://dtxeditor.tates.app/) is a free drum chart editor by the same author. It runs in your browser with nothing to install, on a PC, iPad or iPhone, and saves song folders you can play in DTXManiaST and DTXMania.
 
 - **Transcribe by ear.** Loop and slow down the song, listen to just the low, mid or high band, and see the drum hits a transcription AI finds in the original lined up beside the chart. It all runs in your browser.
 - **Write faster.** Tab completion suggests the next bars from what you've already written.
@@ -231,6 +231,7 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
 
 - **Your songs.** Add your song folder in Config, or drop it onto the window. Drop a downloaded zip or song folder later and it's copied in and selected. `set.def`, `box.def`, WAV, OGG, MP3 and old XA sounds all work, and chart videos (#AVI) play on Windows.
 - **Song select** follows the DTXManiaNX v2.0 layout, drawn with artwork and sounds made for this app. Browse folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty.
+- **BPM and tempo changes.** The current BPM sits in the left column. Two measures before the tempo changes mid-song, the next BPM and a beat countdown appear there, and the bar line where it changes turns orange (faster) or blue (slower). Nothing is drawn over the notes, small wobbles aren't flagged, and in practice the BPM is the tempo you actually hear.
 - **Quick Settings** (<kbd>F2</kbd> or RD) has the settings you change most, the metronome, and **This Song's Records**: your practice time over the last four weeks and how far you've come on each song.
 - **Results** show your rank, judgements and timing, with a suggested offset. Page 2 shows your weak bars and phrases, one press away from practice.
 - **Replays.** The top-left of song select shows your five best scores for the chart, and plays marked ▶ can be watched again (click one, or press <kbd>V</kbd>). On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Pause a replay to see your timing on the notes and practice those bars from there.
@@ -238,7 +239,7 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/shots/result.jpg" alt="Result screen: rank S and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel with a histogram of early and late hits and a suggested offset, and a Weak Measures panel.">
+<img src="docs/readme/shots/result.jpg" alt="Result screen: rank A and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel showing the current offset, how early or late this play was and a suggested offset, above a histogram of early and late hits, and a Weak Measures panel.">
 <br><sub>The result screen, with your timing and a suggested offset.</sub>
 </td>
 <td width="50%" valign="top">
@@ -317,7 +318,7 @@ In `%APPDATA%\DTXManiaST` on Windows (`config.toml` for settings, `records.sqlit
 <details>
 <summary><b>How do I make my own charts?</b></summary>
 
-With [DTX Web Editor](https://check5004.github.io/dtx-mania-web-editor/), a free chart editor in your browser. See [Make your own charts](#make-your-own-charts).
+With [DTX Web Editor](https://dtxeditor.tates.app/), a free chart editor in your browser. See [Make your own charts](#make-your-own-charts).
 </details>
 
 <details>
@@ -354,7 +355,7 @@ The names and the order above follow the DTXManiaNX READMEs and the projects' ow
 - **The code** (the `main` branch) is new code written in Rust for this project. It contains no code from DTXMania or DTXManiaNX, but much of how it behaves, from reading DTX files to judgement and the screen layout, follows those projects, which we studied as a reference. We owe them a great deal. The code is under the [MIT License](LICENSE).
 - **The skin** (`assets/skin`, the images and sounds you see and hear) started as the DTXManiaNX v2.0 skin. So that we can license and ship everything in the app ourselves, every file has since been **replaced with artwork and sounds made for DTXManiaST**, in three steps (see below). It keeps the v2.0 file names and layout, and it is built into the app. Our artwork and sounds are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); please credit “DTXManiaST”. Details for every file: [assets/README.md](assets/README.md).
 - **The voices** (difficulty and sort names, and the voice over the jingles) are **VOICEVOX:春日部つむぎ** (Kasukabe Tsumugi), and they are the exception. They are under neither CC BY nor the MIT License; they follow the [VOICEVOX terms](https://voicevox.hiroshiba.jp/term/) and the [Kasukabe Tsumugi terms](https://tsumugi-official.studio.site/rule). They are only for use inside DTXManiaST, so please don't extract them for other works or redistribute them. The credit is also shown in the app under Config → General → Credits.
-- **Older releases** still contain files from the DTXManiaNX v2.0 skin (the `Runtime/System` folder of [BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) at tag `V2.0.0-20260121-5`): the step 1 images up to 0.8.0, the sounds up to 0.9.1 and the step 3 images up to 0.10.0. So do older commits. Bundling them in DTXManiaST was our own decision, and the responsibility for that is ours. Those files are under neither the MIT License nor CC BY. Their rights stay with their original creators; there is no record of who made each image. The DTXManiaNX repositories have no license file, and DTXMania's own license (`Runtime/Licenses/dtxmania.txt`, MIT-style) covers the DTXMania software, not these files.
+- **Releases up to 0.10.0** contained files from the DTXManiaNX v2.0 skin (the `Runtime/System` folder of [BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) at tag `V2.0.0-20260121-5`): the step 1 images up to 0.8.0, the sounds up to 0.9.1 and the step 3 images up to 0.10.0. We took those releases down in December 2026. Older commits, and the source code archives of their tags, still contain the files. Bundling them in DTXManiaST was our own decision, and the responsibility for that is ours. Those files are under neither the MIT License nor CC BY. Their rights stay with their original creators; there is no record of who made each image. The DTXManiaNX repositories have no license file, and DTXMania's own license (`Runtime/Licenses/dtxmania.txt`, MIT-style) covers the DTXMania software, not these files.
 - **The app icon** is a remake of DTXManiaNX's `dtx.ico` (an icon handed down from DTXMania): redrawn with image generation on top of the original as an electronic drum kit, keeping its layout, with the “DTX” lettering changed to “ST”. Because it is based on that icon, it is not under the MIT License either.
 - **The `master` branch** keeps the upstream C# DTXManiaNX code for reference only. Our license doesn't apply to it.
 

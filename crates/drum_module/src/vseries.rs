@@ -317,6 +317,25 @@ pub const HH_PEDAL_NOTE: Field = Field::unsigned(off(0, 0x00, 0x5C));
 /// 工場出荷の設定で Hi-Hat Pedal CC になっている CC（Foot Controller）。0 で開き、127 で閉じる
 pub const HH_PEDAL_CC: u8 = 4;
 
+/// [KitMidi] を読んだ塊から、音の単位ごとに送るノート番号（OFF のものは除く）。
+/// ハイハットは開いたとき・閉じたとき・ペダルのノートを、どれもハイハットのヘッドの単位にする
+/// （閉じたときのリムの位置は番地表で確かめていないので入れない）
+pub fn unit_notes(midi: &[u8]) -> Vec<(Unit, u8)> {
+    let extra = [
+        (Unit::HiHatHead, HH_CLOSE_NOTE),
+        (Unit::HiHatHead, HH_PEDAL_NOTE),
+    ];
+    Unit::ALL
+        .into_iter()
+        .map(|u| (u, u.note_field()))
+        .chain(extra)
+        .filter_map(|(u, f)| {
+            let note = f.read(midi)?;
+            (0..NOTE_OFF).contains(&note).then_some((u, note as u8))
+        })
+        .collect()
+}
+
 /// レイヤー
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Layer {
@@ -374,6 +393,9 @@ pub const KIT_NAME: Field = Field {
     len: 16,
     kind: Kind::Byte,
 };
+
+/// [KitCommon] のキット全体の音量（[`UNIT_VOLUME`] と同じ形。-601 が -INF）
+pub const KIT_VOLUME: Field = Field::signed(0x50);
 
 /// キットの名前を読む（後ろの空白は除く）
 pub fn kit_name(block: &[u8]) -> Option<String> {
@@ -535,6 +557,35 @@ mod tests {
     }
 
     #[test]
+    fn notes_of_each_unit() {
+        let mut block = vec![0u8; kit_midi(1).size as usize];
+        let put = |b: &mut Vec<u8>, f: Field, v: i32| {
+            let at = f.offset as usize;
+            b[at..at + 4].copy_from_slice(&f.encode(v));
+        };
+        for u in Unit::ALL {
+            put(&mut block, u.note_field(), NOTE_OFF);
+        }
+        put(&mut block, HH_CLOSE_NOTE, 42);
+        put(&mut block, HH_PEDAL_NOTE, 44);
+        put(&mut block, Unit::HiHatHead.note_field(), 46);
+        put(&mut block, Unit::Aux1Head.note_field(), 52);
+        put(&mut block, Unit::RideHead.note_field(), 51);
+        let mut got = unit_notes(&block);
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                (Unit::HiHatHead, 42),
+                (Unit::HiHatHead, 44),
+                (Unit::HiHatHead, 46),
+                (Unit::RideHead, 51),
+                (Unit::Aux1Head, 52),
+            ]
+        );
+    }
+
+    #[test]
     fn volume_values() {
         let mut block = vec![0u8; 0x34];
         block[2..6].copy_from_slice(&UNIT_VOLUME.encode(VOLUME_OFF));
@@ -544,6 +595,10 @@ mod tests {
         assert_eq!(volume_label(-125), "-12.5 dB");
         assert!(volume_in_range(60) && !volume_in_range(61));
         assert_eq!(LAYER_SWITCH.encode(1), vec![1]);
+        // キット全体の音量は KitCommon の 00 50〜00 53（名前を読むのと同じ塊に入っている）
+        assert_eq!(kit_common(3).at(KIT_VOLUME.offset).hex(), "04 08 00 50");
+        assert!(KIT_VOLUME.offset as usize + KIT_VOLUME.len <= kit_common(1).size as usize);
+        assert_eq!(KIT_VOLUME.encode(VOLUME_OFF), vec![0x0F, 0x0D, 0x0A, 0x07]);
     }
 
     #[test]

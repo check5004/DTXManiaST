@@ -200,6 +200,16 @@ impl ModuleLink {
         self.journal.count(self.model.name)
     }
 
+    /// 書き戻しの記録に残っている所のうち、わけが `reasons` のどれかのものの数
+    pub fn pending_for(&self, reasons: &[&str]) -> usize {
+        let model = self.model.name;
+        self.journal
+            .entries
+            .iter()
+            .filter(|e| e.model() == model && reasons.contains(&e.reason.as_str()))
+            .count()
+    }
+
     /// `block`（読んだ値は `data`）の `offset` から `len` バイトを書き換える前に、元の値を記録に残して
     /// ファイルに書き出す。同じ所を前に残してあれば、そちらのまま
     pub fn remember(
@@ -246,12 +256,22 @@ impl ModuleLink {
     /// この機種の記録から書き戻し、読み直して確かめる。合ったものは記録から消す
     /// （ほかの機種の記録は残す）
     pub fn restore(&mut self) -> Result<Restored> {
+        self.restore_where(&|_| true)
+    }
+
+    /// この機種の記録のうち、わけが `reasons` のどれかのものだけを書き戻す（[`Self::restore`]）
+    pub fn restore_for(&mut self, reasons: &[&str]) -> Result<Restored> {
+        self.restore_where(&|e| reasons.contains(&e.reason.as_str()))
+    }
+
+    fn restore_where(&mut self, pick: &dyn Fn(&Entry) -> bool) -> Result<Restored> {
         let mut out = Restored::default();
         let model = self.model.name;
         let plan: Vec<(Entry, Address, Vec<u8>)> = self
             .journal
             .restore_plan(model)
             .into_iter()
+            .filter(|(e, _, _)| pick(e))
             .map(|(e, a, b)| (e.clone(), a, b))
             .collect();
         if plan.is_empty() {
@@ -276,7 +296,7 @@ impl ModuleLink {
         let mut blocks: Vec<(Address, Vec<u8>)> = Vec::new();
         let mut keep = Journal::default();
         for e in &self.journal.entries.clone() {
-            if e.model() != model {
+            if e.model() != model || !pick(e) {
                 keep.entries.push(e.clone());
                 continue;
             }

@@ -247,7 +247,7 @@ impl ReplayRun {
 
     /// 小節 `m` の 1 拍前へ飛ぶ
     fn jump_to_measure(&mut self, m: u32) {
-        let to = self.lead_in(m) + self.play.song_offset_ms;
+        let to = self.lead_in(m);
         self.play.replay_jump(to);
         self.view.rewind(&mut self.play);
     }

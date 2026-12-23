@@ -3,22 +3,33 @@
 //! 行の解釈は上流 DTXManiaNX（`CDTX.cs`）の動きと、DTX Web Editor（`src/dtx`）の実装にそろえている。
 //! 上流のコードは移植せず、ふるまいだけを合わせて書き直したもの。
 
+mod choke;
 mod encoding;
+mod extra_lane;
 mod lane;
 mod number;
 mod parse;
+mod ride_bell;
 mod rim;
 mod sound;
 mod sound_kind;
+mod tempo_cue;
 mod timing;
 
+pub use choke::{
+    CHOKE_LANES, CHOKE_OFFSET, Choke, append_chokes, choke_channel, choke_lane, choke_lines,
+    without_choke_lines,
+};
 pub use encoding::{DtxEncoding, decode};
+pub use extra_lane::{EXTRA_LANE_KEYS, EXTRA_LANES, ExtraLanes};
 pub use lane::DrumLane;
 pub use number::{parse_base36x2, parse_hex2, parse_measure, parse_nx_number};
 pub use parse::{Chart, Chip, Warning, parse};
+pub use ride_bell::{RIDE_BELL_KEY, parse_ride_bells, ride_bell_name, ride_bells_value};
 pub use rim::{RimName, is_rim_sound_name, rim_name};
 pub use sound::{AutoChannel, AutoSound, LaneSound};
-pub use sound_kind::{SoundKind, sound_kind_of_name};
+pub use sound_kind::{KindSet, SoundKind, sound_kind_of_name};
+pub use tempo_cue::{TempoCue, TempoGuide};
 pub use timing::{DrumNote, NotePos, TempoMap};
 
 /// チャンネル番号（よく使うもの）
