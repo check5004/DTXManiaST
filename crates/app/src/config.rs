@@ -158,6 +158,9 @@ pub struct Config {
     /// （前の機材で遊んだ記録から、決めたばかりの補正を戻すようすすめないように）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calibrated_at: Option<i64>,
+    /// 初めての案内を出す（初めて起動したときから、最後まで進むまで）
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub welcome: bool,
     /// 設定の表（[`crate::settings`]）の項目の値（config.toml の `[settings]`）。書いていないものは既定
     #[serde(skip_serializing_if = "Values::is_empty")]
     pub settings: Values,
@@ -284,6 +287,7 @@ impl Default for Config {
             developer: false,
             drum_mix: BTreeMap::new(),
             calibrated_at: None,
+            welcome: false,
             settings: Values::default(),
         }
     }
@@ -464,10 +468,11 @@ impl Config {
         }
     }
 
-    /// 設定のファイルが無いとき（初めての起動）。英語で始め、次に書くときに言語も残す
+    /// 設定のファイルが無いとき（初めての起動）。英語で始め、次に書くときに言語も残す。初めての案内を出す
     fn first_run() -> Self {
         Self {
             language: Lang::En.code().to_owned(),
+            welcome: true,
             ..Self::default()
         }
     }
@@ -790,6 +795,22 @@ mod tests {
                 .unwrap()
                 .contains("language = \"ja\"")
         );
+    }
+
+    #[test]
+    fn the_guide_shows_until_it_is_finished_and_only_on_a_new_install() {
+        let mut first = Config::first_run();
+        assert!(first.welcome);
+        // 途中で閉じても、次の起動でまた出す
+        let text = toml::to_string_pretty(&first).unwrap();
+        assert!(toml::from_str::<Config>(&text).unwrap().welcome);
+        // 終えたら書かない。前から使っている人（項目が無い）にも出さない
+        first.welcome = false;
+        let text = toml::to_string_pretty(&first).unwrap();
+        assert!(!text.contains("welcome"));
+        assert!(!toml::from_str::<Config>(&text).unwrap().welcome);
+        // 設定を初めに戻しても、もう一度は出さない
+        assert!(!Config::first_run().reset_settings().welcome);
     }
 
     #[test]

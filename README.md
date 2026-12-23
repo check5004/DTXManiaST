@@ -75,8 +75,9 @@ With DTX Web Editor, a free chart editor in your browser by the same author.
 
 1. **Install.** Download [DTXManiaST-Setup.exe](https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe) and run it. It installs for your Windows user only (no admin rights) and starts right away.
    The installer isn't code-signed yet, so Windows may say “Windows protected your PC”. Click **More info**, then **Run anyway**.
-2. **Add your songs.** On the title screen choose **Config** and add your song folder, or simply drop the folder onto the window. Any folder with DTX charts works. If you also play DTXManiaNX, you can add its `Songs` folder and play the same songs in both. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
-3. **Plug in and play.** Connect your electronic drum kit by USB-MIDI before starting. It is found automatically. No kit? Use the keyboard or a gamepad (beta).
+   The first time you start the game, a short guide takes you through the language, your e-drums, your songs and the timing, one screen at a time. You can skip any step, and open the guide again from **Config** → **General** → **Getting Started Guide**.
+2. **Add your songs.** Choose your song folder in the guide (or later in **Config** → **Songs**), or simply drop the folder onto the window. Any folder with DTX charts works. If you also play DTXManiaNX, you can add its `Songs` folder and play the same songs in both. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
+3. **Plug in and play.** Connect your electronic drum kit by USB-MIDI and hit any pad when the guide asks. The game finds the kit and maps the pads for that model. No kit? Use the keyboard or a gamepad (beta).
 
 <details>
 <summary><b>Controls</b></summary>

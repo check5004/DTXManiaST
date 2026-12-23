@@ -110,6 +110,7 @@ mod ui;
 mod update;
 mod update_view;
 mod version;
+mod welcome;
 mod window_mode;
 mod xa;
 
@@ -121,7 +122,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use dtx::DrumLane;
-use engine::input::{InputEvent, MidiMessage, MidiProfile, Normalizer, PedalHold};
+use engine::input::{InputEvent, MidiMessage, MidiProfile, Normalizer, PedalHold, Target};
 use engine::stroke::SnareRule;
 use i18n::{t, tf};
 use inputs::MidiMonitor;
@@ -163,6 +164,7 @@ use crate::songs::SongList;
 use crate::time::host_us;
 use crate::title_view::{Ending, TitleItem, TitleView};
 use crate::update_view::Corner;
+use crate::welcome::WelcomeView;
 use crate::window_mode::MonitorPick;
 
 struct Gpu {
@@ -479,6 +481,17 @@ enum Screen {
     Dev(Box<dev_view::DevView>, bool),
     /// 遅れを合わせる画面。`true` なら設定へ戻ったあと、出たら選曲へ
     Sync(Box<sync_view::SyncView>, bool),
+    /// 初めての案内と、開いた所
+    Welcome(Box<WelcomeView>, GuideFrom),
+}
+
+/// 初めての案内を開いた所
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuideFrom {
+    /// 初めて起動したとき（終えたらタイトルへ）
+    Start,
+    /// 設定の「全般」（終えたらそこへ戻る。`true` なら、設定を出たら選曲へ）
+    Config(bool),
 }
 
 /// パッドでは 2 回叩いて確かめてから動く操作（`pad_guard`）。キーボードの近道はすぐ動く
@@ -535,6 +548,10 @@ struct App {
     egui_state: Option<egui_winit::State>,
     midi: Option<MidiIn>,
     screen: Screen,
+    /// 初めての案内の途中でほかの画面（遅れを合わせる、引き継ぎ）を開いているあいだの、案内
+    guide: Option<(Box<WelcomeView>, GuideFrom)>,
+    /// 案内の行をマウスで押した（描き終えてから決定する）
+    guide_clicked: bool,
     songs: SongList,
     config: Config,
     /// プレイの記録
@@ -813,12 +830,18 @@ enum AfterClose {
     Records(Option<PathBuf>),
     /// 開発者メニューへ。`true` なら設定を選曲から開いていた
     Dev(bool),
-    /// 開発者メニューから設定の「アプリ」へ戻る
-    DevBack(bool),
+    /// 設定の「全般」の、この項目の行へ戻る（開発者メニュー、初めての案内から。`true` なら、設定を出たら選曲へ）
+    AppRow(bool, ItemId),
     /// 遅れを合わせる画面へ。`true` なら設定を選曲から開いていた
     Sync(bool),
-    /// 遅れを合わせる画面から設定の「タイミング」へ戻る。`Some` なら、その補正にする
+    /// 遅れを合わせる画面から設定の「タイミング」へ戻る（案内から開いていれば案内へ）。`Some` なら、その補正にする
     SyncBack(bool, Option<engine::tap::Offsets>),
+    /// 初めての案内を開く
+    Guide(GuideFrom),
+    /// 案内の途中で開いた画面から、案内へ戻る
+    GuideBack,
+    /// 案内の途中で、他の DTXMania から引き継ぐ画面を開く
+    GuideImport,
 }
 
 /// Discord に出すことを調べる間（変わっていなければ送らない）
@@ -867,11 +890,23 @@ const APPLY_SHOW: Duration = Duration::from_millis(1500);
 
 /// MIDI の機器がつながったか外れたかを調べる間
 const PORT_CHECK_EVERY: Duration = Duration::from_secs(2);
+/// 初めての案内を終えたとき・戻ったときの知らせを出しておく時間（シャッターが開くまでを含む）
+const GUIDE_TOAST_FOR: Duration = Duration::from_secs(6);
 /// 今日のメニューの曲を選ぶのに見る、最近遊んだ曲の数
 const TODAY_SONG_CANDIDATES: usize = 4;
 
 /// 設定の画面にいるあいだ、モニターがつながったか外れたかを調べる間
 const MONITOR_CHECK_EVERY: Duration = Duration::from_secs(2);
+
+/// 届いた MIDI の最初のノートオン（ポートとノート番号）
+fn first_note(received: &[(midi::RawMidi, Vec<MidiMessage>)]) -> Option<(usize, u8)> {
+    received.iter().find_map(|(raw, msgs)| {
+        msgs.iter().find_map(|m| match *m {
+            MidiMessage::NoteOn { note, .. } => Some((raw.port, note)),
+            _ => None,
+        })
+    })
+}
 
 /// 設定の音量（全体と、ミキサーの系統ごと）を出力に渡す。鳴っている音にもすぐ効く
 fn apply_volumes(config: &Config) {
@@ -947,13 +982,21 @@ impl App {
             config.save_unless_broken();
             title.set_updated(version::CURRENT, previous);
         }
+        // 初めて起動したら、案内から（譜面を開いて起動したときは、先にその曲を。案内は次の起動で出す）
+        let screen = if config.welcome && pending.is_none() {
+            Screen::Welcome(Box::new(WelcomeView::new(false)), GuideFrom::Start)
+        } else {
+            Screen::Title
+        };
         Self {
             window: None,
             gpu: None,
             egui_ctx,
             egui_state: None,
             midi,
-            screen: Screen::Title,
+            screen,
+            guide: None,
+            guide_clicked: false,
             songs,
             config,
             history,
@@ -1335,16 +1378,23 @@ impl App {
             self.songs.rescan(self.config.song_dirs.clone());
         }
         self.import.backup = takeover::backup_time();
-        let cursor = self.app_row(ItemId::ImportUndo);
-        if let Screen::Config(view, _) = &mut self.screen {
-            view.back_to_category(cursor);
-        }
-        self.config_toast(tf!(
+        let text = tf!(
             "Imported {} items from {}",
             "{1} から {0} 項目を引き継ぎました",
             applied.count,
             plan.product
-        ));
+        );
+        // 初めての案内から開いていたら、案内に戻って知らせる
+        if self.guide.is_some() {
+            self.toast_for(text, GUIDE_TOAST_FOR);
+            self.close_then(AfterClose::GuideBack, Duration::ZERO);
+            return;
+        }
+        let cursor = self.app_row(ItemId::ImportUndo);
+        if let Screen::Config(view, _) = &mut self.screen {
+            view.back_to_category(cursor);
+        }
+        self.config_toast(text);
     }
 
     /// 引き継ぐ前の設定に戻す
@@ -1550,9 +1600,9 @@ impl App {
             AfterClose::LeaveReplay => self.leave_replay(),
             AfterClose::Records(focus) => self.open_records(focus.as_deref()),
             AfterClose::Dev(from_select) => self.open_dev(from_select),
-            AfterClose::DevBack(from_select) => {
+            AfterClose::AppRow(from_select, id) => {
                 self.open_config(from_select);
-                let cursor = self.app_row(ItemId::DevMenu);
+                let cursor = self.app_row(id);
                 let mut view = ConfigView::starting_at(
                     config_view::Cat::App,
                     cursor,
@@ -1565,6 +1615,18 @@ impl App {
             }
             AfterClose::Sync(from_select) => self.open_sync(from_select),
             AfterClose::SyncBack(from_select, offsets) => self.leave_sync(from_select, offsets),
+            AfterClose::Guide(from) => self.open_guide(from),
+            AfterClose::GuideBack => self.resume_guide(),
+            AfterClose::GuideImport => {
+                self.keep_guide();
+                self.open_config(false);
+                let cursor = self.app_row(ItemId::Import);
+                let view =
+                    ConfigView::single(config_view::Cat::App, cursor, config_view::Page::Import);
+                if let Screen::Config(v, _) = &mut self.screen {
+                    **v = view;
+                }
+            }
             AfterClose::Drills => self.open_drills(),
             AfterClose::TodayMenu => self.open_drills_at(true),
             AfterClose::Drill(run) => {
@@ -1586,8 +1648,235 @@ impl App {
         self.shutter.open(CONFIG_OPEN_DELAY);
     }
 
+    /// 初めての案内を開く
+    fn open_guide(&mut self, from: GuideFrom) {
+        self.sfx.stop_title();
+        self.sfx.preview(None);
+        let view = WelcomeView::new(from != GuideFrom::Start);
+        self.screen = Screen::Welcome(Box::new(view), from);
+        self.shutter.open(CONFIG_OPEN_DELAY);
+    }
+
+    /// 案内からほかの画面へ移るとき、戻ってくるまで案内を取っておく
+    fn keep_guide(&mut self) {
+        if matches!(self.screen, Screen::Welcome(..))
+            && let Screen::Welcome(view, from) = std::mem::replace(&mut self.screen, Screen::Title)
+        {
+            self.guide = Some((view, from));
+        }
+    }
+
+    /// 案内の途中で開いた画面（遅れを合わせる、引き継ぎ）から、案内へ戻る
+    fn resume_guide(&mut self) {
+        let Some((mut view, from)) = self.guide.take() else {
+            return self.go_to_title();
+        };
+        view.refreshed();
+        self.screen = Screen::Welcome(view, from);
+        self.shutter.open(CONFIG_OPEN_DELAY);
+    }
+
+    /// 案内に出す、今のようす
+    fn guide_info(&self) -> welcome::Info {
+        let ports = self.ports();
+        let devices = ports
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let device = inputs::device(&self.config, ports, i);
+                let preset = inputs::preset_for(device, &p.name);
+                welcome::Device {
+                    name: midi::base_name(&p.name).to_owned(),
+                    model: preset.label(),
+                    known: preset.model().is_some(),
+                    beta: preset.beta(),
+                    custom: !device
+                        .map_or(&self.config.pad_notes, |d| &d.notes)
+                        .is_empty(),
+                    open: p.error.is_none(),
+                }
+            })
+            .collect();
+        let mut keys: Vec<(DrumLane, String)> = Vec::new();
+        for (code, lane) in &self.keys {
+            let key = inputs::key_label(*code);
+            match keys.iter_mut().find(|(l, _)| l == lane) {
+                Some((_, names)) => {
+                    names.push(' ');
+                    names.push_str(&key);
+                }
+                None => keys.push((*lane, key)),
+            }
+        }
+        // 一度引き継いだら、もうすすめない
+        let import = match &self.import.backup {
+            None => self.import.sources().first().map(nx::Source::title),
+            Some(_) => None,
+        };
+        welcome::Info {
+            devices,
+            keys,
+            songs: self.songs.library.songs,
+            scanning: self.songs.scanning().map(|p| p.songs),
+            folders: self
+                .config
+                .song_dirs
+                .iter()
+                .map(|d| d.display().to_string())
+                .collect(),
+            import,
+            offsets: (self.config.input_offset_ms, self.config.visual_offset_ms),
+            calibrated: self.config.calibrated_at.is_some(),
+        }
+    }
+
+    /// 案内の操作（シャッターが開ききるまでは受け付けない）
+    fn guide_input(&mut self, input: welcome::Input) {
+        if self.shutter.animating() {
+            return;
+        }
+        let info = self.guide_info();
+        let Screen::Welcome(view, from) = &mut self.screen else {
+            return;
+        };
+        let from = *from;
+        let r = view.input(input, &info);
+        if let Some(se) = r.se {
+            self.sfx.play(se);
+        }
+        let Some(act) = r.act else {
+            return;
+        };
+        match act {
+            welcome::Act::SetLang(lang) => {
+                let at = i18n::Lang::ALL.iter().position(|&l| l == lang);
+                self.config_set(ItemId::Value(Setting::Language), at.unwrap_or(0) as i64);
+            }
+            welcome::Act::OtherModel(port) => {
+                let page = config_view::Page::DeviceModel(port);
+                self.quick = Some(Box::new(ConfigView::panel(page)));
+            }
+            welcome::Act::AssignPads => {
+                self.quick = Some(Box::new(ConfigView::assign_panel()));
+            }
+            welcome::Act::AddFolder => self.config_run(ItemId::AddSongDir),
+            welcome::Act::Import => self.close_then(AfterClose::GuideImport, Duration::ZERO),
+            welcome::Act::Measure => self.close_then(AfterClose::Sync(false), Duration::ZERO),
+            welcome::Act::Finish => self.finish_guide(from),
+            welcome::Act::Leave => self.leave_guide(from),
+        }
+    }
+
+    /// 案内を最後まで進んだ（次の起動からは出さない）
+    fn finish_guide(&mut self, from: GuideFrom) {
+        if std::mem::take(&mut self.config.welcome) {
+            self.config.save();
+        }
+        if from == GuideFrom::Start {
+            let text = if self.songs.library.songs > 0 {
+                t(
+                    "You're all set. Choose Start to pick a song",
+                    "準備ができました。Start で曲を選べます",
+                )
+            } else {
+                t(
+                    "You're all set. Drills is ready to play without any songs",
+                    "準備ができました。曲が無くても、Drills（基礎練習）はすぐに遊べます",
+                )
+            };
+            self.toast_for(text.to_owned(), GUIDE_TOAST_FOR);
+        }
+        self.leave_guide(from);
+    }
+
+    /// 案内を出る。初めて起動したときは、案内のあいだにドロップした曲があれば選曲でその曲を選び、無ければタイトルへ
+    fn leave_guide(&mut self, from: GuideFrom) {
+        let next = match from {
+            GuideFrom::Config(from_select) => AfterClose::AppRow(from_select, ItemId::Guide),
+            GuideFrom::Start if self.jump_to.is_some() => AfterClose::Select,
+            GuideFrom::Start => AfterClose::Title,
+        };
+        self.close_then(next, Duration::ZERO);
+    }
+
+    /// 案内の電子ドラムの段で、叩かれた機器を見つける。見つけたら true（その打撃では行を選ばない）
+    fn hear_guide(&mut self, received: &[(midi::RawMidi, Vec<MidiMessage>)]) -> bool {
+        if self.quick.is_some() {
+            return false;
+        }
+        let Screen::Welcome(view, _) = &mut self.screen else {
+            return false;
+        };
+        let mut found = false;
+        for (raw, msgs) in received {
+            for m in msgs {
+                let MidiMessage::NoteOn { note, velocity, .. } = *m else {
+                    continue;
+                };
+                if velocity == 0 {
+                    continue;
+                }
+                let target = self
+                    .menu_inputs
+                    .get(raw.port)
+                    .and_then(|n| n.profile().note_target(note));
+                let (lane, pad) = match target {
+                    Some(Target::Lane(l)) => (Some(l), l.name().to_owned()),
+                    Some(other) => (None, inputs::target_label(other)),
+                    None => (
+                        None,
+                        tf!(
+                            "a pad with no mapping (note {note})",
+                            "割り当ての無いパッド（ノート {note}）"
+                        ),
+                    ),
+                };
+                found |= view.struck(raw.port, lane, pad);
+            }
+        }
+        if found {
+            self.sfx.play(Se::Decide);
+        }
+        found
+    }
+
+    /// 案内に重ねた、機種の一覧と順に叩く割り当てのキー
+    fn guide_panel_key(&mut self, code: KeyCode) {
+        if let Some(r) = self.quick.as_mut().and_then(|q| q.key_hit(code)) {
+            self.config_response(r);
+            return;
+        }
+        let input = match code {
+            KeyCode::ArrowUp => ConfigInput::Up,
+            KeyCode::ArrowDown => ConfigInput::Down,
+            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => ConfigInput::Decide,
+            KeyCode::Escape | KeyCode::Backspace => ConfigInput::Cancel,
+            _ => return,
+        };
+        self.quick_input(input);
+    }
+
+    /// 順に叩く割り当てが終わったら、板を閉じて案内に戻る
+    fn settle_guide_panel(&mut self) {
+        let Screen::Welcome(view, _) = &mut self.screen else {
+            return;
+        };
+        if let Some(q) = self.quick.as_mut()
+            && q.page() == config_view::Page::Lanes
+            && !q.wants_raw()
+        {
+            let done = q.take_toast();
+            view.refreshed();
+            self.quick = None;
+            if let Some(text) = done {
+                self.toast(text);
+            }
+        }
+    }
+
     /// 遅れを合わせる画面を開く
     fn open_sync(&mut self, from_select: bool) {
+        self.keep_guide();
         self.sfx.stop_title();
         self.sfx.preview(None);
         let now = engine::tap::Offsets {
@@ -1604,18 +1893,28 @@ impl App {
             Err(e) => {
                 log::error!("calibration: {e:#}");
                 self.leave_sync(from_select, None);
-                self.config_toast(tf!(
+                let text = tf!(
                     "Could not play sound: {e:#}",
                     "音を鳴らせませんでした: {e:#}"
-                ));
+                );
+                if matches!(self.screen, Screen::Welcome(..)) {
+                    self.toast(text);
+                } else {
+                    self.config_toast(text);
+                }
             }
         }
     }
 
-    /// 遅れを合わせる画面から、設定の「タイミング」の一番上へ戻る。`offsets` があれば、その補正にする
+    /// 遅れを合わせる画面から、設定の「タイミング」の一番上へ戻る（案内から開いていれば、案内へ）。
+    /// `offsets` があれば、その補正にする
     fn leave_sync(&mut self, from_select: bool, offsets: Option<engine::tap::Offsets>) {
         // 測っていた音を止めてから
-        self.open_config(from_select);
+        if self.guide.is_some() {
+            self.resume_guide();
+        } else {
+            self.open_config(from_select);
+        }
         if let Screen::Config(v, _) = &mut self.screen {
             **v = ConfigView::starting_at(
                 config_view::Cat::Timing,
@@ -1769,7 +2068,10 @@ impl App {
             self.sfx.play(se);
         }
         if r.back {
-            self.close_then(AfterClose::DevBack(from_select), Duration::ZERO);
+            self.close_then(
+                AfterClose::AppRow(from_select, ItemId::DevMenu),
+                Duration::ZERO,
+            );
         }
     }
 
@@ -2030,8 +2332,14 @@ impl App {
         self.refresh_pads();
         // 機器の番号が変わるので、確かめていたものは捨てる
         self.model_check = None;
-        if let Screen::Config(view, _) = &mut self.screen {
-            view.devices_changed();
+        match &mut self.screen {
+            Screen::Config(view, _) => view.devices_changed(),
+            // 重ねている機種の一覧や割り当ても閉じる
+            Screen::Welcome(view, _) => {
+                view.devices_changed();
+                self.quick = None;
+            }
+            _ => {}
         }
     }
 
@@ -2047,6 +2355,7 @@ impl App {
                     | Screen::Select
                     | Screen::Result(..)
                     | Screen::Drills(_)
+                    | Screen::Welcome(..)
             )
         {
             return;
@@ -3080,11 +3389,20 @@ impl App {
             self.feed_check(&received);
         }
         let mut early_lc: Vec<i64> = Vec::new();
+        let found = !closing && self.hear_guide(&received);
         match &mut self.screen {
             // シャッターを閉じているあいだは叩いても何もしない（演奏をやめたあとの音符も数えない）
             _ if closing => {}
             // 機種の表のとおりか叩いて確かめているあいだは、パッドで設定の画面を動かさない
             _ if checking => {}
+            // 初めての案内で、叩かれた機器を見つけたところ
+            _ if found => {}
+            // 案内に重ねて、パッドを順に叩いて割り当てているところ
+            Screen::Welcome(..) if self.quick.as_ref().is_some_and(|q| q.wants_raw()) => {
+                if let (Some((port, note)), Some(q)) = (first_note(&received), &mut self.quick) {
+                    assigned = Some(q.pad_hit(port, note));
+                }
+            }
             // 一時停止の板を開いているあいだは、パッドで板を操作する
             Screen::Play(play, _) if !paused_panel => {
                 // 最初の叩く音符の少し前までは、LC を 2 回で間違えて始めた曲から戻れる（back_out）
@@ -3114,13 +3432,7 @@ impl App {
             }
             Screen::Config(view, _) if view.wants_raw() => {
                 // パッドの割り当て：叩いたノートを、叩いた機器の割り当てにする
-                let hit = received.iter().find_map(|(raw, msgs)| {
-                    msgs.iter().find_map(|m| match *m {
-                        MidiMessage::NoteOn { note, .. } => Some((raw.port, note)),
-                        _ => None,
-                    })
-                });
-                if let Some((port, note)) = hit {
+                if let Some((port, note)) = first_note(&received) {
                     assigned = Some(view.pad_hit(port, note));
                 }
             }
@@ -3166,9 +3478,15 @@ impl App {
         {
             assigned.get_or_insert(r);
         }
+        if matches!(self.screen, Screen::Welcome(..))
+            && let Some(r) = self.quick.as_mut().and_then(|q| q.tick())
+        {
+            assigned.get_or_insert(r);
+        }
         if let Some(r) = assigned {
             self.config_response(r);
         }
+        self.settle_guide_panel();
         if let Screen::Dev(view, _) = &mut self.screen
             && let Some(se) = view.tick()
         {
@@ -3572,7 +3890,9 @@ impl App {
             }
             ConfigAction::Leave => {
                 self.message = None;
-                let next = if matches!(self.screen, Screen::Config(_, true)) {
+                let next = if self.guide.is_some() {
+                    AfterClose::GuideBack
+                } else if matches!(self.screen, Screen::Config(_, true)) {
                     AfterClose::Select
                 } else {
                     AfterClose::Title
@@ -4139,6 +4459,14 @@ impl App {
                 self.sfx.preview(None);
                 self.close_then(AfterClose::Config(true), Duration::ZERO);
             }
+            // 初めての案内で機種を選んだら、案内に戻る
+            ConfigAction::Run(id @ ItemId::ModelChoice(..)) => {
+                self.config_run(id);
+                self.quick = None;
+                if let Screen::Welcome(view, _) = &mut self.screen {
+                    view.refreshed();
+                }
+            }
             ConfigAction::Run(id) => self.config_run(id),
             // 簡易設定の板には割り当ての行が無い
             _ => {}
@@ -4537,6 +4865,11 @@ impl App {
                 let from_select = matches!(self.screen, Screen::Config(_, true));
                 self.close_then(AfterClose::Sync(from_select), Duration::ZERO);
             }
+            ItemId::Guide => {
+                let from_select = matches!(self.screen, Screen::Config(_, true));
+                let from = GuideFrom::Config(from_select);
+                self.close_then(AfterClose::Guide(from), Duration::ZERO);
+            }
             ItemId::DevMenu => {
                 let from_select = matches!(self.screen, Screen::Config(_, true));
                 self.close_then(AfterClose::Dev(from_select), Duration::ZERO);
@@ -4859,6 +5192,23 @@ impl App {
                     _ => return,
                 };
                 self.sync_input(input);
+            }
+            Screen::Welcome(..) => {
+                if self.quick.is_some() {
+                    self.guide_panel_key(code);
+                    return;
+                }
+                let input = match code {
+                    KeyCode::ArrowUp => welcome::Input::Up,
+                    KeyCode::ArrowDown => welcome::Input::Down,
+                    KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                        welcome::Input::Decide
+                    }
+                    KeyCode::Escape | KeyCode::Backspace => welcome::Input::Cancel,
+                    KeyCode::KeyS => welcome::Input::Skip,
+                    _ => return,
+                };
+                self.guide_input(input);
             }
             // 拾ったチョークを確かめる画面
             Screen::Result(_, view) if view.review.is_some() => {
@@ -5218,6 +5568,10 @@ impl App {
             confirm: self.confirm.is_some(),
             result: matches!(self.screen, Screen::Result(..)),
             check: self.checking(),
+            step: match &self.screen {
+                Screen::Welcome(v, _) => v.scene(),
+                _ => 0,
+            },
         };
         self.gate.observe(scene, Instant::now());
     }
@@ -5559,7 +5913,12 @@ impl App {
             self.mixer_input(input);
             return;
         }
-        if self.quick.is_some() && matches!(self.screen, Screen::Select | Screen::Play(..)) {
+        if self.quick.is_some()
+            && matches!(
+                self.screen,
+                Screen::Select | Screen::Play(..) | Screen::Welcome(..)
+            )
+        {
             // 設定の画面と同じパッドの役目
             let input = match lane {
                 DrumLane::HT => ConfigInput::Up,
@@ -5630,6 +5989,16 @@ impl App {
                     _ => return,
                 };
                 self.sync_input(input);
+            }
+            Screen::Welcome(..) => {
+                let input = match lane {
+                    DrumLane::HT => welcome::Input::Up,
+                    DrumLane::LT => welcome::Input::Down,
+                    DrumLane::CY | DrumLane::RD => welcome::Input::Decide,
+                    DrumLane::LC => welcome::Input::Cancel,
+                    _ => return,
+                };
+                self.guide_input(input);
             }
             Screen::Select => {
                 // ランキングはキーボードとマウスだけ。パッドを叩いたら板から出て、いつもの選曲の操作にする
@@ -6297,6 +6666,10 @@ impl App {
         let scanning = self.songs.scanning().is_some();
         self.feed_perf();
         let paused_panel = self.quick.is_some() && matches!(self.screen, Screen::Play(..));
+        let lanes_shown = matches!(
+            self.screen,
+            Screen::Play(..) | Screen::Loading(_) | Screen::Replay(_)
+        );
         self.poll_update();
         self.poll_rollback();
         self.title.set_update(self.updater.status());
@@ -6337,8 +6710,11 @@ impl App {
                 // 一時停止の板を開いているときは、板と下の帯にかからないよう、レーンの見えている所に
                 let at = if paused_panel {
                     (468.0, 300.0)
-                } else {
+                } else if lanes_shown {
                     (574.0, 676.0)
+                } else {
+                    // 操作の説明（画面の一番下）に重ねない
+                    (640.0, 652.0)
                 };
                 ui::play_toast(
                     &ctx,
@@ -6396,6 +6772,9 @@ impl App {
             ));
         }
         self.select_mouse(mouse);
+        if std::mem::take(&mut self.guide_clicked) {
+            self.guide_input(welcome::Input::Decide);
+        }
         // 確かめを開いているあいだは、結果の画面のボタンも効かない
         if self.confirm.is_none() {
             for a in result_actions {
@@ -6442,7 +6821,9 @@ impl App {
         }
         let corner = match self.screen {
             // 設定と選曲は右下の帯の端、結果は右下に案内があるので右上
-            Screen::Config(..) | Screen::Select => Corner::BottomRight(1264.0, 717.0),
+            Screen::Config(..) | Screen::Select | Screen::Welcome(..) => {
+                Corner::BottomRight(1264.0, 717.0)
+            }
             Screen::Result(..) => Corner::TopRight(1264.0, 16.0),
             _ => return,
         };
@@ -6478,7 +6859,7 @@ impl App {
         let updating = matches!(self.updater.status(), update::Status::Downloading { .. });
         let corner = match self.screen {
             // 更新の印と同じ所。両方あれば上に重ねる
-            Screen::Config(..) | Screen::Select => {
+            Screen::Config(..) | Screen::Select | Screen::Welcome(..) => {
                 Corner::BottomRight(1264.0, if updating { 683.0 } else { 717.0 })
             }
             Screen::Result(..) => Corner::TopRight(1264.0, if updating { 50.0 } else { 16.0 }),
@@ -6502,6 +6883,7 @@ impl App {
         mouse: &mut SelectMouse,
         result_actions: &mut Vec<ui::ResultAction>,
     ) {
+        let guide = matches!(self.screen, Screen::Welcome(..)).then(|| self.guide_info());
         match &mut self.screen {
             Screen::Title => {
                 let ctx = ui.ctx().clone();
@@ -6578,6 +6960,35 @@ impl App {
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
                 view.draw(&c, &mut self.gfx);
+            }
+            Screen::Welcome(view, _) => {
+                let ctx = ui.ctx().clone();
+                let painter = ctx.layer_painter(egui::LayerId::background());
+                let c = Canvas::new(&painter, ctx.content_rect());
+                self.gfx.begin(&c, ctx.pixels_per_point());
+                let covered = self.quick.is_some();
+                view.draw(&c, &mut self.gfx, &guide.unwrap_or_default(), covered);
+                if let Some(q) = &mut self.quick {
+                    let info = config_info(
+                        &self.config,
+                        &self.midi,
+                        &self.monitor,
+                        &self.songs,
+                        &self.monitor_list,
+                        &self.updater,
+                        &self.kits,
+                    );
+                    let rows = config_view::rows(q.page(), &info);
+                    q.draw_panel(&c, &mut self.gfx, &rows, &info);
+                } else {
+                    let pressed = ctx.input(|i| {
+                        i.pointer
+                            .primary_pressed()
+                            .then(|| i.pointer.interact_pos())
+                            .flatten()
+                    });
+                    self.guide_clicked = pressed.is_some_and(|p| view.click(c.to_nx(p)));
+                }
             }
             Screen::Select => {
                 let ctx = ui.ctx().clone();
@@ -6904,6 +7315,9 @@ impl ApplicationHandler for App {
         if let Some(path) = self.pending.take() {
             self.start(path);
         }
+        if matches!(self.screen, Screen::Welcome(..)) {
+            self.shutter.open(CONFIG_OPEN_DELAY);
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -6936,7 +7350,11 @@ impl ApplicationHandler for App {
             }
             WindowEvent::HoveredFileCancelled => self.drop_hover.clear(),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
                 // 押しているキー（LP のキーを押している間は、左ペダルの絵を沈めたままにする）
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match event.state {
@@ -6944,7 +7362,10 @@ impl ApplicationHandler for App {
                         ElementState::Released => self.held_keys.remove(&code),
                     };
                 }
+                // ウィンドウに移ってきたときに押したままのキー（起動に使った Enter や、Alt+Tab の Tab）は、
+                // winit が押したことにして送ってくる。押し直すまでは使わない
                 if event.state == ElementState::Pressed
+                    && !is_synthetic
                     && let PhysicalKey::Code(code) = event.physical_key
                 {
                     if code == MONITOR_KEY {

@@ -397,28 +397,11 @@ impl SyncView {
     }
 
     pub fn draw(&self, c: &Canvas, g: &mut Gfx) {
-        match g.skin.tex("Graphics/4_background.png") {
-            Some(t) => c.draw(&t, 0.0, 0.0),
-            None => c.cover(Color32::from_rgb(20, 24, 40)),
-        }
-        c.cover(Color32::from_rgba_premultiplied(5, 3, 12, 190));
-        ui::text(
+        draw_frame(
             c,
             g,
             t("Calibrate Timing", "遅れを合わせる"),
-            44.0,
-            16.0,
-            &bold(26.0, ui::TEXT),
-            700.0,
-        );
-        ui::text_right(
-            c,
-            g,
             t("Takes about a minute", "1 分ほどで終わります"),
-            1240.0,
-            24.0,
-            &plain(17.0, ui::DIM),
-            500.0,
         );
         self.draw_tabs(c, g);
         ui::panel(c, LEFT.0, LEFT.1, LEFT.2, LEFT.3);
@@ -829,6 +812,17 @@ impl SyncView {
             }
         }
     }
+}
+
+/// 背景と、上の題と、右上に添える文（初めての案内と同じ形）
+pub fn draw_frame(c: &Canvas, g: &mut Gfx, title: &str, note: &str) {
+    match g.skin.tex("Graphics/4_background.png") {
+        Some(t) => c.draw(&t, 0.0, 0.0),
+        None => c.cover(Color32::from_rgb(20, 24, 40)),
+    }
+    c.cover(Color32::from_rgba_premultiplied(5, 3, 12, 190));
+    ui::text(c, g, title, 44.0, 16.0, &bold(26.0, ui::TEXT), 700.0);
+    ui::text_right(c, g, note, 1240.0, 24.0, &plain(17.0, ui::DIM), 700.0);
 }
 
 /// 上に並べる段の札。`at` が今の段で、前の段にはチェックを付ける（初めての案内と同じ形）

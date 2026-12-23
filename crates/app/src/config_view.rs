@@ -316,6 +316,8 @@ pub enum ItemId {
     DevMenu,
     /// 音と光に合わせて叩いて、入力の補正と表示の補正を測る画面を開く
     Sync,
+    /// 初めての案内（言語・電子ドラム・曲・遅れ）をもう一度開く
+    Guide,
     /// 開発者モードを OFF にする
     DevOff,
     /// 簡易設定から、選んでいる曲の区間練習へ
@@ -1895,6 +1897,25 @@ pub fn lane_value(sources: &[LaneSource]) -> String {
         .join("　")
 }
 
+/// [`lane_value`] を、レーンの丸の中に収まるように短くしたもの（同じ番号は 1 つにまとめ、パッドがあればキーは省く）
+fn lane_brief(sources: &[LaneSource]) -> String {
+    const SHOWN: usize = 3;
+    let mut pads: Vec<&str> = Vec::new();
+    for s in sources.iter().filter(|s| s.source != keyboard()) {
+        for i in &s.inputs {
+            if !pads.contains(&i.as_str()) {
+                pads.push(i);
+            }
+        }
+    }
+    if pads.is_empty() {
+        return lane_value(sources);
+    }
+    let more = if pads.len() > SHOWN { "…" } else { "" };
+    pads.truncate(SHOWN);
+    pads.join(" ") + more
+}
+
 /// 一覧の行
 pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
     let c = info.config;
@@ -2352,6 +2373,17 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             if let Some(rb) = info.rollback {
                 s.at("").push(versions_row(rb));
             }
+            s.at(" ").push(action(
+                ItemId::Guide,
+                t("Getting Started Guide", "はじめの案内"),
+                t("Show Again", "もう一度見る").to_owned(),
+                t(
+                    "Goes through the first setup again: language, e-drums, songs, and timing.\nNothing changes unless you choose something new.",
+                    "言語、電子ドラム、曲、遅れの合わせ方を、もう一度順に案内します。\n選び直さなければ、今の設定は変わりません。",
+                )
+                .to_owned(),
+                None,
+            ));
             s.at(" ").push(action(
                 ItemId::OpenCredits,
                 t("Credits", "クレジット"),
@@ -3482,6 +3514,8 @@ pub struct ConfigView {
     leaving: bool,
     /// 選曲や一時停止に重ねる板（左の列が無く、一番上で戻ると閉じる）
     panel: bool,
+    /// 開いた一覧だけを使う（初めての案内から開いたとき。その一覧で戻ると、画面を出る）
+    single: bool,
     /// カーソルのある項目（一覧を描いたか、操作したときのもの）
     focused: Option<ItemId>,
 }
@@ -3509,18 +3543,55 @@ impl ConfigView {
             entered: Instant::now(),
             leaving: false,
             panel: false,
+            single: false,
             focused: None,
         }
     }
 
-    /// 選曲の簡易設定や、演奏中の一時停止の板（[`Page::Quick`] か [`Page::Pause`]）
+    /// 選曲の簡易設定や、演奏中の一時停止の板（[`Page::Quick`] か [`Page::Pause`]）。
+    /// 初めての案内では、機種の一覧（[`Page::DeviceModel`]。今の機種を選んでおく）
     pub fn panel(page: Page) -> Self {
+        let cursor = match page {
+            Page::DeviceModel(_) => FRESH,
+            _ => 0,
+        };
         Self {
             focus_list: true,
-            stack: vec![Level { page, cursor: 0 }],
+            stack: vec![Level { page, cursor }],
             panel: true,
             ..Self::new()
         }
+    }
+
+    /// パッドを順に叩いて割り当てるだけの板（初めての案内から）
+    pub fn assign_panel() -> Self {
+        let mut v = Self::panel(Page::Lanes);
+        v.start_flow();
+        v
+    }
+
+    /// 初めての案内から開く、`page` だけの画面（一覧の `cursor` 行目から開いた形で、戻ると画面を出る）
+    pub fn single(cat: Cat, cursor: usize, page: Page) -> Self {
+        Self {
+            single: true,
+            ..Self::starting_at(cat, cursor, page)
+        }
+    }
+
+    /// 下に出している短い知らせを取り出す（板を閉じて、下の画面で出すとき）
+    pub fn take_toast(&mut self) -> Option<String> {
+        self.toast.take().map(|(text, _)| text)
+    }
+
+    /// パッドを順に叩いて割り当て始める
+    fn start_flow(&mut self) {
+        let now = Instant::now();
+        self.flow = Some(Flow {
+            at: 0,
+            since: now,
+            guard: now + FLOW_GUARD,
+            got: vec![None; PADS.len()],
+        });
     }
 
     /// 一番上の一覧にいて、選択肢・確認・割り当ての待ちを開いていない（板なら、戻ると閉じるところ）
@@ -3776,13 +3847,7 @@ impl ConfigView {
                 }
                 Ctl::Action { confirm: None } => {
                     if id == ItemId::AssignAll {
-                        let now = Instant::now();
-                        self.flow = Some(Flow {
-                            at: 0,
-                            since: now,
-                            guard: now + FLOW_GUARD,
-                            got: vec![None; PADS.len()],
-                        });
+                        self.start_flow();
                         return Response::se(Se::Decide);
                     }
                     // 機種を決めたら、機器の設定に戻る
@@ -3810,6 +3875,9 @@ impl ConfigView {
 
     /// 一つ上の一覧へ（分類の一覧なら左の列へ。重ねた板なら閉じる）
     fn back(&mut self) -> Response {
+        if self.single && self.stack.len() <= 2 {
+            return self.leave(Se::Cancel);
+        }
         if self.stack.len() > 1 {
             self.stack.pop();
         } else if self.panel {
@@ -3985,11 +4053,15 @@ impl ConfigView {
     fn end_flow(&mut self) {
         if let Some(f) = self.flow.take() {
             let n = f.got.iter().flatten().count();
-            self.toast(tf!(
-                "Assigned {} by hitting",
-                "{}を割り当てました",
-                count(n, "lane", "lanes", "レーン")
-            ));
+            self.toast(if n == 0 {
+                t("No pads were changed", "割り当ては変えていません").to_owned()
+            } else {
+                tf!(
+                    "Assigned {} by hitting",
+                    "{}を割り当てました",
+                    count(n, "lane", "lanes", "レーン")
+                )
+            });
         }
     }
 }
@@ -4323,6 +4395,9 @@ impl ConfigView {
         }
         if let Some(cf) = &self.confirm {
             draw_confirm(c, g, cf);
+        }
+        if let Some(f) = &self.flow {
+            draw_flow(c, g, f, info);
         }
         ui::legend(c, g, &hints_for(self, picked.or(row)));
         if self
@@ -5891,7 +5966,7 @@ fn draw_flow(c: &Canvas, g: &mut Gfx, f: &Flow, info: &ConfigInfo<'_>) {
         } else if i == f.at {
             t("Now", "今ここ").to_owned()
         } else {
-            lane_value(info.lanes.get(l).map_or(&[][..], Vec::as_slice))
+            lane_brief(info.lanes.get(l).map_or(&[][..], Vec::as_slice))
         };
         ui::pad_circle(
             c,
@@ -6169,6 +6244,24 @@ mod tests {
             m(r"\\.\DISPLAY1", 0, 2560, 1440, true),
             m(r"\\.\DISPLAY2", 2560, 1920, 1080, false),
         ]
+    }
+
+    #[test]
+    fn notes_inside_a_circle_are_kept_short() {
+        let source = |name: &str, inputs: &[&str]| LaneSource {
+            source: name.to_owned(),
+            inputs: inputs.iter().map(|&i| i.to_owned()).collect(),
+        };
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        let keys = source(keyboard(), &["J"]);
+        assert_eq!(lane_brief(&[]), "-");
+        assert_eq!(lane_brief(std::slice::from_ref(&keys)), "キー J");
+        // 2 台で同じ番号は 1 つに。パッドがあればキーは省く
+        let a = source("V51", &["41", "43"]);
+        let b = source("TD-17", &["43", "58"]);
+        assert_eq!(lane_brief(&[a, b, keys]), "41 43 58");
+        let many = source("V51", &["39", "41", "43", "58"]);
+        assert_eq!(lane_brief(&[many]), "39 41 43…");
     }
 
     #[test]
