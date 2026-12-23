@@ -31,6 +31,7 @@ use crate::practice::{
     count_per_measure,
 };
 use crate::replay::{Feed, Take};
+use crate::result_detail::{PadTally, pad_tallies};
 use crate::stretch::{SectionAudio, mix_bgm};
 use crate::time::host_us;
 
@@ -417,6 +418,8 @@ pub struct Outcome {
     pub notes_per_measure: Vec<usize>,
     /// 今回の、音符ごとの判定（苦手の帯に使う。記録が読めないときもこれで出す）
     pub results: Vec<NoteResult>,
+    /// 今回の、パッドごとの成績（自動で叩いた音符は入れない）
+    pub pads: Vec<PadTally>,
     /// 苦手な小節（記録を読んでから入れる）
     pub weak: Option<WeakMap>,
     /// 練習でクリアした区間を、今回のプレイで克服したか（記録を読んでから入れる）
@@ -3042,6 +3045,7 @@ impl Play {
                     judgement: h.judgement,
                 })
                 .collect(),
+            pads: pad_tallies(self.note_hits.iter().flatten()),
             weak: None,
             overcome: Vec::new(),
             tendencies: Vec::new(),
@@ -3054,7 +3058,6 @@ impl Play {
                 .filter(|p| !p.picked().is_empty() && !self.discarded)
                 .map(|p| crate::choke_pick::PickedChokes {
                     list: p.picked().to_vec(),
-                    measures: self.notes_per_measure.len() as u32,
                     written: None,
                 }),
             session_id: None,
@@ -4456,7 +4459,6 @@ mod tests {
         assert_eq!(picked.list.len(), 1);
         assert_eq!(picked.list[0].lane, CY);
         assert_eq!(picked.list[0].at, dtx::NotePos::new(1, 1, 4));
-        assert_eq!(picked.measures, 2);
         // 拾わない設定では拾わない
         let mut p = load_text("pick-off", text, &Rules::default());
         p.set_inputs(vec![("V".into(), MidiProfile::roland_vdrums())]);

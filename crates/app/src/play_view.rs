@@ -3393,6 +3393,19 @@ pub fn difficulty_name(row: usize) -> &'static str {
     DIFFICULTY_ROWS.get(row).copied().unwrap_or_default()
 }
 
+/// 難易度の名前の色（絵の何段目か から。絵を作る `tools/skin/build_stage3.py` の `DIFF` と同じ）
+pub fn difficulty_color(row: usize) -> Color32 {
+    match difficulty_name(row) {
+        "NOVICE" | "BASIC" => Color32::from_rgb(70, 160, 255),
+        "REGULAR" | "ADVANCED" => Color32::from_rgb(255, 200, 40),
+        "EXPERT" | "EXTREME" => Color32::from_rgb(255, 60, 80),
+        "MASTER" | "RAW" => Color32::from_rgb(220, 70, 255),
+        "RWS" => Color32::from_rgb(255, 160, 40),
+        "REAL" => Color32::from_rgb(255, 100, 40),
+        _ => Color32::from_rgb(150, 255, 60),
+    }
+}
+
 /// 選曲の難易度の欄（5_difficulty_panel.png）に描いてある、難易度 1〜5 の名前
 const SLOT_NAMES: [&str; library::LEVELS] = ["BASIC", "ADVANCED", "EXTREME", "MASTER", "DTXMANIA"];
 

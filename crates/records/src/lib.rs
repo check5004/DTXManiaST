@@ -556,6 +556,27 @@ impl Records {
         })
     }
 
+    /// 譜面を最後まで遊んだ普通のプレイの達成率。新しい順に `limit` 件まで。
+    /// `before`（セッションの番号）があれば、それより前のプレイだけから
+    pub fn cleared_rates(
+        &self,
+        chart_path: &str,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<f64>> {
+        let mut q = self.conn.prepare(
+            "SELECT p.rate
+             FROM play_scores p
+             JOIN sessions s ON s.id = p.session_id
+             JOIN charts c ON c.id = s.chart_id
+             WHERE c.path = ?1 AND p.cleared AND (?2 IS NULL OR s.id < ?2)
+             ORDER BY s.started_at DESC, s.id DESC
+             LIMIT ?3",
+        )?;
+        q.query_map(params![chart_path, before, limit as i64], |row| row.get(0))?
+            .collect()
+    }
+
     /// 最後まで遊んだ普通のプレイ。すべての譜面の
     pub fn cleared_plays(&self) -> Result<Vec<ClearedPlay>> {
         let mut q = self.conn.prepare(
@@ -1968,6 +1989,34 @@ mod tests {
         assert_eq!(b.rate, None);
         // スコアの無い練習やほかの譜面は数えない
         assert_eq!(r.best_score("other.dtx", None).unwrap().score, None);
+    }
+
+    #[test]
+    fn cleared_rates_are_newest_first_and_skip_the_unfinished() {
+        let mut r = Records::open_in_memory().unwrap();
+        let path = "songs/a/master.dtx";
+        assert!(r.cleared_rates(path, None, 9).unwrap().is_empty());
+        let bar = "2".repeat(64);
+        for (at, rate, cleared) in [
+            (100, 60.0, true),
+            (200, 20.0, false),
+            (300, 72.5, true),
+            (400, 70.0, true),
+        ] {
+            r.save(&chart(1), &scored(at, 1, rate, &bar, cleared))
+                .unwrap();
+        }
+        // 区間練習は数えない
+        r.save(&chart(1), &play(450, 1.0, Vec::new())).unwrap();
+        let now = r
+            .save(&chart(1), &scored(500, 1, 80.0, &bar, true))
+            .unwrap();
+        assert_eq!(
+            r.cleared_rates(path, Some(now), 9).unwrap(),
+            [70.0, 72.5, 60.0]
+        );
+        assert_eq!(r.cleared_rates(path, None, 2).unwrap(), [80.0, 70.0]);
+        assert!(r.cleared_rates("other.dtx", None, 9).unwrap().is_empty());
     }
 
     #[test]

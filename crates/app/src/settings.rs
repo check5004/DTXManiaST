@@ -1573,8 +1573,8 @@ pub const ALL: &[Def] = &[
         name: tr("Pick Up My Chokes", "自分で握ったチョークを拾う"),
         kind: Kind::Toggle { default: true },
         desc: tr(
-            "When you grab a cymbal within 4 seconds of hitting it, and the chart has no choke there, the spot is remembered. After the song, the Details page of the result shows them, and you can add them to the chart (FT twice, or C).\nNeeds a drum kit that sends chokes.",
-            "シンバルを叩いて 4 秒以内に握り、譜面にチョークが無い所なら、その所を覚えておきます。曲のあとの結果の 2 ページ目（詳しい結果）に出し、譜面に書き足せます（FT を 2 回か C）。\nチョークを送れる電子ドラムで使えます。",
+            "When you grab a cymbal within 4 seconds of hitting it, and the chart has no choke there, the spot is remembered. After the song, the Details page of the result shows them, and you can add them to the chart (HH twice, or C).\nNeeds a drum kit that sends chokes.",
+            "シンバルを叩いて 4 秒以内に握り、譜面にチョークが無い所なら、その所を覚えておきます。曲のあとの結果の 2 ページ目（詳しい結果）に出し、譜面に書き足せます（HH を 2 回か C）。\nチョークを送れる電子ドラムで使えます。",
         ),
         in_play: false,
     },

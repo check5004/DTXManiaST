@@ -1,8 +1,8 @@
 //! 結果の画面（上流 `CStageResult`）。
 //! 1 ページ目は NX のスキンの画像で、ランク、判定の数と割合、スコア、達成率とスキル、
 //! 進み具合のバー（今回と前回までのベスト）、ジャケットと曲名を上流と同じ配置で出す。
-//! 1 ページ目の右の空いた場所に、苦手な小節を進み具合のバーの形で足す。
-//! 2 ページ目（←→ で切り替え）は、このアプリで足した分析（苦手な小節、叩き方のくせ）。
+//! 1 ページ目の空いた場所に、自己ベストと前回との差（スコアの下）と、苦手な小節（右）を足す。
+//! 2 ページ目（←→ で切り替え）は、このアプリで足した詳しい結果（小節ごと・パッドごと・叩き方のくせ。`result_detail`）。
 //! 練習の結果は 1 ページだけで、ランクとジャケットの場所に周ごとの成績の表を出す。
 //! どのページも、画面の下にパッドの役目の帯を出す（ドラムだけで、もう一度・区間練習・選曲へ戻るができる）。
 
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use egui::Color32;
 use engine::judge::Tally;
+use engine::practice::Section;
 use i18n::{t, tf};
 use records::{BestScore, PROGRESS_SECTIONS};
 
@@ -21,6 +22,8 @@ use crate::lag_view::LagResult;
 use crate::play_view::{
     Finish, LARGE_RESULT, PanelNumbers, draw_score_digits, draw_skill_panel, rotate_about_center,
 };
+use crate::result_compare::Compare;
+use crate::result_detail::Detail;
 use crate::settings_ui::{self as ui, Pad};
 use crate::sfx::Se;
 use crate::text::Style;
@@ -153,6 +156,8 @@ pub struct ResultInfo {
     pub finish: Finish,
     /// これまでのベスト（今回の前まで）。記録が読めなければ None
     pub best: Option<BestScore>,
+    /// 自己ベストと前回との差（練習と、記録とくらべないプレイでは None）
+    pub compare: Option<Compare>,
     /// 早かった数と遅かった数を出す（NX の `ShowLagHitCount`）。`Some(true)` なら色を入れ替える
     pub lag_counts: Option<bool>,
 }
@@ -169,8 +174,8 @@ pub struct ResultView {
     sounds: Vec<(Duration, Se)>,
     /// 記録を更新した結果を画像で残すことを、もう頼んだ
     captured: bool,
-    /// 詳しい結果（2 ページ目）の縦の位置
-    pub scroll: crate::ui::PageScroll,
+    /// 詳しい結果（2 ページ目）に出すもの。普通のプレイだけ入れる
+    pub detail: Detail,
     /// 拾ったチョークを確かめる画面（2 ページ目から開く。開いているあいだは結果の代わりに出す）
     pub review: Option<Box<crate::choke_review::ChokeReview>>,
 }
@@ -207,7 +212,7 @@ impl ResultView {
             new_record,
             sounds,
             captured: false,
-            scroll: crate::ui::PageScroll::default(),
+            detail: Detail::default(),
             review: None,
         }
     }
@@ -247,14 +252,14 @@ impl ResultView {
         };
     }
 
-    /// 詳しい結果（2 ページ目）が 1 画面に入らず、上下に動かせるか
-    pub fn scrolls(&self) -> bool {
-        self.page == Page::Analysis && !self.info.practice && !self.scroll.fits()
+    /// 詳しい結果で、練習するとよい所を選べる
+    pub fn choosing(&self) -> bool {
+        self.page == Page::Analysis && !self.info.practice && self.detail.has_spots()
     }
 
-    /// 詳しい結果を、見えている高さの `share` 倍だけ動かす（下が正）。動いたら true
-    pub fn scroll_by(&mut self, share: f32) -> bool {
-        self.scrolls() && self.scroll.push(share)
+    /// 詳しい結果で選んでいる、練習する区間
+    pub fn spot(&self) -> Option<Section> {
+        self.choosing().then(|| self.detail.spot()).flatten()
     }
 
     /// 背景（上流：ランクごとの背景があればそれ、無ければ 8_background.jpg）
@@ -304,6 +309,11 @@ impl ResultView {
         }
     }
 
+    /// 普通のプレイの 2 ページ目（詳しい結果）
+    pub fn draw_detail(&self, c: &Canvas, g: &mut Gfx, o: &Outcome) {
+        self.detail.draw(c, g, o, self.info.finish.difficulty);
+    }
+
     /// 画面の下に、パッドの役目の帯を出す（どのページも）
     pub fn draw_legend(&self, c: &Canvas, g: &mut Gfx, o: &Outcome) {
         ui::legend(c, g, &self.hints(o));
@@ -320,7 +330,7 @@ impl ResultView {
         let chokes = o.picked_chokes.as_ref().map(|p| p.written.is_some());
         result_hints(
             self.page,
-            self.scrolls().then(|| self.scroll.at_top()),
+            self.choosing(),
             o.practice.is_some(),
             o.lag.as_ref(),
             replay,
@@ -439,6 +449,9 @@ impl ResultView {
             Top::Score => {
                 if let Some(t) = g.skin.tex("Graphics/7_score numbersGD.png") {
                     draw_score_digits(c, &t, 30.0, 58.0, 30.0, f.score);
+                }
+                if let Some(k) = &self.info.compare {
+                    k.draw(c, g);
                 }
             }
         }
@@ -680,44 +693,46 @@ fn draw_today(c: &Canvas, g: &mut Gfx, m: &crate::today::Mark) {
 }
 
 /// 結果の画面のパッドの役目（`main.rs` の結果の画面のパッドと同じ）。足のパッドは使わない。
-/// `replay` なら、今のプレイのリプレイを見られる（記録に残した普通のプレイ）
+/// `spots` なら、詳しい結果で練習する所を選べる。
+/// `replay` なら、今のプレイのリプレイを見られる（記録に残した普通のプレイ）。
 /// `chokes` は拾ったチョークがあるか（`Some(true)` なら譜面に書き足した後）
-/// 結果の画面の下の帯。`scroll` は詳しい結果が上下に動かせるとき、一番上にいるか（全部見えていれば None）
 fn result_hints(
     page: Page,
-    scroll: Option<bool>,
+    spots: bool,
     practice: bool,
     lag: Option<&LagResult>,
     replay: bool,
     chokes: Option<bool>,
 ) -> Vec<ui::Hint<'static>> {
     const BOTH: &[Pad] = &[Pad::HT, Pad::LT];
-    let first_page = t("Score and Rank (←)", "スコアとランク（←）");
-    let turn: Vec<ui::Hint<'static>> = match (page, practice, scroll) {
-        (Page::Summary, true, _) => vec![(BOTH, t("Loop Table (→)", "周ごとの表（→）"))],
-        (Page::Summary, false, _) => vec![(BOTH, t("Details (→)", "詳しい結果（→）"))],
-        (Page::Analysis, true, _) => vec![(BOTH, t("Practice Result (←)", "練習の結果（←）"))],
-        (Page::Analysis, false, None) => vec![(BOTH, first_page)],
-        // 1 画面に入らないときは上下に動かす。一番上で HT を叩くと 1 ページ目に戻る
-        (Page::Analysis, false, Some(true)) => vec![
-            (&[Pad::HT], first_page),
-            (&[Pad::LT], t("More (↓)", "続きを見る（↓）")),
-        ],
-        (Page::Analysis, false, Some(false)) => {
-            vec![(BOTH, t("Scroll (↑↓)", "上下に動かす（↑↓）"))]
-        }
-    };
+    let details = page == Page::Analysis && !practice;
     let mut v: Vec<ui::Hint<'static>> =
         vec![(&[Pad::SD], t("×2 Play Again (R)", "×2 もう一度（R）"))];
-    // 練習の結果からは練習メニューへ戻る（CY・LC・RD のどれでも）
-    if !practice {
+    if spots {
+        v.push((BOTH, t("Choose a Spot (↑↓)", "練習する所を選ぶ（↑↓）")));
+        v.push((
+            &[Pad::RD],
+            t("×2 Practice It (P)", "×2 選んだ所を練習（P）"),
+        ));
+    } else if !practice {
+        // 練習の結果からは練習メニューへ戻る（CY・LC・RD のどれでも）
         v.push((
             &[Pad::RD],
             t("×2 Practice a Section (P)", "×2 区間練習（P）"),
         ));
     }
-    if replay {
-        v.push((&[Pad::HH], t("×2 Replay (V)", "×2 リプレイ（V）")));
+    match chokes {
+        // 拾ったチョークを譜面に書き足す（詳しい結果だけ。リプレイは 1 ページ目から）
+        Some(written) if details => v.push((
+            &[Pad::HH],
+            if written {
+                t("×2 Undo Chokes (C)", "×2 チョークを元に戻す（C）")
+            } else {
+                t("×2 Check Chokes (C)", "×2 チョークを確かめる（C）")
+            },
+        )),
+        _ if replay => v.push((&[Pad::HH], t("×2 Replay (V)", "×2 リプレイ（V）"))),
+        _ => {}
     }
     // ずれの板のおすすめ（板は 1 ページ目だけ）
     if page == Page::Summary
@@ -738,26 +753,13 @@ fn result_hints(
             ));
         }
     }
-    // 拾ったチョークを譜面に書き足す（2 ページ目だけ）
-    if page == Page::Analysis
-        && let Some(written) = chokes
-    {
-        v.push(if written {
-            (
-                &[Pad::FT],
-                t("×2 Remove Added Chokes (C)", "×2 チョークを元に戻す（C）"),
-            )
-        } else {
-            (
-                &[Pad::FT],
-                t(
-                    "×2 Check and Add Chokes (C)",
-                    "×2 チョークを確かめて書く（C）",
-                ),
-            )
-        });
-    }
-    v.extend(turn);
+    v.push(match (page, practice) {
+        (Page::Summary, true) => (BOTH, t("Loop Table (→)", "周ごとの表（→）")),
+        (Page::Summary, false) => (BOTH, t("Details (→)", "詳しい結果（→）")),
+        (Page::Analysis, true) => (BOTH, t("Practice Result (←)", "練習の結果（←）")),
+        // 詳しい結果の HT・LT は、練習する所を選ぶのに使う
+        (Page::Analysis, false) => (&[Pad::FT], t("Score and Rank (←)", "スコアとランク（←）")),
+    });
     v.push(if practice {
         (
             &[Pad::CY, Pad::RD, Pad::LC],
@@ -915,6 +917,7 @@ mod tests {
                 difficulty: 0,
             },
             best,
+            compare: None,
             lag_counts: None,
         }
     }
@@ -1000,7 +1003,7 @@ mod tests {
                 .is_some_and(|x| x.1.starts_with("×2 "))
         };
         // 練習の結果：SD でもう一度、CY・RD・LC で練習メニューへ（選曲へは戻らない）
-        let h = result_hints(Page::Summary, None, true, None, false, None);
+        let h = result_hints(Page::Summary, false, true, None, false, None);
         assert_eq!(pads(&h, "もう一度"), Some(vec![Pad::SD]));
         assert_eq!(
             pads(&h, "練習メニューへ"),
@@ -1023,7 +1026,7 @@ mod tests {
             applied: None,
             swapped: false,
         };
-        let h = result_hints(Page::Summary, None, false, Some(&lag), true, None);
+        let h = result_hints(Page::Summary, false, false, Some(&lag), true, None);
         assert_eq!(pads(&h, "区間練習"), Some(vec![Pad::RD]));
         assert_eq!(pads(&h, "リプレイ"), Some(vec![Pad::HH]));
         assert_eq!(pads(&h, "おすすめの補正にする"), Some(vec![Pad::FT]));
@@ -1034,7 +1037,7 @@ mod tests {
         assert!(!twice(&h, "選曲へ"));
         assert_eq!(
             pads(
-                &result_hints(Page::Analysis, None, false, Some(&lag), true, None),
+                &result_hints(Page::Analysis, true, false, Some(&lag), true, None),
                 "補正"
             ),
             None
@@ -1048,7 +1051,7 @@ mod tests {
         };
         assert_eq!(
             pads(
-                &result_hints(Page::Summary, None, false, Some(&none), false, None),
+                &result_hints(Page::Summary, false, false, Some(&none), false, None),
                 "補正"
             ),
             None
@@ -1056,31 +1059,37 @@ mod tests {
         // 記録に残らなかったプレイ（自動演奏で飛ばしたものなど）はリプレイを出さない
         assert_eq!(
             pads(
-                &result_hints(Page::Summary, None, false, Some(&none), false, None),
+                &result_hints(Page::Summary, false, false, Some(&none), false, None),
                 "リプレイ"
             ),
             None
         );
-        // 拾ったチョークは 2 ページ目の FT（1 ページ目の FT は補正のまま）
-        let h = result_hints(Page::Analysis, None, false, None, true, Some(false));
-        assert_eq!(pads(&h, "チョークを確かめて書く"), Some(vec![Pad::FT]));
-        assert!(twice(&h, "チョークを確かめて書く"));
-        let h = result_hints(Page::Analysis, None, false, None, true, Some(true));
-        assert_eq!(pads(&h, "チョークを元に戻す"), Some(vec![Pad::FT]));
-        let h = result_hints(Page::Summary, None, false, Some(&none), true, Some(false));
-        assert_eq!(pads(&h, "チョークを確かめて書く"), None);
-        // 詳しい結果が 1 画面に入らないとき：一番上では HT で前のページ・LT で続き、途中では上下に動かす
-        let h = result_hints(Page::Analysis, Some(true), false, None, true, None);
-        assert_eq!(pads(&h, "スコアとランク"), Some(vec![Pad::HT]));
-        assert_eq!(pads(&h, "続きを見る"), Some(vec![Pad::LT]));
-        let h = result_hints(Page::Analysis, Some(false), false, None, true, None);
-        assert_eq!(pads(&h, "上下に動かす"), Some(vec![Pad::HT, Pad::LT]));
-        assert_eq!(pads(&h, "スコアとランク"), None);
+        // 拾ったチョークは、2 ページ目ではリプレイの代わりに HH（1 ページ目の HH はリプレイのまま）
+        let h = result_hints(Page::Analysis, true, false, None, true, Some(false));
+        assert_eq!(pads(&h, "チョークを確かめる"), Some(vec![Pad::HH]));
+        assert!(twice(&h, "チョークを確かめる"));
+        assert_eq!(pads(&h, "リプレイ"), None);
+        let h = result_hints(Page::Analysis, true, false, None, true, Some(true));
+        assert_eq!(pads(&h, "チョークを元に戻す"), Some(vec![Pad::HH]));
+        let h = result_hints(Page::Summary, false, false, Some(&none), true, Some(false));
+        assert_eq!(pads(&h, "チョーク"), None);
+        assert_eq!(pads(&h, "リプレイ"), Some(vec![Pad::HH]));
+        // 詳しい結果：HT・LT で練習する所を選んで RD で練習、FT で 1 ページ目に戻る
+        let h = result_hints(Page::Analysis, true, false, None, true, None);
+        assert_eq!(pads(&h, "練習する所を選ぶ"), Some(vec![Pad::HT, Pad::LT]));
+        assert_eq!(pads(&h, "選んだ所を練習"), Some(vec![Pad::RD]));
+        assert!(twice(&h, "選んだ所を練習"));
+        assert_eq!(pads(&h, "スコアとランク"), Some(vec![Pad::FT]));
+        // 苦手な所が無ければ、区間練習だけ
+        let h = result_hints(Page::Analysis, false, false, None, true, None);
+        assert_eq!(pads(&h, "練習する所を選ぶ"), None);
+        assert_eq!(pads(&h, "区間練習"), Some(vec![Pad::RD]));
+        assert_eq!(pads(&h, "スコアとランク"), Some(vec![Pad::FT]));
         // 足のパッドは使わない
         for page in [Page::Summary, Page::Analysis] {
             for practice in [true, false] {
                 assert!(
-                    result_hints(page, None, practice, None, !practice, None)
+                    result_hints(page, false, practice, None, !practice, None)
                         .iter()
                         .all(|h| !h.0.contains(&Pad::BD))
                 );

@@ -440,6 +440,17 @@ impl History {
             .ok()
     }
 
+    /// 譜面を最後まで遊んだ達成率。新しい順に `limit` 件まで（`before` は [`Self::best_score`] と同じ）
+    pub fn cleared_rates(&self, path: &Path, before: Option<i64>, limit: usize) -> Vec<f64> {
+        let Some(records) = self.records.as_ref() else {
+            return Vec::new();
+        };
+        records
+            .cleared_rates(&path.to_string_lossy(), before, limit)
+            .map_err(|e| log::warn!("cannot read the records: {e}"))
+            .unwrap_or_default()
+    }
+
     /// 譜面のスコアの順位（選曲のランキング）。高い順に `limit` 件まで。記録が読めなければ空
     pub fn ranking(&self, path: &Path, limit: usize) -> Vec<RankEntry> {
         let Some(records) = self.records.as_ref() else {

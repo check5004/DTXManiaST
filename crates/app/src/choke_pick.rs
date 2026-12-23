@@ -416,8 +416,6 @@ pub struct WrittenChokes {
 #[derive(Debug, Clone)]
 pub struct PickedChokes {
     pub list: Vec<PickedChoke>,
-    /// 譜面の小節の数（帯に使う）
-    pub measures: u32,
     /// 書き足した（元に戻せる）
     pub written: Option<WrittenChokes>,
 }

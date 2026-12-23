@@ -85,6 +85,8 @@ mod ranking_view;
 mod records_view;
 mod replay;
 mod replay_view;
+mod result_compare;
+mod result_detail;
 mod result_drill;
 mod result_training;
 mod result_view;
@@ -163,6 +165,8 @@ use crate::practice_menu::{Done, Finished, MenuInput, MenuMouse, PracticeMenu, S
 use crate::ranking_view::{RankInput, Ranking};
 use crate::records_view::{RecordsAction, RecordsInput, RecordsView};
 use crate::replay_view::{Back, ReplayRun};
+use crate::result_compare::Compare;
+use crate::result_detail::Detail;
 use crate::result_view::{Page, ResultInfo, ResultView};
 use crate::section_sound::SectionAudio;
 use crate::select::{PREVIEW_WAIT, SelectView};
@@ -516,7 +520,7 @@ enum Guarded {
     Replay,
     /// 結果の画面の補正のおすすめ（1 ページ目の FT。キーボードは O）
     Advice,
-    /// 結果の画面で、拾ったチョークを確かめる画面を開く・書き足したものを元に戻す（2 ページ目の FT。
+    /// 結果の画面で、拾ったチョークを確かめる画面を開く・書き足したものを元に戻す（2 ページ目の HH。
     /// キーボードは C）。開くのは確かめを出さずに 2 回目で開く
     Chokes,
     /// 拾ったチョークを確かめる画面で、譜面に書き足す（CY。キーボードは C）
@@ -806,11 +810,6 @@ const LOST_BGM_NOTICE_FOR: Duration = Duration::from_secs(6);
 
 /// 遊んでいるあいだ、マウスをこれだけ（秒）動かさなければ矢印を隠す
 const POINTER_HIDE_S: f32 = 2.0;
-
-/// 詳しい結果を 1 回で動かす量（見えている高さに対する割合）。パッド、矢印キー、PageUp と PageDown
-const SCROLL_HIT: f32 = 0.4;
-const SCROLL_KEY: f32 = 0.12;
-const SCROLL_PAGE: f32 = 0.85;
 
 /// 演奏中に譜面の音（叩いた音）を切り替えるキー。キーボードで叩くキー（A〜L、Q、Z）から離しておく
 /// （前の M は J・K のすぐ下で、叩くつもりで押すと気づかないうちに切れてしまう）
@@ -3406,7 +3405,14 @@ impl App {
             .config
             .show_lag_hit_count
             .then_some(self.config.show_lag_time_color == 1);
-        let view = ResultView::new(ResultInfo {
+        let whole = cleared && !practice && drill.is_none();
+        let compare = best.as_ref().filter(|_| whole).map(|b| {
+            let earlier = self
+                .history
+                .cleared_rates(&p.path, session, Compare::PLAYS - 1);
+            Compare::new(finish.rate, b.rate, &earlier)
+        });
+        let mut view = ResultView::new(ResultInfo {
             player: self.config.player_name.clone(),
             title: outcome.title.clone(),
             artist: outcome.artist.clone(),
@@ -3416,11 +3422,16 @@ impl App {
             notes: outcome.notes,
             practice,
             drill: drill.is_some(),
-            cleared: cleared && !practice && drill.is_none(),
+            cleared: whole,
             finish,
             best,
+            compare,
             lag_counts,
         });
+        if !practice && drill.is_none() {
+            let layout = lane_layout::Layout::from_settings(&self.config.settings);
+            view.detail = Detail::new(&outcome, &layout);
+        }
         self.screen = Screen::Result(Box::new(outcome), Box::new(view));
         self.songs.set_stats(stats);
     }
@@ -5371,7 +5382,7 @@ impl App {
             Screen::Config(..) | Screen::Drills(_) | Screen::Records(_) => true,
             // 選曲の ← → は並べ替え（変えるたびに名前を読み上げる）なので 1 つずつ
             Screen::Select => self.menu.is_some() || up_down,
-            Screen::Result(_, view) => up_down && (view.review.is_some() || view.scrolls()),
+            Screen::Result(_, view) => up_down && (view.review.is_some() || view.choosing()),
             _ => false,
         }
     }
@@ -5606,12 +5617,13 @@ impl App {
                     view.turn();
                     self.sfx.play(Se::Change);
                 }
-                KeyCode::ArrowUp => self.scroll_result(-SCROLL_KEY),
-                KeyCode::ArrowDown => self.scroll_result(SCROLL_KEY),
-                KeyCode::PageUp => self.scroll_result(-SCROLL_PAGE),
-                KeyCode::PageDown => self.scroll_result(SCROLL_PAGE),
+                KeyCode::ArrowUp => self.choose_spot(-1),
+                KeyCode::ArrowDown => self.choose_spot(1),
                 KeyCode::KeyR => self.result_action(ui::ResultAction::Retry),
-                KeyCode::KeyP => self.result_action(ui::ResultAction::Practice(None)),
+                KeyCode::KeyP => {
+                    let spot = view.spot();
+                    self.result_action(ui::ResultAction::Practice(spot));
+                }
                 KeyCode::KeyO => self.toggle_result_advice(),
                 KeyCode::KeyC => self.toggle_picked_chokes(),
                 KeyCode::KeyV => self.result_replay(),
@@ -6059,7 +6071,8 @@ impl App {
         self.gate.observe(scene, Instant::now());
     }
 
-    /// パッド `lane` が 2 回叩いて確かめる操作なら、それ（結果の SD・RD・HH・FT、基礎練習の HH・RD、リプレイの RD）
+    /// パッド `lane` が 2 回叩いて確かめる操作なら、それ（結果の SD・RD・HH と 1 ページ目の FT、
+    /// 基礎練習の HH・RD、リプレイの RD）
     fn guarded_for(&self, lane: DrumLane) -> Option<Guarded> {
         if self.quick.is_some() || self.menu.is_some() {
             return None;
@@ -6076,11 +6089,17 @@ impl App {
             (Screen::Result(o, _), DrumLane::RD) if o.practice.is_none() && o.drill.is_none() => {
                 Some(Guarded::Practice)
             }
-            (Screen::Result(..), DrumLane::HH | DrumLane::HHO) => Some(Guarded::Replay),
-            (Screen::Result(_, view), DrumLane::FT) if view.page == Page::Analysis => {
+            // 詳しい結果では、拾ったチョークがあればそれを確かめる
+            (Screen::Result(o, view), DrumLane::HH | DrumLane::HHO)
+                if view.page == Page::Analysis && o.picked_chokes.is_some() =>
+            {
                 Some(Guarded::Chokes)
             }
-            (Screen::Result(..), DrumLane::FT) => Some(Guarded::Advice),
+            (Screen::Result(..), DrumLane::HH | DrumLane::HHO) => Some(Guarded::Replay),
+            // 詳しい結果の FT は 1 ページ目に戻る
+            (Screen::Result(_, view), DrumLane::FT) if view.page == Page::Summary => {
+                Some(Guarded::Advice)
+            }
             (Screen::Drills(_), DrumLane::HH | DrumLane::HHO) => Some(Guarded::DrillWay),
             (Screen::Drills(_), DrumLane::RD) => Some(Guarded::DrillLead),
             (Screen::Replay(_), DrumLane::RD) => Some(Guarded::ReplayPractice),
@@ -6103,10 +6122,16 @@ impl App {
                     t("Play this song again?", "この曲をもう一度遊びますか？")
                 }
             }
-            (Screen::Result(o, _), Guarded::Practice) if o.today.is_none() => t(
-                "Open the practice menu for this song?",
-                "この曲の練習メニューを開きますか？",
-            ),
+            (Screen::Result(o, view), Guarded::Practice) if o.today.is_none() => {
+                if let Some(s) = view.spot() {
+                    let label = practice::section_label(s);
+                    return Some(tf!("Practice {label}?", "{label} を練習しますか？"));
+                }
+                t(
+                    "Open the practice menu for this song?",
+                    "この曲の練習メニューを開きますか？",
+                )
+            }
             (Screen::Result(o, _), Guarded::Replay)
                 if o.session_id.is_some() && o.practice.is_none() && o.drill.is_none() =>
             {
@@ -6212,7 +6237,13 @@ impl App {
         }
         match c.action {
             Guarded::Retry => self.result_action(ui::ResultAction::Retry),
-            Guarded::Practice => self.result_action(ui::ResultAction::Practice(None)),
+            Guarded::Practice => {
+                let spot = match &self.screen {
+                    Screen::Result(_, view) => view.spot(),
+                    _ => None,
+                };
+                self.result_action(ui::ResultAction::Practice(spot));
+            }
             Guarded::Replay => self.result_replay(),
             Guarded::Advice => self.toggle_result_advice(),
             Guarded::Chokes => self.toggle_picked_chokes(),
@@ -6591,8 +6622,10 @@ impl App {
                 // もう一度の SD、区間練習の RD、リプレイの HH、補正の FT は 2 回叩いて確かめる（`guarded_for`）
                 DrumLane::RD => self.result_action(ui::ResultAction::Practice(None)),
                 // 選曲と同じく HT と LT で動かす
-                DrumLane::HT => self.result_up_down(false),
-                DrumLane::LT => self.result_up_down(true),
+                DrumLane::HT => self.result_up_down(-1),
+                DrumLane::LT => self.result_up_down(1),
+                // 詳しい結果から 1 ページ目へ（1 ページ目の FT は補正のおすすめで、上の `guarded_for` が受ける）
+                DrumLane::FT => self.turn_result(),
                 _ => {}
             },
             Screen::Replay(_) => self.replay_input(lane),
@@ -6858,24 +6891,27 @@ impl App {
         }
     }
 
-    /// 結果の画面の HT（`down` が false）と LT。ページを切り替える。詳しい結果が 1 画面に入らないときは
-    /// 上下に動かし、一番上で HT を叩くと 1 ページ目に戻る（一番下の LT では何もしない）
-    fn result_up_down(&mut self, down: bool) {
-        let Screen::Result(_, view) = &mut self.screen else {
-            return;
-        };
-        if view.scroll_by(if down { SCROLL_HIT } else { -SCROLL_HIT }) {
-            self.sfx.play(Se::Move);
-        } else if !(down && view.scrolls()) {
+    /// 結果の画面の HT（-1）と LT（1）。詳しい結果では練習する所を選び、ほかではページを切り替える
+    fn result_up_down(&mut self, by: i32) {
+        match &self.screen {
+            Screen::Result(_, view) if view.choosing() => self.choose_spot(by),
+            _ => self.turn_result(),
+        }
+    }
+
+    /// 結果の画面のページを切り替える
+    fn turn_result(&mut self) {
+        if let Screen::Result(_, view) = &mut self.screen {
             view.turn();
             self.sfx.play(Se::Change);
         }
     }
 
-    /// 詳しい結果をキーボードで上下に動かす（端では何もしない）
-    fn scroll_result(&mut self, share: f32) {
+    /// 詳しい結果で、練習する所を上（-1）か下（1）へ選び直す（端では何もしない）
+    fn choose_spot(&mut self, by: i32) {
         if let Screen::Result(_, view) = &mut self.screen
-            && view.scroll_by(share)
+            && view.choosing()
+            && view.detail.step(by)
         {
             self.sfx.play(Se::Move);
         }
@@ -7028,10 +7064,6 @@ impl App {
         if self.after_close.is_some() {
             return;
         }
-        if action == ui::ResultAction::Chokes {
-            self.toggle_picked_chokes();
-            return;
-        }
         if let ui::ResultAction::Review(input) = action {
             self.review_input(input);
             return;
@@ -7052,9 +7084,7 @@ impl App {
                     return;
                 }
                 ui::ResultAction::Retry => {}
-                ui::ResultAction::Practice(_)
-                | ui::ResultAction::Chokes
-                | ui::ResultAction::Review(_) => return,
+                ui::ResultAction::Practice(_) | ui::ResultAction::Review(_) => return,
             }
         } else if action == ui::ResultAction::Next {
             return;
@@ -7092,8 +7122,8 @@ impl App {
                 self.sfx.play(Se::Cancel);
                 self.close_then(AfterClose::Select, Duration::ZERO);
             }
-            // 次へは今日のメニューの結果だけ、チョークはどの結果でも（上で受けている）
-            ui::ResultAction::Next | ui::ResultAction::Chokes | ui::ResultAction::Review(_) => {}
+            // 次へは今日のメニューの結果だけ、チョークを確かめる画面の操作は上で受けている
+            ui::ResultAction::Next | ui::ResultAction::Review(_) => {}
             // もう一度は特殊な音の扱いを聞かない（読み込みの画面の 1 行から HH 2 回で選び直せる）
             ui::ResultAction::Retry => match options {
                 Some(o) => self.start_practice(path, o),
@@ -7409,10 +7439,22 @@ impl App {
         if self.after_close.is_some() || self.applying.is_some() {
             return;
         }
-        if let Screen::Failed(view) = &mut self.screen {
-            view.pick(i);
-            let next = view.next();
-            self.failed_next(next);
+        match &mut self.screen {
+            Screen::Failed(view) => {
+                view.pick(i);
+                let next = view.next();
+                self.failed_next(next);
+            }
+            // 詳しい結果の練習するとよい所。1 回目で選び、選んでいる行をもう一度押すと練習メニューへ
+            Screen::Result(_, view) if view.choosing() => {
+                if view.detail.pick(i) {
+                    let spot = view.spot();
+                    self.result_action(ui::ResultAction::Practice(spot));
+                } else {
+                    self.sfx.play(Se::Move);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -7770,10 +7812,7 @@ impl App {
                         Page::Summary => view.draw_summary(&c, &mut self.gfx, o),
                         Page::Analysis => match &o.practice {
                             Some(p) => view.draw_practice_laps(&c, &mut self.gfx, p),
-                            None => {
-                                *result_actions =
-                                    ui::draw_result(ui, &mut self.gfx, o, &mut view.scroll);
-                            }
+                            None => view.draw_detail(&c, &mut self.gfx, o),
                         },
                     }
                     view.draw_legend(&c, &mut self.gfx, o);
