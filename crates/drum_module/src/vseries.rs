@@ -394,6 +394,9 @@ pub const KIT_NAME: Field = Field {
     kind: Kind::Byte,
 };
 
+/// [KitCommon] のキット全体の音量（[`UNIT_VOLUME`] と同じ形。-601 が -INF）
+pub const KIT_VOLUME: Field = Field::signed(0x50);
+
 /// キットの名前を読む（後ろの空白は除く）
 pub fn kit_name(block: &[u8]) -> Option<String> {
     let raw = KIT_NAME.raw(block)?;
@@ -592,6 +595,10 @@ mod tests {
         assert_eq!(volume_label(-125), "-12.5 dB");
         assert!(volume_in_range(60) && !volume_in_range(61));
         assert_eq!(LAYER_SWITCH.encode(1), vec![1]);
+        // キット全体の音量は KitCommon の 00 50〜00 53（名前を読むのと同じ塊に入っている）
+        assert_eq!(kit_common(3).at(KIT_VOLUME.offset).hex(), "04 08 00 50");
+        assert!(KIT_VOLUME.offset as usize + KIT_VOLUME.len <= kit_common(1).size as usize);
+        assert_eq!(KIT_VOLUME.encode(VOLUME_OFF), vec![0x0F, 0x0D, 0x0A, 0x07]);
     }
 
     #[test]

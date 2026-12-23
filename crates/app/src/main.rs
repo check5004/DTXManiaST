@@ -586,8 +586,8 @@ struct App {
     kits: module_kits::Kits,
     /// 簡易設定で V51 のキットを選んで、V51 を切り替えている（簡易設定を閉じたら前のキットに戻す）
     auditioning: bool,
-    /// 譜面の音で鳴らすパッドの用意を音源に頼んだ（頼みの番号と、音源の機器の割り当て）。答えを待っている
-    pad_wait: Option<(u64, BTreeMap<u8, engine::input::Target>)>,
+    /// 譜面の音で鳴らすパッドの用意を音源に頼んだ。答えを待っている
+    pad_wait: Option<PadWait>,
     /// 最後に頼んだ番号
     pad_ticket: u64,
     /// 音源のパッドの音を消すことがある演奏をしている（終わったら戻す）
@@ -737,6 +737,23 @@ const HIT_SOUND_KEY_NAME: &str = "F2";
 
 /// FPS と遅延の表示を切り替えるキー（どの画面でも。出さない → 小さく → 詳しく）
 const MONITOR_KEY: KeyCode = KeyCode::F9;
+
+/// 譜面の音で鳴らすパッドの、音源への頼み（[`App::prepare_pads`]）
+struct PadWait {
+    /// 頼みの番号（前の曲の答えと取り違えない）
+    ticket: u64,
+    /// 音源の MIDI 入力の割り当て
+    targets: BTreeMap<u8, engine::input::Target>,
+    /// 頼んだ時刻
+    asked: Instant,
+    /// 届いた答え（演奏の画面で予定を立てるまで置いておく）
+    units: Option<pad_mute::Units>,
+    /// 遅れていることをログに書いた
+    late_logged: bool,
+}
+
+/// 音源のパッドの用意がこれより遅れたらログに書く
+const PAD_LATE: Duration = Duration::from_secs(5);
 
 /// シャッターを閉じ終えたら移る先
 enum AfterClose {
@@ -2049,36 +2066,91 @@ impl App {
             return;
         }
         self.pad_ticket += 1;
+        log::info!(
+            "chart sounds: asking the {} to get pads {needed:?} ready (request {})",
+            model.name,
+            self.pad_ticket
+        );
         self.kits
             .prepare_pads(self.pad_ticket, targets.keys().copied().collect(), needed);
-        self.pad_wait = Some((self.pad_ticket, targets));
+        self.pad_wait = Some(PadWait {
+            ticket: self.pad_ticket,
+            targets,
+            asked: Instant::now(),
+            units: None,
+            late_logged: false,
+        });
     }
 
     /// 演奏しているあいだ、譜面の音で鳴らす音符の前後で音源のパッドの音を消す・戻す（画面のフレームごと）。
     /// 演奏の画面でなくなったら全部戻す
     fn pump_pad_mute(&mut self) {
+        // 音源から届いた答え（前の曲に頼んだものは使わない）
+        for (ticket, units) in self.kits.ready_pads() {
+            match &mut self.pad_wait {
+                Some(w) if w.ticket == ticket => w.units = Some(units),
+                _ => log::info!(
+                    "chart sounds: pads for an earlier play (request {ticket}) are not used"
+                ),
+            }
+        }
         let Screen::Play(play, _) = &mut self.screen else {
-            if std::mem::take(&mut self.pads_live) || self.pad_wait.take().is_some() {
+            let waiting = self.pad_wait.take();
+            if let Some(w) = &waiting
+                && w.units.is_none()
+            {
+                log::info!(
+                    "chart sounds: left the play before the pads were ready (request {})",
+                    w.ticket
+                );
+            }
+            if std::mem::take(&mut self.pads_live) || waiting.is_some() {
                 self.kits.release_pads();
             }
             return;
         };
-        if let Some((ticket, _)) = &self.pad_wait {
-            let ready = {
-                let mut st = self.kits.state();
-                match &st.pads {
-                    Some((t, _)) if t == ticket => st.pads.take(),
-                    _ => None,
+        if let Some(w) = &mut self.pad_wait {
+            if w.units.is_some() {
+                if let Some(PadWait {
+                    targets,
+                    units: Some(units),
+                    ..
+                }) = self.pad_wait.take()
+                {
+                    play.set_pad_units(targets, units);
+                    self.pads_live = true;
                 }
-            };
-            if let (Some((_, units)), Some((_, targets))) = (ready, self.pad_wait.take()) {
-                play.set_pad_units(targets, units);
-                self.pads_live = true;
+            } else if !w.late_logged && w.asked.elapsed() >= PAD_LATE {
+                w.late_logged = true;
+                log::warn!(
+                    "chart sounds: the pads are not ready after {} s (request {})",
+                    PAD_LATE.as_secs(),
+                    w.ticket
+                );
             }
         }
         if self.pads_live {
             self.kits.mute_pads(play.pad_changes());
         }
+    }
+
+    /// 叩いた音を鳴らして演奏しているあいだは、つないでいる音源のキット全体の音を消す（設定で選んでいれば）。
+    /// 止めたとき・曲が終わったとき・演奏の画面を離れたときは戻す（音源へは変わったときだけ送る）
+    fn pump_kit_mute(&mut self) {
+        let on = match &self.screen {
+            // 基礎練習は譜面の音が無い（叩いた音はいつも音源の音）
+            Screen::Play(play, _) => {
+                play.drum_sounds
+                    && play.drill.is_none()
+                    && play.replay().is_none()
+                    && !play.paused()
+                    && !play.finished()
+                    && self.config.settings.flag(settings::MUTE_MODULE)
+                    && self.kits.model().is_some()
+            }
+            _ => false,
+        };
+        self.kits.mute_kit(on);
     }
 
     /// 演奏中のやり直し。読み込みの画面を出さずにすぐ始める
@@ -2611,6 +2683,7 @@ impl App {
         }
         self.pump_kit_demo();
         self.pump_pad_mute();
+        self.pump_kit_mute();
         // ドラムの音のバランスの画面は、選曲（簡易設定）か設定の画面の上だけ
         if self.mixer.is_some() && !matches!(self.screen, Screen::Select | Screen::Config(..)) {
             self.close_mixer();
