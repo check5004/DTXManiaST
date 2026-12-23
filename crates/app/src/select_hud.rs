@@ -2,11 +2,12 @@
 //! 右の曲の並びの下に、操作の説明（最後に使ったのがパッドならパッド、キーボードならキーの名前）。
 //! v2.0 の配置は動かさず、パネルやグラフにも重ねない。
 
-use egui::Color32;
+use egui::{Color32, Rect, pos2, vec2};
 use i18n::{t, tf};
 use library::{Node, SortKind};
+use winit::keyboard::KeyCode;
 
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::settings_ui::{self as ui, Pad};
 use crate::songs::SongList;
 
@@ -79,7 +80,9 @@ pub fn place(songs: &SongList) -> (String, String) {
         SortKind::Artist => Some(t("Artist", "アーティスト")),
         _ => None,
     };
-    let name = if boxes.is_empty() {
+    let name = if songs.hits().is_some() {
+        t("Search Results", "検索の結果").to_owned()
+    } else if boxes.is_empty() {
         top_name(songs.sort()).to_owned()
     } else {
         let crumbs: Vec<&str> = by.into_iter().chain(boxes).collect();
@@ -171,13 +174,17 @@ pub fn band(
 pub struct Hint {
     pub pads: &'static [Pad],
     pub pad_does: &'static str,
-    pub keys: &'static [&'static str],
+    pub keys: &'static [(&'static str, KeyCode)],
     pub key_does: &'static str,
 }
 
 impl Hint {
     /// パッドでもキーでも同じ名前の操作
-    pub fn new(pads: &'static [Pad], keys: &'static [&'static str], does: &'static str) -> Self {
+    pub fn new(
+        pads: &'static [Pad],
+        keys: &'static [(&'static str, KeyCode)],
+        does: &'static str,
+    ) -> Self {
         Self {
             pads,
             pad_does: does,
@@ -187,24 +194,47 @@ impl Hint {
     }
 }
 
-/// いつもの選曲の操作
-pub fn hints() -> Vec<Hint> {
-    vec![
-        Hint::new(&[Pad::HT, Pad::LT], &["↑", "↓"], t("Song", "曲")),
-        Hint::new(&[Pad::CY], &["Enter"], t("Select", "決定")),
+pub const UP_DOWN: &[(&str, KeyCode)] = &[("↑", KeyCode::ArrowUp), ("↓", KeyCode::ArrowDown)];
+pub const ENTER: &[(&str, KeyCode)] = &[("Enter", KeyCode::Enter)];
+pub const ESC: &[(&str, KeyCode)] = &[("Esc", KeyCode::Escape)];
+
+/// 選曲の操作。`searching` は検索の欄を開いている
+pub fn hints(searching: bool) -> Vec<Hint> {
+    const LEFT_RIGHT: &[(&str, KeyCode)] = &[("←", KeyCode::ArrowLeft), ("→", KeyCode::ArrowRight)];
+    let mut out = vec![
+        Hint::new(&[Pad::HT, Pad::LT], UP_DOWN, t("Song", "曲")),
+        Hint::new(&[Pad::CY], ENTER, t("Select", "決定")),
         Hint {
             pads: &[Pad::HH],
             pad_does: t("Difficulty ×2", "2 回で難易度"),
-            keys: &["Tab"],
+            keys: &[("Tab", KeyCode::Tab)],
             key_does: t("Difficulty", "難易度"),
         },
-        Hint::new(&[Pad::SD, Pad::FT], &["←", "→"], t("Sort", "並べ替え")),
-        Hint::new(&[Pad::RD], &["F2"], t("Practice & More", "練習・設定")),
-        Hint::new(&[Pad::LC], &["Esc"], t("Back", "戻る")),
-    ]
+    ];
+    if !searching {
+        let sort = t("Sort", "並べ替え");
+        out.push(Hint::new(&[Pad::SD, Pad::FT], LEFT_RIGHT, sort));
+    }
+    out.push(Hint::new(
+        &[Pad::RD],
+        &[("F2", KeyCode::F2)],
+        t("Practice & More", "練習・設定"),
+    ));
+    if searching {
+        out.push(Hint::new(
+            &[Pad::LC],
+            ESC,
+            t("Close Search", "検索を閉じる"),
+        ));
+    } else {
+        // 検索は字を打つので、キーボードを使っているときだけ
+        out.push(Hint::new(&[], &[("F3", KeyCode::F3)], t("Search", "検索")));
+        out.push(Hint::new(&[Pad::LC], ESC, t("Back", "戻る")));
+    }
+    out
 }
 
-/// 曲の並びの下の、操作の説明。`pads` ならパッドの名前、そうでなければキーの名前で
+/// 曲の並びの下の、操作の説明。`pads` ならパッドの名前、そうでなければキーの名前で。マウスでも押せる
 pub fn legend(c: &Canvas, g: &mut Gfx, hints: &[Hint], pads: bool) {
     const Y: f32 = ui::LEGEND_Y;
     const FADE: f32 = 24.0;
@@ -214,18 +244,19 @@ pub fn legend(c: &Canvas, g: &mut Gfx, hints: &[Hint], pads: bool) {
     c.fill(left + FADE, Y, 1280.0 - left - FADE, ui::LEGEND_H, ground);
     let chip = ui::bold(12.5, Color32::from_rgb(20, 18, 26));
     let label = ui::plain(13.0, ui::TEXT);
-    // 1 つぶんの、印の名前と色、することの名前
-    let items: Vec<(Vec<(&str, Color32)>, &str)> = hints
+    // 1 つぶんの、印（名前、色、押したときのもの）と、することの名前
+    type Mark = (&'static str, Color32, Press);
+    let items: Vec<(Vec<Mark>, &str)> = hints
         .iter()
         .filter_map(|h| {
-            let (marks, does): (Vec<_>, _) = if pads {
-                (
-                    h.pads.iter().map(|p| (p.name(), p.color())).collect(),
-                    h.pad_does,
-                )
+            let (marks, does): (Vec<Mark>, _) = if pads {
+                let mark = |&p: &Pad| (p.name(), p.color(), Press::Pad(p));
+                (h.pads.iter().map(mark).collect(), h.pad_does)
             } else {
-                let key = Color32::from_rgb(226, 224, 236);
-                (h.keys.iter().map(|&k| (k, key)).collect(), h.key_does)
+                let color = Color32::from_rgb(226, 224, 236);
+                let mark =
+                    |&(name, code): &(&'static str, KeyCode)| (name, color, Press::Key(code));
+                (h.keys.iter().map(mark).collect(), h.key_does)
             };
             (!marks.is_empty()).then_some((marks, does))
         })
@@ -244,17 +275,26 @@ pub fn legend(c: &Canvas, g: &mut Gfx, hints: &[Hint], pads: bool) {
     let squeeze = ((LEGEND_RIGHT - LEGEND_X - fixed) / labels.max(1.0)).min(1.0);
     let mut x = LEGEND_X;
     for (marks, does) in items {
-        for (name, color) in marks {
+        let start = x;
+        let one = (marks.len() == 1).then(|| marks[0].2);
+        for (name, color, press) in marks {
             let w = mark_w(g, name);
             let round = if pads { 9.0 } else { 4.0 };
             ui::round_fill(c, x, Y + 6.0, w, 18.0, round, color);
             ui::text_center(c, g, name, x + w / 2.0, Y + 7.0, &chip, w);
+            let area = Rect::from_min_size(pos2(x - 1.0, Y), vec2(w + 2.0, ui::LEGEND_H));
+            g.pressable(area, press);
             x += w + 2.0;
         }
         x += 3.0;
         let w = ui::text_width(g, does, &label) * squeeze;
         ui::text(c, g, does, x, Y + 7.0, &label, w);
         x += w + 9.0;
+        // 印が 1 つなら、名前のほうを押してもよい
+        if let Some(press) = one {
+            let area = Rect::from_min_max(pos2(start - 4.0, Y), pos2(x - 5.0, 720.0));
+            g.pressable(area, press);
+        }
     }
 }
 

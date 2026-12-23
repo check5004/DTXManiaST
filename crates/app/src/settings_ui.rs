@@ -4,10 +4,10 @@
 
 use dtx::DrumLane;
 use egui::epaint::{Mesh, PathShape, PathStroke};
-use egui::{Color32, Pos2, Shape, Stroke, pos2};
+use egui::{Color32, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use i18n::t;
 
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::text::Style;
 
 /// 板の地（濃い紫を少し透かす）
@@ -485,6 +485,20 @@ pub enum Pad {
 }
 
 impl Pad {
+    pub fn lane(self) -> DrumLane {
+        match self {
+            Pad::LC => DrumLane::LC,
+            Pad::HH => DrumLane::HH,
+            Pad::SD => DrumLane::SD,
+            Pad::HT => DrumLane::HT,
+            Pad::LT => DrumLane::LT,
+            Pad::FT => DrumLane::FT,
+            Pad::CY => DrumLane::CY,
+            Pad::RD => DrumLane::RD,
+            Pad::BD => DrumLane::BD,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Pad::LC => "LC",
@@ -555,14 +569,22 @@ pub fn legend(c: &Canvas, g: &mut Gfx, hints: &[Hint<'_>]) {
     let label = plain(15.0, TEXT);
     let mut x = 28.0;
     for (pads, what) in hints {
+        let left = x;
         for pad in pads.iter() {
             let w = text_width(g, pad.name(), &chip) + 12.0;
             round_fill(c, x, Y + 6.0, w, 18.0, 9.0, pad.color());
             text(c, g, pad.name(), x + 6.0, Y + 7.0, &chip, w);
+            let area = Rect::from_min_size(pos2(x - 1.0, Y), vec2(w + 2.0, LEGEND_H));
+            g.pressable(area, Press::Pad(*pad));
             x += w + 2.0;
         }
         x += 4.0;
         x += text(c, g, what, x, Y + 5.0, &label, 1280.0 - x - 10.0);
+        // パッドが 1 つなら、名前のほうを押してもよい
+        if let [pad] = pads {
+            let area = Rect::from_min_max(pos2(left - 6.0, Y), pos2(x + 6.0, Y + LEGEND_H));
+            g.pressable(area, Press::Pad(*pad));
+        }
         x += 18.0;
         if x > 1270.0 {
             break;

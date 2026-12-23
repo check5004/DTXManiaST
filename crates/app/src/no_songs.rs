@@ -5,7 +5,7 @@ use egui::{Color32, Pos2, Rect, pos2, vec2};
 use i18n::{t, tf};
 
 use crate::gfx::{Canvas, Gfx};
-use crate::select_hud::Hint;
+use crate::select_hud::{ENTER, ESC, Hint, UP_DOWN};
 use crate::settings_ui::{self as ui, Pad};
 use crate::sfx::Se;
 
@@ -182,9 +182,9 @@ fn row_rect(i: usize) -> Rect {
 /// 下に出す操作の説明
 pub fn hints() -> Vec<Hint> {
     vec![
-        Hint::new(&[Pad::HT, Pad::LT], &["↑", "↓"], t("Choose", "選ぶ")),
-        Hint::new(&[Pad::CY], &["Enter"], t("Select", "決定")),
-        Hint::new(&[Pad::LC], &["Esc"], t("Back to Title", "タイトルへ戻る")),
+        Hint::new(&[Pad::HT, Pad::LT], UP_DOWN, t("Choose", "選ぶ")),
+        Hint::new(&[Pad::CY], ENTER, t("Select", "決定")),
+        Hint::new(&[Pad::LC], ESC, t("Back to Title", "タイトルへ戻る")),
     ]
 }
 

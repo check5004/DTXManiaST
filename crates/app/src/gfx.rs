@@ -564,6 +564,15 @@ pub struct Gfx {
     pub skin: Skin,
     pub texts: crate::text::Texts,
     pub images: Images,
+    /// 今のフレームに出した操作の説明の、マウスで押せる所（NX の座標）
+    presses: Vec<(Rect, Press)>,
+}
+
+/// 操作の説明の印を押したときに、押したことにするもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Pad(crate::settings_ui::Pad),
+    Key(winit::keyboard::KeyCode),
 }
 
 impl Gfx {
@@ -572,13 +581,26 @@ impl Gfx {
             skin: Skin::new(ctx),
             texts: crate::text::Texts::new(ctx),
             images: Images::new(ctx),
+            presses: Vec::new(),
         }
     }
 
     /// フレームの初めに呼ぶ
     pub fn begin(&mut self, c: &Canvas, pixels_per_point: f32) {
+        self.presses.clear();
         self.images.poll();
         self.texts.begin(c.scale() * pixels_per_point);
+    }
+
+    /// マウスで `rect`（NX の座標）を押すと、`press` を押したことにする
+    pub fn pressable(&mut self, rect: Rect, press: Press) {
+        self.presses.push((rect, press));
+    }
+
+    /// 点（NX の座標）にある、押せるもの（重なっていれば、後から描いたほう）
+    pub fn press_at(&self, p: Pos2) -> Option<Press> {
+        let hit = self.presses.iter().rev().find(|(r, _)| r.contains(p));
+        hit.map(|&(_, press)| press)
     }
 }
 

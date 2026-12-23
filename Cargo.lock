@@ -2188,6 +2188,7 @@ dependencies = [
  "dtx",
  "encoding_rs",
  "i18n",
+ "icu_normalizer",
  "log",
  "zip",
 ]

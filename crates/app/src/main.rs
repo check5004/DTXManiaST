@@ -89,6 +89,7 @@ mod result_view;
 mod ride_bell;
 mod rim_look;
 mod rollback;
+mod search_box;
 mod section_sound;
 mod select;
 mod select_hud;
@@ -133,7 +134,7 @@ use library::SortKind;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::chart_sound::AutoMix;
@@ -142,7 +143,7 @@ use crate::config_view::{
     ConfigAction, ConfigInfo, ConfigInput, ConfigView, Drill, ItemId, PlayPos, Setting,
 };
 use crate::game::{GaugeRule, HitSoundRule, Outcome, Play, Rules};
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::history::History;
 use crate::input_gate::{InputGate, Scene};
 use crate::kind_board::{BoardInput, BoardResult};
@@ -559,6 +560,8 @@ struct App {
     crash: Option<(crash::Crash, crash::CrashView)>,
     /// その板の行をマウスで押した（描き終えてから答える）
     crash_clicked: bool,
+    /// 下の操作の説明をマウスで押した（この描画のあとで処理する）
+    pressed: Option<Press>,
     songs: SongList,
     config: Config,
     /// プレイの記録
@@ -1019,6 +1022,7 @@ impl App {
             guide_clicked: false,
             crash,
             crash_clicked: false,
+            pressed: None,
             songs,
             config,
             history,
@@ -1285,6 +1289,7 @@ impl App {
     /// タイトルへ（白からのフェードから）
     fn go_to_title(&mut self) {
         self.remember_place();
+        self.close_search();
         self.message = None;
         self.screen = Screen::Title;
         self.title.enter();
@@ -5611,6 +5616,15 @@ impl App {
             self.move_cursor(delta);
             return;
         }
+        if self.view.search.is_some() {
+            self.on_search_key(code);
+            return;
+        }
+        let command = self.modifiers.control_key() || self.modifiers.super_key();
+        if code == KeyCode::F3 || (code == KeyCode::KeyF && command) {
+            self.open_search();
+            return;
+        }
         match code {
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
                 self.select_action(ui::SelectAction::Enter)
@@ -5647,6 +5661,56 @@ impl App {
         }
     }
 
+    /// 検索の欄を開く
+    fn open_search(&mut self) {
+        if self.view.search.is_none() {
+            self.view.search = Some(search_box::SearchBox::new());
+            self.songs.open_search();
+            self.sfx.play(Se::Change);
+        }
+    }
+
+    /// 検索をやめて元の並びへ（選んでいた曲はそのまま）
+    fn close_search(&mut self) {
+        self.view.search = None;
+        self.songs.close_search();
+        self.view.jumped();
+    }
+
+    /// 検索の欄に打った字を渡し、言葉が変わったら探し直す
+    fn feed_search(&mut self, events: &[egui::Event]) {
+        let Some(search) = &mut self.view.search else {
+            return;
+        };
+        if !search.feed(events) {
+            return;
+        }
+        let word = search.word();
+        // 変換の途中で 1 曲も合わないときは、その前の結果のままにする（1 打ごとに一覧が消えないように）
+        if search.composing() && !self.songs.finds(&word) {
+            return;
+        }
+        self.songs.set_search(&word);
+        self.view.jumped();
+    }
+
+    /// 検索の欄を開いているときのキー（字と Backspace は [`Self::feed_search`]）
+    fn on_search_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Enter | KeyCode::NumpadEnter if self.songs.len() > 0 => {
+                self.select_action(ui::SelectAction::Enter);
+            }
+            KeyCode::Tab => self.cycle_level(),
+            KeyCode::F5 => self.select_action(ui::SelectAction::Rescan),
+            KeyCode::Escape | KeyCode::F3 => self.select_cancel(),
+            // 何も打っていなければ、戻るキーとして
+            KeyCode::Backspace if self.view.search.as_ref().is_some_and(|s| s.is_empty()) => {
+                self.select_cancel();
+            }
+            _ => {}
+        }
+    }
+
     /// 曲が 1 つも無いときの案内の操作
     fn no_songs_input(&mut self, input: no_songs::Input) {
         let done = self.view.no_songs.input(input);
@@ -5670,7 +5734,9 @@ impl App {
     /// 一番上ならタイトルへ（v2 はすぐ切り替え、タイトルが白から出る）
     fn select_cancel(&mut self) {
         self.sfx.play(Se::Cancel);
-        if self.songs.back() {
+        if self.view.search.is_some() {
+            self.close_search();
+        } else if self.songs.back() {
             self.view.jumped();
         } else {
             self.sfx.preview(None);
@@ -6544,7 +6610,8 @@ impl App {
 
     /// 並べ替えを `delta` 個となりへ（v2 の ← → とパッドの SD・FT、アイコンを押す）
     fn change_sort(&mut self, delta: isize) {
-        if delta == 0 {
+        // 検索しているあいだは、並べ替えの帯を出していない
+        if delta == 0 || self.view.search.is_some() {
             return;
         }
         let kind = self.songs.sort().step(delta);
@@ -6898,6 +6965,14 @@ impl App {
         let output = egui_ctx.run_ui(input, |ui| {
             self.draw_screen(ui, &ports, scanning, &mut mouse, &mut result_actions);
             let ctx = ui.ctx().clone();
+            // 下の操作の説明は、マウスでも押せる
+            let clicked = ctx.input(|i| {
+                let clicked = i.pointer.primary_clicked();
+                clicked.then(|| i.pointer.interact_pos()).flatten()
+            });
+            let area = ctx.content_rect();
+            let c = Canvas::overlay(&ctx.layer_painter(egui::LayerId::background()), area);
+            self.pressed = clicked.and_then(|p| self.gfx.press_at(c.to_nx(p)));
             // 遊んでいるあいだは、しばらく動かしていないマウスの矢印を隠す（動かすか一時停止すると出る）
             if hide_pointer && ctx.input(|i| i.pointer.time_since_last_movement()) > POINTER_HIDE_S
             {
@@ -6982,6 +7057,9 @@ impl App {
             ));
         }
         self.select_mouse(mouse);
+        if let Some(press) = self.pressed.take() {
+            self.press(press);
+        }
         if std::mem::take(&mut self.guide_clicked) {
             self.guide_input(welcome::Input::Decide);
         }
@@ -6993,6 +7071,17 @@ impl App {
             for a in result_actions {
                 self.result_action(a);
             }
+        }
+    }
+
+    /// 下の操作の説明を押した。そのパッドを叩くかキーを押すのと同じ（確かめを開いているあいだは効かない）
+    fn press(&mut self, press: Press) {
+        if self.confirm.is_some() {
+            return;
+        }
+        match press {
+            Press::Pad(pad) => self.on_menu_pad(pad.lane(), host_us()),
+            Press::Key(code) => self.on_key(code),
         }
     }
 
@@ -7033,10 +7122,9 @@ impl App {
             return;
         }
         let corner = match self.screen {
-            // 設定と選曲は右下の帯の端、結果は右下に案内があるので右上
-            Screen::Config(..) | Screen::Select | Screen::Welcome(..) => {
-                Corner::BottomRight(1264.0, 717.0)
-            }
+            // 設定は右下の帯の端、選曲は右下に操作の説明があるのでその上、結果は右下に案内があるので右上
+            Screen::Config(..) | Screen::Welcome(..) => Corner::BottomRight(1264.0, 717.0),
+            Screen::Select => Corner::BottomRight(1264.0, 684.0),
             Screen::Result(..) => Corner::TopRight(1264.0, 16.0),
             _ => return,
         };
@@ -7072,9 +7160,10 @@ impl App {
         let updating = matches!(self.updater.status(), update::Status::Downloading { .. });
         let corner = match self.screen {
             // 更新の印と同じ所。両方あれば上に重ねる
-            Screen::Config(..) | Screen::Select | Screen::Welcome(..) => {
+            Screen::Config(..) | Screen::Welcome(..) => {
                 Corner::BottomRight(1264.0, if updating { 683.0 } else { 717.0 })
             }
+            Screen::Select => Corner::BottomRight(1264.0, if updating { 650.0 } else { 684.0 }),
             Screen::Result(..) => Corner::TopRight(1264.0, if updating { 50.0 } else { 16.0 }),
             // 記録と基礎練習の画面は更新の印を出さないので、いつも帯の端
             Screen::Records(_) | Screen::Drills(_) | Screen::Dev(..) => {
@@ -7210,11 +7299,18 @@ impl App {
                 let painter = ctx.layer_painter(egui::LayerId::background());
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
+                self.view.covered = self.quick.is_some() || self.menu.is_some();
+                if !self.view.covered && self.after_close.is_none() {
+                    ctx.input(|i| self.feed_search(&i.events));
+                }
                 self.view.update(&mut self.songs);
                 self.view.left_bass_apart = self.config.settings.left_bass_apart();
-                self.view.covered = self.quick.is_some() || self.menu.is_some();
                 self.view.monitored = self.config.settings.choice(settings::MONITOR) > 0;
                 self.view.draw(&c, &mut self.gfx, &self.songs);
+                // 検索の欄を開いているあいだだけ、日本語入力を使えるようにする
+                if let Some(cursor) = self.view.search_cursor.filter(|_| !self.view.covered) {
+                    ctx.output_mut(|o| o.ime = Some(search_box::ime(&c, cursor)));
+                }
                 self.refresh_ranking();
                 self.ranking.draw(&c, &mut self.gfx);
                 if let Some((model, label)) = self.select_kit_label() {
@@ -7579,8 +7675,10 @@ impl ApplicationHandler for App {
                 }
                 // ウィンドウに移ってきたときに押したままのキー（起動に使った Enter や、Alt+Tab の Tab）は、
                 // winit が押したことにして送ってくる。押し直すまでは使わない
+                // （日本語入力が使ったキーも、Windows では Process として届くので使わない）
                 if event.state == ElementState::Pressed
                     && !is_synthetic
+                    && event.logical_key != Key::Named(NamedKey::Process)
                     && let PhysicalKey::Code(code) = event.physical_key
                 {
                     if code == MONITOR_KEY {

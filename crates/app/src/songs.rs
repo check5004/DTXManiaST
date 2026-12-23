@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
+use library::search::Index;
 use library::{ChartStats, HeadCache, LEVELS, Library, Node, Progress, Song, SortKind, Stats};
 
 /// 選曲の一覧の 1 行
@@ -82,6 +83,8 @@ pub struct SongList {
     carried: Option<(PathBuf, (Vec<usize>, usize))>,
     /// BOX から出たときに、その中で選んでいたもの（並べ替えと、BOX の名前の並びごと）
     left_at: HashMap<(SortKind, Vec<String>), NodeKey>,
+    /// 検索しているあいだの状態
+    search: Option<Search>,
     /// 曲を探したフォルダ
     dirs: Vec<PathBuf>,
     /// 今いる BOX までの道（各階層で開いた BOX の位置）
@@ -92,6 +95,28 @@ pub struct SongList {
     /// 前にアプリを閉じたときに選んでいた譜面。最初に曲が見つかったら、それを選ぶ
     last_time: Option<PathBuf>,
     scanning: Option<Scanning>,
+}
+
+/// 曲の検索。結果は、並べ替えた木の代わりに 1 列に並べる
+struct Search {
+    index: Index,
+    word: String,
+    /// 合った曲（言葉が空のあいだは None で、元の並びのまま）
+    found: Option<Vec<Node>>,
+    /// 元の並びで最後にいた場所（BOX までの道とカーソル）
+    from: (Vec<usize>, usize),
+}
+
+impl Search {
+    /// 言葉に合う曲を集める
+    fn run(&mut self, library: &Library) {
+        self.found = (!self.word.trim().is_empty()).then(|| {
+            let songs = library.all_songs();
+            let hits = self.index.find(&self.word).into_iter();
+            hits.map(|i| Node::Song(Box::new(songs[i].clone())))
+                .collect()
+        });
+    }
 }
 
 /// 曲か BOX の見分け（一覧を作り直して並びが変わっても、同じものを指す）
@@ -213,6 +238,10 @@ impl SongList {
         }
         let mark = self.bookmark();
         self.library = lib;
+        if let Some(s) = &mut self.search {
+            s.index = Index::new(&self.library);
+            s.run(&self.library);
+        }
         self.rebuild();
         self.restore(mark);
         // 起動して最初に曲が見つかったら、前に選んでいた曲から始める
@@ -303,6 +332,7 @@ impl SongList {
         if kind == self.sort {
             return;
         }
+        self.close_search();
         let here = (self.path.clone(), self.cursor);
         let chart = match self.carried.take() {
             Some((chart, at)) if at == here => Some(chart),
@@ -318,6 +348,65 @@ impl SongList {
             }
             self.carried = Some((chart, (self.path.clone(), self.cursor)));
         }
+    }
+
+    /// 検索を始める（言葉が入るまでは、元の並びのまま）
+    pub fn open_search(&mut self) {
+        if self.search.is_none() {
+            self.search = Some(Search {
+                index: Index::new(&self.library),
+                word: String::new(),
+                found: None,
+                from: Default::default(),
+            });
+        }
+    }
+
+    /// 検索の言葉を変えて、合う曲を並べる（一番近い曲を選ぶ）。空にすると元の並びの、前にいた場所に戻る
+    pub fn set_search(&mut self, word: &str) {
+        let Some(s) = &mut self.search else {
+            return;
+        };
+        let was = s.found.is_some();
+        word.clone_into(&mut s.word);
+        s.run(&self.library);
+        let now = s.found.is_some();
+        if now && !was {
+            s.from = (std::mem::take(&mut self.path), self.cursor);
+        }
+        if now {
+            self.cursor = 0;
+        } else if was {
+            (self.path, self.cursor) = std::mem::take(&mut s.from);
+            self.fix_place();
+        }
+    }
+
+    /// 言葉に合う曲があるか（並びは変えない）
+    pub fn finds(&self, word: &str) -> bool {
+        let index = self.search.as_ref().map(|s| &s.index);
+        index.is_some_and(|i| !i.find(word).is_empty())
+    }
+
+    /// 検索をやめて元の並びに戻る。結果の曲を選んでいれば、元の並びの中のその曲へ
+    pub fn close_search(&mut self) {
+        let chart = self.selected_chart();
+        let Some(s) = self.search.take() else {
+            return;
+        };
+        if s.found.is_none() {
+            return;
+        }
+        (self.path, self.cursor) = s.from;
+        self.fix_place();
+        if let Some((path, i)) = chart.and_then(|c| self.locate_in(Vec::new(), &c)) {
+            self.go(path, i);
+        }
+    }
+
+    /// 検索の結果を並べているなら、合った曲の数
+    pub fn hits(&self) -> Option<usize> {
+        self.search.as_ref()?.found.as_ref().map(Vec::len)
     }
 
     /// 遊んだ記録を入れ替える（記録で分ける並べ替えなら作り直す）
@@ -360,8 +449,11 @@ impl SongList {
         &self.stats
     }
 
-    /// 並べ替えた木の一番上
+    /// 並べ替えた木の一番上（検索しているあいだは、その結果）
     fn root(&self) -> &[Node] {
+        if let Some(found) = self.search.as_ref().and_then(|s| s.found.as_ref()) {
+            return found;
+        }
         match self.sort {
             SortKind::Default => &self.library.nodes,
             _ => &self.sorted,
@@ -607,6 +699,7 @@ impl SongList {
     /// `target`（譜面のパスか、曲のフォルダかその上のフォルダ）の曲を選ぶ。BOX の中ならその BOX に入る。
     /// 見つかれば true（ドロップして追加した曲へ移るとき）
     pub fn reveal(&mut self, target: &Path) -> bool {
+        self.close_search();
         let Some((path, i)) = self.locate_in(Vec::new(), target) else {
             return false;
         };
@@ -701,6 +794,46 @@ mod tests {
             song("c", &[2]),
         ];
         l
+    }
+
+    #[test]
+    fn searching_lists_the_songs_and_comes_back_to_the_picked_one() {
+        let mut l = list();
+        l.library.songs = 3;
+        l.cursor = 1;
+        l.open_search();
+        // 言葉が空のあいだは、元の並びのまま
+        assert_eq!((l.hits(), l.len()), (None, 3));
+        l.set_search("b");
+        // 曲名に b があるものが先で、BOX の名前だけの a はあと
+        let titles: Vec<&str> = l.nodes().iter().map(Node::title).collect();
+        assert_eq!(titles, ["b", "a"]);
+        assert_eq!((l.hits(), l.cursor), (Some(2), 0));
+        assert_eq!(l.selected_chart(), Some(PathBuf::from("b1.dtx")));
+        // 並びの終わりの「ランダム」も使える
+        assert_eq!(l.len(), 3);
+        // やめると、元の並びの中の、選んでいた曲へ
+        l.close_search();
+        assert_eq!(l.breadcrumbs(), ["BOX"]);
+        assert_eq!(l.selected().map(Node::title), Some("b"));
+    }
+
+    #[test]
+    fn a_search_that_finds_nothing_goes_back_to_the_old_place() {
+        let mut l = list();
+        l.library.songs = 3;
+        l.cursor = 1;
+        l.open_search();
+        l.set_search("zzz");
+        assert_eq!((l.hits(), l.len()), (Some(0), 0));
+        assert!(l.selected_entry().is_none());
+        // 言葉を消すと、欄を開いたまま元の並びの前の場所
+        l.set_search("");
+        assert_eq!(l.selected().map(Node::title), Some("c"));
+        l.set_search("zzz");
+        l.close_search();
+        assert_eq!(l.hits(), None);
+        assert_eq!(l.selected().map(Node::title), Some("c"));
     }
 
     #[test]

@@ -15,13 +15,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use dtx::DrumLane;
-use egui::{Color32, Pos2};
+use egui::{Color32, Pos2, Rect};
 use i18n::{t, tf};
 use library::{LEVELS, Node, Song, SongChart, SortKind};
 
 use crate::gfx::{Canvas, Gfx, Glyphs, Opt, Tex, src};
 use crate::jobs::Jobs;
 use crate::no_songs::{self, NoSongs};
+use crate::search_box::SearchBox;
 use crate::select_hud::{self, Bpm, SongFacts};
 use crate::settings_ui as ui;
 use crate::songs::{Entry, SongList};
@@ -259,6 +260,9 @@ pub struct SelectView {
     pub monitored: bool,
     /// 曲が 1 つも無いときの案内
     pub no_songs: NoSongs,
+    /// 検索の欄（開いているあいだ）と、その中のカーソルの場所（egui の座標）
+    pub search: Option<SearchBox>,
+    pub search_cursor: Option<Rect>,
 }
 
 impl Default for SelectView {
@@ -288,6 +292,8 @@ impl SelectView {
             covered: false,
             monitored: false,
             no_songs: NoSongs::default(),
+            search: None,
+            search_cursor: None,
         }
     }
 
@@ -547,7 +553,12 @@ impl SelectView {
         }
         self.draw_graph(c, g, songs);
         self.draw_status(c, g, songs);
-        self.draw_sort_menu(c, g, songs);
+        self.search_cursor = None;
+        if let Some(search) = &self.search {
+            self.search_cursor = Some(search.draw(c, g, songs.hits()));
+        } else {
+            self.draw_sort_menu(c, g, songs);
+        }
         self.draw_art(c, g, songs);
         if let Some(t) = g.skin.tex("Graphics/SongSelect/top_bar.png") {
             c.draw_opt(
@@ -567,7 +578,7 @@ impl SelectView {
         let hints = if songs.none_found() {
             no_songs::hints()
         } else {
-            select_hud::hints()
+            select_hud::hints(self.search.is_some())
         };
         select_hud::legend(c, g, &hints, self.by_pads);
     }
@@ -591,6 +602,15 @@ impl SelectView {
                 n => tf!("{n} so far", "{n} 曲見つかりました"),
             };
             (t("Looking for songs…", "曲を探しています…"), note)
+        } else if songs.hits().is_some() {
+            (
+                t("No Matches", "合う曲がありません"),
+                t(
+                    "Try a shorter word or a different spelling.",
+                    "短い言葉や、別の書き方で試してください。",
+                )
+                .to_owned(),
+            )
         } else {
             match songs.sort() {
                 SortKind::Favorite => (
