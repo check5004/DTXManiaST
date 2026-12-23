@@ -642,8 +642,8 @@ const SECTIONS: usize = 64;
 
 pub struct PlayView {
     entered: Instant,
-    /// 難易度の名前（7_Difficulty.png のどこを切り出すかを Script/difficult.dtxs で引く）
-    diff_panel: (f32, f32),
+    /// 難易度の名前の絵の段（[`difficulty_row`]）
+    difficulty: usize,
     /// 叩いた時刻と強さ（レーンの光）
     flush: [Option<(Instant, u8)>; LANES],
     pads: [PadState; LANES],
@@ -1010,13 +1010,13 @@ pub struct Finish {
     pub progress: String,
     pub early: u32,
     pub late: u32,
-    /// 7_Difficulty.png の切り出しの左上
-    pub diff_panel: (f32, f32),
+    /// 難易度の名前の絵の段（[`difficulty_row`]）
+    pub difficulty: usize,
 }
 
 impl PlayView {
-    /// `label` は選んだ難易度の名前（set.def の `#L1LABEL` など。無ければ空）
-    pub fn new(play: &Play, label: &str, lag_digits: LagDigits, mut looks: Looks) -> Self {
+    /// `difficulty` は難易度の名前の絵の段（[`difficulty_row`]）
+    pub fn new(play: &Play, difficulty: usize, lag_digits: LagDigits, mut looks: Looks) -> Self {
         let now = Instant::now();
         // 特殊な音の追加レーンは、この曲で出す種類があるものだけ足す
         looks.layout = looks
@@ -1035,7 +1035,7 @@ impl PlayView {
         }
         Self {
             entered: now,
-            diff_panel: difficulty_cell("7", label).unwrap_or((0.0, 0.0)),
+            difficulty,
             flush: [None; LANES],
             pads: [PadState::new(now); LANES],
             fires: [None; LANES],
@@ -1084,7 +1084,7 @@ impl PlayView {
             },
             early: self.early,
             late: self.late,
-            diff_panel: self.diff_panel,
+            difficulty: self.difficulty,
         }
     }
 
@@ -2493,7 +2493,7 @@ impl PlayView {
                 tally: &self.tally,
                 rate: self.rate(practice),
                 level: play.level.unwrap_or(0.0),
-                diff_panel: self.diff_panel,
+                difficulty: self.difficulty,
                 counts_only: play.drill.is_some(),
             },
             &LARGE,
@@ -3051,8 +3051,8 @@ pub struct PanelNumbers<'a> {
     /// 達成率（0〜100）
     pub rate: f64,
     pub level: f64,
-    /// 7_Difficulty.png の切り出しの左上
-    pub diff_panel: (f32, f32),
+    /// 難易度の名前の絵の段（[`difficulty_row`]）
+    pub difficulty: usize,
     /// 判定の数だけを出す（基礎練習。達成率・スキル・レベルの欄を出さず、パネルを短くする）
     pub counts_only: bool,
 }
@@ -3142,8 +3142,8 @@ pub fn draw_skill_panel(
         &format!("{skill:>6.2}"),
     );
     if let Some(t) = g.skin.tex("Graphics/7_Difficulty.png") {
-        let (sx, sy) = n.diff_panel;
-        c.part(&t, x + 14.0, y + 266.0, src(sx, sy, 60.0, 60.0));
+        let sy = n.difficulty as f32 * 60.0;
+        c.part(&t, x + 14.0, y + 266.0, src(0.0, sy, 60.0, 60.0));
     }
     let digits = g.skin.tex("Graphics/7_LevelNumber.png");
     LEVEL.draw(
@@ -3314,35 +3314,26 @@ pub fn rotate_about_center(x: f32, y: f32, angle: f32) -> (f32, f32) {
     (640.0 + rx, 360.0 - ry)
 }
 
-/// スキンの Script/difficult.dtxs から、場面 `scene` の難易度の名前 `label` の画像の切り出しの左上を引く
-/// （上流 `tSetDifficultyLabelFromScript`。行は「場面,名前,x,y[,大文字小文字を区別するなら 1]」）
-pub fn difficulty_cell(scene: &str, label: &str) -> Option<(f32, f32)> {
-    let bytes = crate::skin::read("Script/difficult.dtxs")?;
-    let (text, _) = dtx::decode(&bytes);
-    parse_difficulty(&text, scene, label)
-}
+/// 難易度の名前の絵（6_Difficulty.png・7_Difficulty.png）の、上からの並び
+const DIFFICULTY_ROWS: [&str; 12] = [
+    "DTXMANIA", "DTX", "NOVICE", "REGULAR", "EXPERT", "MASTER", "BASIC", "ADVANCED", "EXTREME",
+    "RAW", "RWS", "REAL",
+];
 
-fn parse_difficulty(text: &str, scene: &str, label: &str) -> Option<(f32, f32)> {
-    for line in text.lines() {
-        let line = line.trim_end_matches('\r');
-        if line.starts_with("//") {
-            continue;
-        }
-        let f: Vec<&str> = line.split(',').collect();
-        if !(4..=5).contains(&f.len()) || f[0] != scene {
-            continue;
-        }
-        let same = if f.len() == 5 && f[4] == "1" {
-            f[1] == label
-        } else {
-            f[1].eq_ignore_ascii_case(label)
-        };
-        if !same {
-            continue;
-        }
-        return Some((f[2].trim().parse().ok()?, f[3].trim().parse().ok()?));
-    }
-    None
+/// 選曲の難易度の欄（5_difficulty_panel.png）に描いてある、難易度 1〜5 の名前
+const SLOT_NAMES: [&str; library::LEVELS] = ["BASIC", "ADVANCED", "EXTREME", "MASTER", "DTXMANIA"];
+
+/// 難易度の名前の絵の何段目を出すか（0 から）。`label` は set.def の名前。絵に無い名前か、名前が付いていなければ、
+/// 選曲の難易度の欄で選んだときと同じ名前にする。`slot` は難易度の番号（0〜4）
+pub fn difficulty_row(label: &str, slot: usize) -> usize {
+    let find = |name: &str| {
+        DIFFICULTY_ROWS
+            .iter()
+            .position(|r| r.eq_ignore_ascii_case(name.trim()))
+    };
+    find(label)
+        .or_else(|| find(SLOT_NAMES.get(slot)?))
+        .unwrap_or(0)
 }
 
 /// 7_Ratenumber_s.png の文字（上流 `st小文字位置`：20×26、送りは 20）
@@ -3401,14 +3392,25 @@ mod tests {
     }
 
     #[test]
-    fn difficulty_script_lookup() {
-        let s = "// comment\n7,BASIC,0,360\n7,Master,0,300,1\n6,BASIC,0,50\n";
-        assert_eq!(parse_difficulty(s, "7", "basic"), Some((0.0, 360.0)));
-        assert_eq!(parse_difficulty(s, "6", "BASIC"), Some((0.0, 50.0)));
-        // 5 つ目が 1 なら大文字小文字を区別する
-        assert_eq!(parse_difficulty(s, "7", "MASTER"), None);
-        assert_eq!(parse_difficulty(s, "7", "Master"), Some((0.0, 300.0)));
-        assert_eq!(parse_difficulty(s, "7", "EXTREME"), None);
+    fn difficulty_name_follows_the_chart() {
+        // set.def の名前が絵にあれば、大文字小文字によらずそれを出す
+        assert_eq!(DIFFICULTY_ROWS[difficulty_row("Master", 3)], "MASTER");
+        assert_eq!(DIFFICULTY_ROWS[difficulty_row(" expert ", 2)], "EXPERT");
+        assert_eq!(difficulty_row("DTXMania", 4), 0);
+        // 絵に無い名前や、名前の無い譜面は、選曲の難易度の欄と同じ名前
+        assert_eq!(DIFFICULTY_ROWS[difficulty_row("Hard", 2)], "EXTREME");
+        assert_eq!(DIFFICULTY_ROWS[difficulty_row("", 0)], "BASIC");
+        assert_eq!(difficulty_row("", 9), 0);
+    }
+
+    #[test]
+    fn difficulty_sheets_have_every_row() {
+        for (file, w, h) in [("6_Difficulty.png", 262, 50), ("7_Difficulty.png", 60, 60)] {
+            let bytes = crate::skin::read(&format!("Graphics/{file}")).expect("絵がある");
+            let img = image::load_from_memory(&bytes).expect("読める");
+            let rows = DIFFICULTY_ROWS.len() as u32;
+            assert_eq!((img.width(), img.height()), (w, h * rows), "{file}");
+        }
     }
 
     #[test]

@@ -603,7 +603,7 @@ def hit_error(lang: str) -> Svg:
     s.add(f'<g class="av"><path d="M{cx - 8} {y - 34} h16 l-8 11 z" fill="#fff"/></g>')
     mean = sum(o for _, o in hits[-20:]) / 20
     s.add(text(cx, y + 50, (f"▼ average of the last 20 hits: {mean:+.0f} ms (early)" if en else f"▼ 直近 20 打の平均: {mean:+.0f} ms（早め）"), 14, INK, 700, "middle"))
-    s.add(text(cx, y + 74, "Bands = judgement windows (PERFECT / GREAT / GOOD / POOR). Shown under the score, never over the lanes." if en else "色の帯は判定幅（PERFECT・GREAT・GOOD・POOR）。レーンには重ならず、スコアの下に表示します。", 12, SUB, 400, "middle"))
+    s.add(text(cx, y + 74, "Bands = judgement windows (PERFECT / GREAT / GOOD / OK). Shown under the score, never over the lanes." if en else "色の帯は判定幅（PERFECT・GREAT・GOOD・OK）。レーンには重ならず、スコアの下に表示します。", 12, SUB, 400, "middle"))
     return s
 
 

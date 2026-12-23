@@ -123,6 +123,7 @@ use engine::input::{InputEvent, MidiMessage, MidiProfile, Normalizer, PedalHold}
 use engine::stroke::SnareRule;
 use i18n::{t, tf};
 use inputs::MidiMonitor;
+use library::SortKind;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -741,6 +742,14 @@ const ADD_TOAST_FOR: Duration = Duration::from_secs(5);
 /// 譜面の音を切っているときに、演奏の始めに知らせを出しておく時間
 const HIT_SOUND_NOTICE_FOR: Duration = Duration::from_secs(4);
 
+/// 遊んでいるあいだ、マウスをこれだけ（秒）動かさなければ矢印を隠す
+const POINTER_HIDE_S: f32 = 2.0;
+
+/// 詳しい結果を 1 回で動かす量（見えている高さに対する割合）。パッド、矢印キー、PageUp と PageDown
+const SCROLL_HIT: f32 = 0.4;
+const SCROLL_KEY: f32 = 0.12;
+const SCROLL_PAGE: f32 = 0.85;
+
 /// 演奏中に譜面の音（叩いた音）を切り替えるキー。キーボードで叩くキー（A〜L、Q、Z）から離しておく
 /// （前の M は J・K のすぐ下で、叩くつもりで押すと気づかないうちに切れてしまう）
 const HIT_SOUND_KEY: KeyCode = KeyCode::F2;
@@ -892,7 +901,11 @@ impl App {
                 pending = Some(p);
             }
         }
-        let mut songs = SongList::new(config.level);
+        let mut songs = SongList::new(
+            config.level,
+            SortKind::from_key(&config.select_sort).unwrap_or_default(),
+            Some(PathBuf::from(&config.select_chart)).filter(|p| !p.as_os_str().is_empty()),
+        );
         if !config.song_dirs.is_empty() {
             songs.rescan(config.song_dirs.clone());
         }
@@ -1188,6 +1201,7 @@ impl App {
 
     /// タイトルへ（白からのフェードから）
     fn go_to_title(&mut self) {
+        self.remember_place();
         self.message = None;
         self.screen = Screen::Title;
         self.title.enter();
@@ -1973,6 +1987,7 @@ impl App {
     /// 練習でなければ特殊な音を数え、`ask_kinds` で、全体の設定が聞き、この曲を「次から聞かずに」にしていなければ、
     /// 扱いを選ぶ板を出す（もう一度では聞かない）
     fn open_loading(&mut self, path: PathBuf, practice: Option<PracticeOptions>, ask_kinds: bool) {
+        self.remember_place();
         // やり直しなどで途中の曲を捨てるときも、そこまでの記録は残す
         self.save_unfinished();
         // 選曲で HH を叩いていた続きで、特殊な音の板を開き直さないように
@@ -1992,7 +2007,7 @@ impl App {
                 lanes: self.config.settings.extra_lane_count(),
             }
         });
-        let label = self.songs.chart_label(&path);
+        let difficulty = self.songs.difficulty_row(&path);
         // 音が無いときも、読み込みの画面が一瞬で消えないように少しは出す
         let wait = self.sfx.play_loading().max(MIN_LOADING);
         // 曲は別のスレッドで読む（画面のスレッドを止めない。読み込み中も Esc がすぐ効く）
@@ -2001,7 +2016,7 @@ impl App {
             let path = path.clone();
             Job::spawn("chart loader", move || settings.load(&path, practice))
         };
-        let mut loading = Loading::new(&path, &label, wait, job, kinds);
+        let mut loading = Loading::new(&path, difficulty, wait, job, kinds);
         loading.kit = self.switch_kit_for(&path);
         self.screen = Screen::Loading(Box::new(loading));
     }
@@ -2143,13 +2158,13 @@ impl App {
 
     /// 読み込んだ曲を鳴らし始め、演奏の画面にする
     fn enter_play(&mut self, mut play: Play) {
-        let label = self.songs.chart_label(&play.path);
+        let difficulty = self.songs.difficulty_row(&play.path);
         play.set_chart_kinds(self.config.settings.chart_sound_kinds());
         self.prepare_pads(&play);
         play.begin();
         let lag = play_view::LagDigits::from_config(&self.config);
         let looks = play_view::Looks::from_settings(&self.config.settings);
-        let view = PlayView::new(&play, &label, lag, looks);
+        let view = PlayView::new(&play, difficulty, lag, looks);
         self.message = None;
         self.quick = None;
         // 譜面の音を切ったままだと、叩いても音が出ないわけが分からない。始めにしばらく知らせる
@@ -2515,14 +2530,26 @@ impl App {
         Some((model.name, label))
     }
 
-    /// ランキングで選んだ記録の音を鳴らし、リプレイを開く
-    fn ranking_done(&mut self, se: Option<Se>, session: Option<i64>) {
+    /// ランキングで選んだ記録の音を鳴らし、リプレイを開く（リプレイの無い記録なら、わけを知らせる）
+    fn ranking_done(&mut self, se: Option<Se>, picked: Option<ranking_view::Picked>) {
+        use ranking_view::Picked;
         if let Some(se) = se {
             self.sfx.play(se);
         }
-        if let Some(session) = session {
-            self.sfx.preview(None);
-            self.close_then(AfterClose::Replay(session), Duration::ZERO);
+        match picked {
+            Some(Picked::Replay(session)) => {
+                self.sfx.preview(None);
+                self.close_then(AfterClose::Replay(session), Duration::ZERO);
+            }
+            Some(Picked::ScoreOnly) => self.toast_for(
+                t(
+                    "Imported records are scores only, so there's no replay to watch",
+                    "引き継いだ記録はスコアだけなので、リプレイはありません",
+                )
+                .to_owned(),
+                Duration::from_secs(3),
+            ),
+            None => {}
         }
     }
 
@@ -2542,11 +2569,11 @@ impl App {
         };
         match self.load_replay(session) {
             Ok((mut play, when)) => {
-                let label = self.songs.chart_label(&play.path);
+                let difficulty = self.songs.difficulty_row(&play.path);
                 play.begin();
                 let lag = play_view::LagDigits::from_config(&self.config);
                 let looks = play_view::Looks::from_settings(&self.config.settings);
-                let view = PlayView::new(&play, &label, lag, looks);
+                let view = PlayView::new(&play, difficulty, lag, looks);
                 self.quick = None;
                 let run = ReplayRun::new(Box::new(play), Box::new(view), back, &when);
                 self.screen = Screen::Replay(Box::new(run));
@@ -3798,9 +3825,10 @@ impl App {
         if !play.paused() {
             play.toggle_pause();
         }
-        let path = play.path.clone();
+        // 基礎練習には曲が無いので、補正は全体のものだけを出す
+        let path = play.drill.is_none().then(|| play.path.clone());
         self.sfx.play(Se::Decide);
-        self.load_timing(Some(&path));
+        self.load_timing(path.as_deref());
         self.quick = Some(Box::new(ConfigView::panel(config_view::Page::Pause)));
     }
 
@@ -3887,9 +3915,18 @@ impl App {
             ConfigAction::Run(ItemId::Quit) => {
                 if let Screen::Play(play, _) = &self.screen {
                     // 普通の演奏は、途中でやめたら結果を出さずに選曲へ（ここまでの記録は STAGE FAILED と同じく残す）。
-                    // 練習と基礎練習は、ここまでの周や段の結果へ（結果を出さずに戻る行は別にある）
+                    // 練習と基礎練習は、ここまでの周や段の結果へ（結果を出さずに戻る行は別にある）。
+                    // まだ何も叩き終えていなければ、中身の無い結果を出さずに始めた画面へ戻る
                     let next = if play.practice.is_none() && play.drill.is_none() {
                         AfterClose::Select
+                    } else if play.nothing_to_show() {
+                        if self.today.as_ref().is_some_and(|t| t.current.is_some()) {
+                            AfterClose::TodayMenu
+                        } else if let Some(p) = &play.practice {
+                            AfterClose::Setup(play.path.clone(), Some(p.restart_options()), None)
+                        } else {
+                            AfterClose::Drills
+                        }
                     } else {
                         AfterClose::Result {
                             at_ms: play.now_ms(),
@@ -4469,6 +4506,31 @@ impl App {
         }
     }
 
+    /// 押し続けたときの繰り返しも受けるキー。行や値を続けて動かす矢印と PageUp・PageDown だけで、
+    /// 決定や戻るは 1 回押すごとに 1 回
+    fn key_repeats(&self, code: KeyCode) -> bool {
+        use KeyCode as K;
+        let up_down = matches!(code, K::ArrowUp | K::ArrowDown | K::PageUp | K::PageDown);
+        if !up_down && !matches!(code, K::ArrowLeft | K::ArrowRight) {
+            return false;
+        }
+        // 簡易設定・一時停止・ドラムの音のバランスは、設定の画面と同じ。
+        // キットの行の ← → は、変えるたびに音源で試し打ちが鳴るので 1 つずつ
+        if self.mixer.is_some() {
+            return true;
+        }
+        if let Some(q) = &self.quick {
+            return up_down || q.focused() != Some(ItemId::SongKit);
+        }
+        match &self.screen {
+            Screen::Config(..) | Screen::Drills(_) | Screen::Records(_) => true,
+            // 選曲の ← → は並べ替え（変えるたびに名前を読み上げる）なので 1 つずつ
+            Screen::Select => self.menu.is_some() || up_down,
+            Screen::Result(_, view) => up_down && (view.review.is_some() || view.scrolls()),
+            _ => false,
+        }
+    }
+
     fn on_key(&mut self, code: KeyCode) {
         if self.after_close.is_some() || self.applying.is_some() {
             return;
@@ -4639,6 +4701,10 @@ impl App {
                     view.turn();
                     self.sfx.play(Se::Change);
                 }
+                KeyCode::ArrowUp => self.scroll_result(-SCROLL_KEY),
+                KeyCode::ArrowDown => self.scroll_result(SCROLL_KEY),
+                KeyCode::PageUp => self.scroll_result(-SCROLL_PAGE),
+                KeyCode::PageDown => self.scroll_result(SCROLL_PAGE),
                 KeyCode::KeyR => self.result_action(ui::ResultAction::Retry),
                 KeyCode::KeyP => self.result_action(ui::ResultAction::Practice(None)),
                 KeyCode::KeyO => self.toggle_result_advice(),
@@ -4803,9 +4869,9 @@ impl App {
         // 左上のランキング：行を押すと再生し、上でホイールを回すと順位を送る
         let hover = mouse.menu.hover;
         let over_ranking = hover.is_some_and(|p| self.ranking.contains(p));
-        let (se, session) = self.ranking.mouse(hover, mouse.clicked_at);
-        if se.is_some() || session.is_some() {
-            self.ranking_done(se, session);
+        let (se, picked) = self.ranking.mouse(hover, mouse.clicked_at);
+        if se.is_some() || picked.is_some() {
+            self.ranking_done(se, picked);
             return;
         }
         if mouse.clicked_at.is_some() {
@@ -4848,8 +4914,8 @@ impl App {
                 KeyCode::Escape | KeyCode::Backspace | KeyCode::KeyV => RankInput::Cancel,
                 _ => return,
             };
-            let (se, session) = self.ranking.input(input);
-            self.ranking_done(se, session);
+            let (se, picked) = self.ranking.input(input);
+            self.ranking_done(se, picked);
             return;
         }
         if self.menu.is_some() {
@@ -5415,7 +5481,8 @@ impl App {
                 // もう一度の SD、区間練習の RD、リプレイの HH、補正の FT は 2 回叩いて確かめる（`guarded_for`）
                 DrumLane::RD => self.result_action(ui::ResultAction::Practice(None)),
                 // 選曲と同じく HT と LT で動かす
-                DrumLane::HT | DrumLane::LT => self.turn_result_page(),
+                DrumLane::HT => self.result_up_down(false),
+                DrumLane::LT => self.result_up_down(true),
                 _ => {}
             },
             Screen::Replay(_) => self.replay_input(lane),
@@ -5671,11 +5738,26 @@ impl App {
         }
     }
 
-    /// 結果の画面のページを切り替える
-    fn turn_result_page(&mut self) {
-        if let Screen::Result(_, view) = &mut self.screen {
+    /// 結果の画面の HT（`down` が false）と LT。ページを切り替える。詳しい結果が 1 画面に入らないときは
+    /// 上下に動かし、一番上で HT を叩くと 1 ページ目に戻る（一番下の LT では何もしない）
+    fn result_up_down(&mut self, down: bool) {
+        let Screen::Result(_, view) = &mut self.screen else {
+            return;
+        };
+        if view.scroll_by(if down { SCROLL_HIT } else { -SCROLL_HIT }) {
+            self.sfx.play(Se::Move);
+        } else if !(down && view.scrolls()) {
             view.turn();
             self.sfx.play(Se::Change);
+        }
+    }
+
+    /// 詳しい結果をキーボードで上下に動かす（端では何もしない）
+    fn scroll_result(&mut self, share: f32) {
+        if let Screen::Result(_, view) = &mut self.screen
+            && view.scroll_by(share)
+        {
+            self.sfx.play(Se::Move);
         }
     }
 
@@ -5709,6 +5791,30 @@ impl App {
         self.songs.pick_random();
         self.view.jumped();
         self.sfx.play(Se::Move);
+    }
+
+    /// 選曲の並べ替えと選んでいる曲を、次に起動したときのために残す（曲を選んでいなければ、前に残した曲のまま）
+    fn remember_place(&mut self) {
+        let sort = match self.songs.sort() {
+            SortKind::Default => "",
+            kind => kind.key(),
+        };
+        let mut changed = false;
+        if self.config.select_sort != sort {
+            sort.clone_into(&mut self.config.select_sort);
+            changed = true;
+        }
+        // 設定のファイルに書けない名前（UTF-8 でない）のファイルは残さない
+        if let Some(chart) = self.songs.selected_chart()
+            && let Some(chart) = chart.to_str()
+            && self.config.select_chart != chart
+        {
+            chart.clone_into(&mut self.config.select_chart);
+            changed = true;
+        }
+        if changed {
+            self.config.save();
+        }
     }
 
     fn remember_level(&mut self) {
@@ -5988,9 +6094,20 @@ impl App {
         }
         self.shutter.update(Instant::now());
         let egui_ctx = self.egui_ctx.clone();
+        let hide_pointer = self.quick.is_none()
+            && self.confirm.is_none()
+            && matches!(
+                self.screen,
+                Screen::Play(..) | Screen::Loading(_) | Screen::Replay(_)
+            );
         let output = egui_ctx.run_ui(input, |ui| {
             self.draw_screen(ui, &ports, scanning, &mut mouse, &mut result_actions);
             let ctx = ui.ctx().clone();
+            // 遊んでいるあいだは、しばらく動かしていないマウスの矢印を隠す（動かすか一時停止すると出る）
+            if hide_pointer && ctx.input(|i| i.pointer.time_since_last_movement()) > POINTER_HIDE_S
+            {
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            }
             // 2 回叩いて確かめる操作の「続けて叩くと」と、確かめ
             self.draw_guard(&Canvas::overlay(
                 &ctx.layer_painter(egui::LayerId::new(
@@ -6364,7 +6481,10 @@ impl App {
                         Page::Summary => view.draw_summary(&c, &mut self.gfx, o),
                         Page::Analysis => match &o.practice {
                             Some(p) => view.draw_practice_laps(&c, &mut self.gfx, p),
-                            None => *result_actions = ui::draw_result(ui, &mut self.gfx, o),
+                            None => {
+                                *result_actions =
+                                    ui::draw_result(ui, &mut self.gfx, o, &mut view.scroll);
+                            }
                         },
                     }
                     view.draw_legend(&c, &mut self.gfx, o);
@@ -6623,23 +6743,7 @@ impl ApplicationHandler for App {
                         }
                         return;
                     }
-                    // 押し続けたときの繰り返しは、設定の画面の矢印（左右は値を続けて変える）と、
-                    // 選曲の画面の ↑↓ だけ（上流のキーの反復と同じ。選曲は v2 と同じく、上に何も開いていないとき）
-                    let repeat_ok = match self.screen {
-                        Screen::Config(..) => matches!(
-                            code,
-                            KeyCode::ArrowUp
-                                | KeyCode::ArrowDown
-                                | KeyCode::ArrowLeft
-                                | KeyCode::ArrowRight
-                        ),
-                        Screen::Select => {
-                            self.menu.is_none()
-                                && matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown)
-                        }
-                        _ => false,
-                    };
-                    if !event.repeat || repeat_ok {
+                    if !event.repeat || self.key_repeats(code) {
                         self.on_key(code);
                     }
                 }
@@ -6688,6 +6792,7 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.remember_place();
         self.remember_window();
     }
 }
