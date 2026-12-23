@@ -44,6 +44,8 @@ const TEXT_MAX_W: f32 = 460.0;
 /// 長い文字を流す速さ（ピクセル毎秒）と、流れる文字のつなぎ目の間
 const SCROLL_SPEED: f32 = 50.0;
 const SCROLL_GAP: f32 = 60.0;
+/// ドラムの譜面が無い曲の帯の濃さ
+const NO_DRUMS_ALPHA: f32 = 0.45;
 /// 大きなジャケット
 const ART_X: f32 = 320.0;
 const ART_Y: f32 = 35.0;
@@ -133,6 +135,8 @@ struct Row {
     fresh: bool,
     /// お気に入りの曲（ハートの印を付ける）
     favorite: bool,
+    /// ドラムの譜面が無い曲（始められないので、暗くする）
+    no_drums: bool,
 }
 
 #[derive(Clone)]
@@ -453,6 +457,7 @@ impl SelectView {
                 skill: None,
                 fresh: false,
                 favorite: false,
+                no_drums: false,
             },
             Entry::Random => Row {
                 title: t("< Random >", "< ランダムに選ぶ >").into(),
@@ -467,6 +472,7 @@ impl SelectView {
                 skill: None,
                 fresh: false,
                 favorite: false,
+                no_drums: false,
             },
             Entry::Node(Node::Box(b)) => {
                 let name = b.preimage.trim();
@@ -489,6 +495,7 @@ impl SelectView {
                     skill: None,
                     fresh: false,
                     favorite: false,
+                    no_drums: false,
                 }
             }
             Entry::Node(Node::Song(s)) => {
@@ -518,9 +525,14 @@ impl SelectView {
                     let max = s.charts[i].as_ref()?.head.level? * 20.0;
                     Some((v, (v / max).clamp(0.0, 1.0)))
                 });
+                let no_drums = s.no_drums();
                 Row {
                     title: s.title.clone(),
-                    sub: artist,
+                    sub: if no_drums {
+                        no_drums_text().to_owned()
+                    } else {
+                        artist
+                    },
                     bar: Bar::Song,
                     preimage: file.map_or(
                         Preimage::Skin("Graphics/5_preimage default.png"),
@@ -530,6 +542,7 @@ impl SelectView {
                     skill,
                     fresh: self.fresh.iter().any(|d| s.dir.starts_with(d)),
                     favorite: library::sort::favorite(s, songs.all_stats()).is_some(),
+                    no_drums,
                 }
             }
         }
@@ -690,6 +703,9 @@ impl SelectView {
 
     /// 帯 1 本（v2 `SongSelectionElement`。(x, y) は要素の左上）
     fn draw_row(&mut self, c: &Canvas, g: &mut Gfx, row: &Row, x: f32, y: f32, selected: bool) {
+        // 下の小さい文字（始められないわけ）は、暗くしない
+        let clear = c;
+        let c = &c.faded(if row.no_drums { NO_DRUMS_ALPHA } else { 1.0 });
         let bar = match row.bar {
             Bar::Song => g.skin.tex("Graphics/5_bar.png"),
             Bar::Box => g.skin.tex("Graphics/5_box_closed.png"),
@@ -754,7 +770,7 @@ impl SelectView {
         if !row.sub.trim().is_empty()
             && let Some(t) = g.texts.ready(&row.sub, &SUB_STYLE)
         {
-            draw_clipped(c, &t, x + 80.0, y + 60.0 - t.h / 2.0, scroll);
+            draw_clipped(clear, &t, x + 80.0, y + 60.0 - t.h / 2.0, scroll);
         }
         if let Some(lamp) = row.lamp
             && let Some(t) = g.skin.tex(&format!("Graphics/Lamp/{lamp:02}.png"))
@@ -906,6 +922,7 @@ impl SelectView {
             let text = chart
                 .head
                 .level
+                .filter(|_| !chart.head.no_drums)
                 .map_or_else(|| "-.--".to_owned(), |l| format!("{l:.2}"));
             draw_level_number(c, numbers.as_ref(), tx, ty, 1.0, &text);
             let Some(st) = songs.stats(&chart.path) else {
@@ -963,6 +980,11 @@ const SKILL_STYLE: Style = Style {
     edge: Some((Color32::from_black_alpha(160), 1.0)),
     gradient: None,
 };
+
+/// ドラムの譜面が無い曲の、アーティストの代わりに出す文
+fn no_drums_text() -> &'static str {
+    t("No drum chart", "ドラムの譜面がありません")
+}
 
 /// ドロップして追加したばかりの曲の印
 fn draw_new_badge(c: &Canvas, g: &mut Gfx, x: f32, y: f32) {

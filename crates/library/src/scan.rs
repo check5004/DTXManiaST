@@ -40,6 +40,8 @@ pub struct ChartHead {
     pub level: Option<f64>,
     pub preview: String,
     pub preimage: String,
+    /// ドラムの音符が 1 つも無い譜面か（ギターとベースだけ）。ドラムのレベルが書いてあれば、あるものとする
+    pub no_drums: bool,
 }
 
 /// 曲の難易度 1 つ
@@ -70,12 +72,23 @@ impl Song {
         (0..LEVELS).filter(|&i| self.charts[i].is_some())
     }
 
-    /// `want` に近い、譜面のある難易度（上流と同じく、無ければ上に、それも無ければ下に探す）
+    /// ドラムの譜面が 1 つも無い曲か
+    pub fn no_drums(&self) -> bool {
+        self.charts.iter().flatten().all(|c| c.head.no_drums)
+    }
+
+    /// `want` に近い、譜面のある難易度（上流と同じく、無ければ上に、それも無ければ下に探す）。
+    /// ドラムの譜面があるものを先に探し、1 つも無い曲だけはドラムの無い譜面から選ぶ
     pub fn nearest_level(&self, want: usize) -> Option<usize> {
         let want = want.min(LEVELS - 1);
-        (want..LEVELS)
-            .chain((0..want).rev())
-            .find(|&i| self.charts[i].is_some())
+        let near = |drums_only: bool| {
+            (want..LEVELS).chain((0..want).rev()).find(|&i| {
+                self.charts[i]
+                    .as_ref()
+                    .is_some_and(|c| !(drums_only && c.head.no_drums))
+            })
+        };
+        near(true).or_else(|| near(false))
     }
 }
 
@@ -459,7 +472,7 @@ pub fn resolve(dir: &Path, rel: &str) -> Option<PathBuf> {
     Some(cur)
 }
 
-/// 譜面の頭を読む。頭に曲名かレベルが無ければ全部読む
+/// 譜面の頭を読む。頭に曲名かドラムのレベルが無ければ全部読む（レベルが無いか 0 なら、ドラムの音符があるかも見る）
 pub fn read_head(path: &Path) -> Option<ChartHead> {
     use std::io::Read;
     let mut f = fs::File::open(path).ok()?;
@@ -470,7 +483,7 @@ pub fn read_head(path: &Path) -> Option<ChartHead> {
         .ok()?;
     let whole = buf.len() <= HEAD_BYTES;
     let mut head = head_of(&buf, whole);
-    if !whole && (head.title.is_empty() || head.level.is_none()) {
+    if !whole && (head.title.is_empty() || head.level.is_none_or(|l| l <= 0.0)) {
         f.read_to_end(&mut buf).ok()?;
         head = head_of(&buf, true);
     }
@@ -489,15 +502,22 @@ fn head_of(bytes: &[u8], whole: bool) -> ChartHead {
     };
     let chart = dtx::parse(&dtx::decode(bytes).0);
     let field = |k: &str| chart.field(k).unwrap_or("").trim().to_owned();
+    let level = chart.drum_level();
     ChartHead {
         title: field("TITLE"),
         artist: field("ARTIST"),
         genre: field("GENRE"),
         comment: field("COMMENT"),
         bpm: chart.field("BPM").and_then(dtx::parse_nx_number),
-        level: chart.drum_level(),
+        level,
         preview: field("PREVIEW"),
         preimage: field("PREIMAGE"),
+        no_drums: whole
+            && level.is_none_or(|l| l <= 0.0)
+            && !chart
+                .chips
+                .iter()
+                .any(|c| dtx::DrumLane::from_channel(c.channel).is_some()),
     }
 }
 
@@ -555,5 +575,64 @@ mod tests {
         assert_eq!(song.nearest_level(2), Some(3));
         assert_eq!(song.nearest_level(4), Some(3));
         assert_eq!(song.levels().collect::<Vec<_>>(), vec![1, 3]);
+        assert!(!song.no_drums());
+    }
+
+    #[test]
+    fn a_level_with_drums_is_preferred() {
+        let chart = |no_drums: bool| {
+            Some(SongChart {
+                label: String::new(),
+                path: PathBuf::new(),
+                head: ChartHead {
+                    no_drums,
+                    ..ChartHead::default()
+                },
+            })
+        };
+        let mut song = Song {
+            title: String::new(),
+            artist: String::new(),
+            genre: String::new(),
+            dir: PathBuf::new(),
+            set_def_block: None,
+            charts: [chart(false), chart(true), None, chart(true), None],
+        };
+        assert_eq!(song.nearest_level(1), Some(0));
+        assert_eq!(song.nearest_level(4), Some(0));
+        assert!(!song.no_drums());
+        // ドラムの譜面が 1 つも無ければ、ある譜面から
+        song.charts[0] = None;
+        assert_eq!(song.nearest_level(2), Some(3));
+        assert!(song.no_drums());
+    }
+
+    #[test]
+    fn a_chart_with_only_guitar_and_bass_has_no_drums() {
+        let head = |text: &str| head_of(text.as_bytes(), true);
+        let guitar = "#TITLE a\n#GLEVEL 50\n#00120: 01\n#001A0: 01\n#00161: 02\n";
+        assert!(head(guitar).no_drums);
+        assert!(head(&format!("{guitar}#DLEVEL 0\n")).no_drums);
+        // レベルを書き忘れていても、ドラムの音符があればドラムの譜面
+        assert!(!head(&format!("{guitar}#00211: 0A\n")).no_drums);
+        assert!(!head(&format!("{guitar}#DLEVEL 45\n")).no_drums);
+    }
+
+    #[test]
+    fn a_long_guitar_chart_is_read_to_the_end() {
+        let d = std::env::temp_dir().join(format!("st-no-drums-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let mut text = String::from("#TITLE a\n#DLEVEL 0\n");
+        while text.len() < HEAD_BYTES * 2 {
+            text.push_str("#00120: 0100000001000000\n");
+        }
+        let path = d.join("a.dtx");
+        fs::write(&path, &text).unwrap();
+        assert!(read_head(&path).unwrap().no_drums);
+        // 終わりのほうにだけドラムの音符がある
+        text.push_str("#99912: 01\n");
+        fs::write(&path, &text).unwrap();
+        assert!(!read_head(&path).unwrap().no_drums);
+        fs::remove_dir_all(&d).unwrap();
     }
 }

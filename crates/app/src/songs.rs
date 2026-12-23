@@ -544,17 +544,19 @@ impl SongList {
         song.nearest_level(self.level)
     }
 
-    /// 今いる BOX の中の曲か BOX を 1 つ選ぶ（上流 v2 の R キー）
+    /// 今いる BOX の中の曲か BOX を 1 つ選ぶ（上流 v2 の R キー）。ドラムの譜面が無い曲は選ばない
     pub fn pick_random(&mut self) {
-        let n = self.nodes().len();
-        if n == 0 {
+        let from: Vec<usize> = (0..self.nodes().len())
+            .filter(|&i| !matches!(&self.nodes()[i], Node::Song(s) if s.no_drums()))
+            .collect();
+        if from.is_empty() {
             return;
         }
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(1);
-        self.cursor = self.back_rows() + pick(seed, n);
+        self.cursor = self.back_rows() + from[pick(seed, from.len())];
     }
 
     /// 上下に動く（端から端へ回る）
@@ -633,6 +635,15 @@ impl SongList {
         }
     }
 
+    /// 選んでいるのが、ドラムの譜面が無い曲か（ランダムなら、ここにある曲がどれもそうか）
+    pub fn no_drums_here(&self) -> bool {
+        match self.selected_entry() {
+            Some(Entry::Node(Node::Song(s))) => s.no_drums(),
+            Some(Entry::Random) => self.random_chart().is_none(),
+            _ => false,
+        }
+    }
+
     /// 入った BOX で最初に選ぶ行。前にその BOX で選んでいたもの、初めてなら 1 つ目
     /// （先頭の `<< BACK` を選ぶと、続けて決定したときに出てしまう）
     fn first_row(&self) -> usize {
@@ -654,10 +665,11 @@ impl SongList {
         (self.sort, boxes)
     }
 
-    /// 今いる BOX の中の曲から 1 つ選び、今の難易度に近い譜面を返す
+    /// 今いる BOX の中の曲から 1 つ選び、今の難易度に近い譜面を返す（ドラムの譜面が無い曲は選ばない）
     fn random_chart(&self) -> Option<PathBuf> {
         let mut songs = Vec::new();
         collect_songs(self.nodes(), &mut songs);
+        songs.retain(|s| !s.no_drums());
         if songs.is_empty() {
             return None;
         }
@@ -732,7 +744,7 @@ impl SongList {
     }
 
     /// 難易度をひとつ上へ。いちばん上の次はいちばん下に戻る（上流の HH 2 回と同じ。
-    /// 曲を選んでいなければ、そのまま次の難易度へ）
+    /// 曲を選んでいなければ、そのまま次の難易度へ）。ドラムの譜面が無い難易度は飛ばす
     pub fn cycle_level(&mut self) {
         let Some(song) = self.selected_song() else {
             self.level = (self.level + 1) % LEVELS;
@@ -743,7 +755,7 @@ impl SongList {
         };
         for _ in 0..LEVELS {
             level = (level + 1) % LEVELS;
-            if song.charts[level].is_some() {
+            if song.nearest_level(level) == Some(level) {
                 break;
             }
         }
@@ -956,6 +968,50 @@ mod tests {
         assert_eq!(l.level, 0);
         l.cycle_level();
         assert_eq!(l.level, 3);
+    }
+
+    /// 曲 `n` の難易度 `levels` を、ドラムの譜面が無いことにする
+    fn no_drums(n: &mut Node, levels: &[usize]) {
+        let Node::Song(s) = n else { panic!() };
+        for &l in levels {
+            s.charts[l].as_mut().unwrap().head.no_drums = true;
+        }
+    }
+
+    #[test]
+    fn charts_without_drums_are_passed_over() {
+        let mut l = list();
+        l.library.nodes = vec![
+            song("a", &[0, 2, 3]),
+            song("guitar", &[1, 2]),
+            song("d", &[1]),
+        ];
+        no_drums(&mut l.library.nodes[0], &[2]);
+        no_drums(&mut l.library.nodes[1], &[1, 2]);
+        // 難易度は、ドラムの譜面があるものだけを回る
+        assert_eq!(l.level, 2);
+        assert_eq!(l.selected_chart(), Some(PathBuf::from("a3.dtx")));
+        l.cycle_level();
+        assert_eq!(l.level, 0);
+        l.cycle_level();
+        assert_eq!(l.level, 3);
+        // ドラムの譜面が 1 つも無い曲も、選んで見ることはできる
+        l.move_by(1);
+        assert!(l.selected_song().unwrap().no_drums());
+        assert_eq!(l.selected_chart(), Some(PathBuf::from("guitar2.dtx")));
+        // ランダムでは選ばない
+        for _ in 0..50 {
+            l.pick_random();
+            assert!(!l.selected_song().unwrap().no_drums());
+            assert!(!l.random_chart().unwrap().starts_with("guitar2.dtx"));
+        }
+        assert!(!l.no_drums_here());
+        l.library.nodes.retain(|n| n.title() == "guitar");
+        l.cursor = 0;
+        assert!(l.no_drums_here());
+        assert_eq!(l.random_chart(), None);
+        l.pick_random();
+        assert_eq!(l.cursor, 0);
     }
 
     /// 並べ替えを変えても、選んでいる曲はそのまま

@@ -6726,6 +6726,9 @@ impl App {
         use ui::SelectAction as A;
         match action {
             A::Enter => {
+                if self.no_drums_here() {
+                    return;
+                }
                 let depth = self.songs.breadcrumbs().len();
                 match self.songs.enter() {
                     Some(path) => {
@@ -6754,6 +6757,9 @@ impl App {
                 }
             }
             A::Practice => {
+                if self.no_drums_here() {
+                    return;
+                }
                 // 上流のソートのポップアップと同じく、選曲画面の上に開く
                 if let Some(path) = self.songs.selected_chart() {
                     self.sfx.play(Se::Decide);
@@ -6761,6 +6767,28 @@ impl App {
                 }
             }
         }
+    }
+
+    /// 選んでいる曲（ランダムなら、ここにある曲のどれも）にドラムの譜面が無ければ、そう知らせて `true`。
+    /// 始めても音符が 1 つも流れてこないので、始めさせない
+    fn no_drums_here(&mut self) -> bool {
+        if !self.songs.no_drums_here() {
+            return false;
+        }
+        self.sfx.play(Se::Cancel);
+        let text = if self.songs.selected_song().is_some() {
+            t(
+                "This song has no drum chart",
+                "この曲には、ドラムの譜面がありません",
+            )
+        } else {
+            t(
+                "No songs with a drum chart here",
+                "ドラムの譜面がある曲が、ここにはありません",
+            )
+        };
+        self.toast(text.into());
+        true
     }
 
     fn result_action(&mut self, action: ui::ResultAction) {

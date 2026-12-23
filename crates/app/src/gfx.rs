@@ -180,6 +180,18 @@ impl Canvas {
         }
     }
 
+    /// 同じ画面に、濃さを `alpha`（0〜1）倍にして描く画面（選べないものを暗く見せるとき）
+    pub fn faded(&self, alpha: f32) -> Canvas {
+        let mut painter = self.painter.clone();
+        painter.multiply_opacity(alpha);
+        Canvas {
+            painter,
+            origin: self.origin,
+            scale: self.scale,
+            shrink: self.shrink,
+        }
+    }
+
     /// 縮め方を通した座標
     fn shrink_xy(&self, x: f32, y: f32) -> Vec2 {
         let (ax, ay, kx, ky) = self.shrink;
