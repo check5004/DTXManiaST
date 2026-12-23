@@ -592,6 +592,21 @@ pub fn legend(c: &Canvas, g: &mut Gfx, hints: &[Hint<'_>]) {
     }
 }
 
+/// レーン `lane` のパッドの名前の札（幅 40、高さ 22）
+pub fn pad_chip(c: &Canvas, g: &mut Gfx, lane: DrumLane, x: f32, y: f32) {
+    round_fill(c, x, y, 40.0, 22.0, 11.0, lane_color(lane));
+    let name = crate::pad_guard::pad_of(lane).name();
+    text_center(
+        c,
+        g,
+        name,
+        x + 20.0,
+        y + 2.0,
+        &bold(14.0, Color32::BLACK),
+        40.0,
+    );
+}
+
 /// ドラムだけで操作するときの、パッドの役目の図（説明の列の下に出す）
 pub fn pad_roles(c: &Canvas, g: &mut Gfx, x: f32, y: f32, w: f32, h: f32) {
     let pads: [(Pad, f32, f32, &str); 9] = [

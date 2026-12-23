@@ -224,6 +224,14 @@ pub fn level(device: &str, pad: &str, velocity: u8) -> Option<f32> {
     })
 }
 
+/// 機器 `device` のパッド `pad` を強さ `velocity` で叩いたときの、いつもの強さに対する割合（1 がいつもの強さ）。
+/// メニューの操作で使う。覚えはしない（曲を送る弱い連打で、いつもの強さが変わらないように）
+pub fn strength(device: &str, pad: &str, velocity: u8) -> f32 {
+    let key = (device.to_owned(), pad.to_owned());
+    let usual = with(|s| s.usual.usual(&key, |k| k.0 == device));
+    f32::from(velocity) / usual.max(1.0)
+}
+
 /// 記録した打撃（レーン、強さ。叩いた順）の音量の倍率。リプレイで使う。いつもの強さはその記録の中で覚える。
 /// 強さが届かない入力で遊んだ記録（強さが全部キーボードと同じ）や、度合いが「変えない」なら全部 None
 pub fn replay_levels<K: Eq + Hash + Clone>(hits: &[(K, u8)]) -> Vec<Option<f32>> {

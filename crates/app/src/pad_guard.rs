@@ -69,14 +69,27 @@ impl<A: Copy + PartialEq> PadGuard<A> {
 
 /// 画面の下の帯のすぐ上に「続けて SD を叩くと『もう一度』」を出す（1 回目を叩いたあと）
 pub fn draw_armed(c: &Canvas, g: &mut Gfx, lane: DrumLane, what: &str) {
-    let pad = pad_of(lane);
     let text = tf!(
         "Hit {pad} again: {what}",
         "続けて {pad} を叩くと「{what}」",
-        pad = pad.name()
+        pad = pad_of(lane).name()
     );
+    draw_pill(c, g, lane, &text);
+}
+
+/// 画面の下の帯のすぐ上に、弱すぎて効かなかったことを出す（決定や戻るを弱く 2 回叩いたあと）
+pub fn draw_soft(c: &Canvas, g: &mut Gfx, lane: DrumLane) {
+    let text = tf!(
+        "Too soft. Hit {pad} a little harder (change this in Settings > Input)",
+        "{pad} をもう少し強く叩くと効きます（必要な強さは 設定 ＞ 入力 で変えられます）",
+        pad = pad_of(lane).name()
+    );
+    draw_pill(c, g, lane, &text);
+}
+
+fn draw_pill(c: &Canvas, g: &mut Gfx, lane: DrumLane, text: &str) {
     let style = ui::bold(17.0, ui::TEXT);
-    let w = ui::text_width(g, &text, &style) + 40.0;
+    let w = ui::text_width(g, text, &style) + 40.0;
     let (x, y, h) = (640.0 - w / 2.0, ui::LEGEND_Y - 50.0, 38.0);
     ui::round_fill(
         c,
@@ -87,8 +100,8 @@ pub fn draw_armed(c: &Canvas, g: &mut Gfx, lane: DrumLane, what: &str) {
         h / 2.0,
         Color32::from_rgba_unmultiplied(12, 12, 24, 235),
     );
-    ui::round_frame(c, x, y, w, h, h / 2.0, 2.0, pad.color());
-    ui::text_center(c, g, &text, 640.0, y + 8.0, &style, w);
+    ui::round_frame(c, x, y, w, h, h / 2.0, 2.0, pad_of(lane).color());
+    ui::text_center(c, g, text, 640.0, y + 8.0, &style, w);
 }
 
 /// 「もう一度遊びますか？」の確かめ。CY ではい、LC でいいえ（キーボードは Enter・Esc、マウスではボタンを押す）。
@@ -148,7 +161,7 @@ pub fn draw_confirm(c: &Canvas, g: &mut Gfx, question: &str, note: &str) {
 }
 
 /// 帯に出すパッド
-fn pad_of(lane: DrumLane) -> Pad {
+pub fn pad_of(lane: DrumLane) -> Pad {
     match lane {
         DrumLane::LC => Pad::LC,
         DrumLane::HH | DrumLane::HHO => Pad::HH,
@@ -163,7 +176,7 @@ fn pad_of(lane: DrumLane) -> Pad {
 }
 
 /// 開いたハイハットも閉じたハイハットと同じパッド
-fn same_pad(lane: DrumLane) -> DrumLane {
+pub fn same_pad(lane: DrumLane) -> DrumLane {
     match lane {
         DrumLane::HHO => DrumLane::HH,
         l => l,

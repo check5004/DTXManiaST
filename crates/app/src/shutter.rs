@@ -104,6 +104,12 @@ impl Shutter {
         self.animating
     }
 
+    /// 板が画面にかかっている（後ろの画面がまだ全部は見えない）
+    pub fn covers(&self) -> bool {
+        let (_, distance) = self.panels();
+        self.progress <= 0.0 || distance / 2.0 < HALF_DIAGONAL
+    }
+
     /// 時間を進める（描くたびに呼ぶ）
     pub fn update(&mut self, now: Instant) {
         let dt = now
@@ -204,7 +210,7 @@ mod tests {
     #[test]
     fn starts_open_with_the_panels_off_screen() {
         let s = Shutter::new();
-        assert!(!s.is_closed() && !s.animating());
+        assert!(!s.is_closed() && !s.animating() && !s.covers());
         assert!(s.panels().1 / 2.0 >= HALF_DIAGONAL);
         assert_eq!(s.logo().1, 0.0);
     }
@@ -224,8 +230,13 @@ mod tests {
         assert_eq!(s.logo().0, LOGO_FINAL_X);
         s.open(Duration::ZERO);
         assert!(!s.is_closed() && s.animating());
+        // 板が画面から離れるのは約 0.33 秒後
+        run(&mut s, 0.3);
+        assert!(s.covers());
+        run(&mut s, 0.05);
+        assert!(!s.covers() && s.animating());
         // 0 → 2：約 0.59 秒
-        run(&mut s, 0.6);
+        run(&mut s, 0.25);
         assert!(!s.animating() && !s.is_closed());
         assert!(s.panels().1 / 2.0 >= HALF_DIAGONAL);
     }

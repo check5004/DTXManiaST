@@ -799,6 +799,28 @@ pub const CHART_DYNAMICS: &str = "chart_dynamics";
 
 const HIT_DYNAMICS_SECTION: Tr = tr("Hit Dynamics", "叩く強さ");
 
+/// メニューで決定や戻るに必要な、叩く強さ（[`crate::menu_pads::Firmness::ALL`] と同じ並び）
+pub const MENU_FIRMNESS: &str = "menu_hit_strength";
+
+const MENU_FIRMNESS_CHOICES: &[Choice] = &[
+    Choice {
+        key: "any",
+        label: tr("Any", "どの強さでも"),
+    },
+    Choice {
+        key: "light",
+        label: tr("Light", "弱め"),
+    },
+    Choice {
+        key: "normal",
+        label: tr("Normal", "ふつう"),
+    },
+    Choice {
+        key: "firm",
+        label: tr("Firm", "強め"),
+    },
+];
+
 /// ドラムのパートの大きさをそろえる（[`crate::drum_mix::even_out`]）
 pub const EVEN_PARTS: &str = "even_parts";
 
@@ -1961,6 +1983,21 @@ pub const ALL: &[Def] = &[
         PEDAL_HIT_DESC,
     ),
     Def {
+        key: MENU_FIRMNESS,
+        group: Group::Input,
+        section: tr("Menus", "メニューの操作"),
+        name: tr("Menu Hit Strength", "決定・戻るに必要な強さ"),
+        kind: Kind::Choice {
+            choices: MENU_FIRMNESS_CHOICES,
+            default: 2,
+        },
+        desc: tr(
+            "How hard you need to hit to select, go back or open something in the menus. Brushing a cymbal won't switch the screen.\nMeasured against your usual strength on each pad. Scrolling works however softly you hit.",
+            "メニューで、決定や戻るなどのパッドが効くのに必要な強さです。シンバルに触れただけで画面が変わるのを防ぎます。\nパッドごとの「いつもの強さ」（演奏で叩いた打撃から覚えます）と比べます。曲や項目を送るパッドは、弱く叩いても効きます。",
+        ),
+        in_play: false,
+    },
+    Def {
         key: SMALL_UPDATES,
         group: Group::App,
         section: EMPTY,
@@ -2334,6 +2371,11 @@ impl Values {
         crate::touch::Response::ALL[self.choice(HIT_DYNAMICS)]
     }
 
+    /// メニューで決定や戻るに必要な、叩く強さ
+    pub fn menu_firmness(&self) -> crate::menu_pads::Firmness {
+        crate::menu_pads::Firmness::ALL[self.choice(MENU_FIRMNESS)]
+    }
+
     /// 強さが届く機器で、譜面の小さい音量の音符（ゴーストなど）を叩いた強さに任せる
     pub fn dynamics_by_touch(&self) -> bool {
         self.choice(CHART_DYNAMICS) == 0
@@ -2577,6 +2619,27 @@ mod tests {
         assert!(v.flag(BGM_SOUND) && !v.flag(METRONOME));
         v.set_raw(BGM_ADJUST, -150);
         assert_eq!(v.number(BGM_ADJUST), -99);
+    }
+
+    #[test]
+    fn brushing_a_pad_is_ignored_in_the_menus_by_default() {
+        use crate::menu_pads::Firmness;
+        let _ja = i18n::scoped(i18n::Lang::Ja);
+        let mut v = Values::default();
+        assert_eq!(v.menu_firmness(), Firmness::Normal);
+        for (i, (label, needed)) in [
+            ("どの強さでも", 0.0),
+            ("弱め", 0.15),
+            ("ふつう", 0.25),
+            ("強め", 0.4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            v.set_raw(MENU_FIRMNESS, i as i64);
+            assert_eq!(v.label(MENU_FIRMNESS), label);
+            assert_eq!(v.menu_firmness().needed(), needed);
+        }
     }
 
     #[test]

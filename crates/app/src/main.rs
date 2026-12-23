@@ -59,6 +59,7 @@ mod lane_layout;
 mod loading;
 mod logging;
 mod medley;
+mod menu_pads;
 mod midi;
 mod mix_demo;
 mod mixer_view;
@@ -156,6 +157,7 @@ use crate::input_gate::{InputGate, Scene};
 use crate::kind_board::{BoardInput, BoardResult};
 use crate::lag_view::LagResult;
 use crate::loading::{Job, Loading};
+use crate::menu_pads::{MenuHit, MenuPads, Verdict};
 use crate::midi::MidiIn;
 use crate::mixer_view::MixerInput;
 use crate::pad_guard::PadGuard;
@@ -635,6 +637,8 @@ struct App {
     last_lc_us: Option<i64>,
     /// 場面（画面と、重ねている練習メニュー・板）が変わった直後は、パッドと Esc を少しのあいだ受け付けない
     gate: InputGate<std::mem::Discriminant<Screen>>,
+    /// メニューの画面に届いた打撃（触れただけの弱い決定や、振動で一緒に鳴った隣のパッドを除く）
+    menu_pads: MenuPads,
     /// 1 打では戻しにくい操作（結果のもう一度など）は、同じパッドを続けて 2 回叩いてから確かめる
     guard: PadGuard<Guarded>,
     /// 開いている確かめ（「もう一度遊びますか？」。CY ではい、LC でいいえ）
@@ -1087,6 +1091,7 @@ impl App {
             mixer: None,
             last_lc_us: None,
             gate: InputGate::new(Instant::now()),
+            menu_pads: MenuPads::default(),
             guard: PadGuard::default(),
             confirm: None,
             gfx,
@@ -3614,7 +3619,9 @@ impl App {
         if checking {
             self.feed_check(&received);
         }
-        let mut early_lc: Vec<i64> = Vec::new();
+        let mut early_lc: Vec<MenuHit> = Vec::new();
+        // パッドで操作する画面にいる
+        let mut menus = false;
         let found = !closing && self.hear_guide(&received);
         match &mut self.screen {
             // シャッターを閉じているあいだは叩いても何もしない（演奏をやめたあとの音符も数えない）
@@ -3638,14 +3645,17 @@ impl App {
                     let Some(input) = self.menu_inputs.get_mut(raw.port).filter(|_| early) else {
                         continue;
                     };
+                    let port = self.midi.as_ref().map_or("", |m| m.name(raw.port));
                     for &m in msgs {
                         if let Some(InputEvent::Hit {
-                            lane: Some(DrumLane::LC),
+                            lane: Some(lane @ DrumLane::LC),
                             host_us,
+                            pad,
+                            velocity,
                             ..
                         }) = input.feed(m, raw.arrival_us)
                         {
-                            early_lc.push(host_us);
+                            early_lc.push(MenuHit::new(port, lane, pad, velocity, host_us));
                         }
                     }
                 }
@@ -3663,20 +3673,25 @@ impl App {
                 }
             }
             _ => {
-                let mut hits: Vec<(DrumLane, i64)> = Vec::new();
+                menus = true;
                 // シンバルを握った（拾ったチョークを確かめる画面で使う）
                 let mut grips: Vec<(DrumLane, i64)> = Vec::new();
                 for (raw, msgs) in &received {
                     let Some(input) = self.menu_inputs.get_mut(raw.port) else {
                         continue;
                     };
+                    let port = self.midi.as_ref().map_or("", |m| m.name(raw.port));
                     for &m in msgs {
                         match input.feed(m, raw.arrival_us) {
                             Some(InputEvent::Hit {
                                 lane: Some(lane),
                                 host_us,
+                                pad,
+                                velocity,
                                 ..
-                            }) => hits.push((lane, host_us)),
+                            }) => self
+                                .menu_pads
+                                .push(MenuHit::new(port, lane, pad, velocity, host_us)),
                             Some(InputEvent::Choke {
                                 lane: Some(lane),
                                 host_us,
@@ -3686,16 +3701,22 @@ impl App {
                         }
                     }
                 }
-                for (lane, at) in hits {
-                    self.on_menu_pad(lane, at);
-                }
                 for (lane, at) in grips {
                     self.on_menu_grip(lane, at);
                 }
             }
         }
-        for at in early_lc {
-            self.back_out(at);
+        if menus {
+            for hit in self.menu_pads.ready(host_us()) {
+                self.on_menu_pad(hit);
+            }
+        } else {
+            self.menu_pads.clear();
+        }
+        for hit in early_lc {
+            if self.hard_enough(hit) {
+                self.back_out(hit.at_us);
+            }
         }
         self.tick_check();
         if let Screen::Config(view, _) = &mut self.screen
@@ -5799,7 +5820,7 @@ impl App {
         match mouse.clicked_row {
             // BOX をダブルクリックしても、2 回目で中の曲を始めない
             Some(0) => {
-                if self.gate.decide(Instant::now()) {
+                if self.gate.click(Instant::now()) {
                     self.select_action(ui::SelectAction::Enter);
                 }
             }
@@ -5994,6 +6015,8 @@ impl App {
             self.close_search();
         } else if self.songs.back() {
             self.view.jumped();
+            // 続けて叩いた LC で、タイトルまで戻らない
+            self.gate.hold_acts(Instant::now());
         } else {
             self.sfx.preview(None);
             self.go_to_title();
@@ -6025,6 +6048,23 @@ impl App {
         self.menu_input(input);
     }
 
+    /// 今の画面の中の、今いる段（設定の左の列と一覧、練習メニューの設定、結果のページなど）
+    fn depth(&self) -> u32 {
+        if let Some(q) = &self.quick {
+            return q.depth();
+        }
+        if let Some(m) = &self.menu {
+            return u32::from(m.in_settings());
+        }
+        match &self.screen {
+            Screen::Config(v, _) => v.depth(),
+            Screen::Drills(v) => v.column(),
+            Screen::Result(_, v) => v.page as u32,
+            Screen::Select => u32::from(self.view.search.is_some()),
+            _ => 0,
+        }
+    }
+
     /// 今の場面を門に見せる（変わっていれば、少しのあいだパッドと Esc を受け付けない。`input_gate`）
     fn track_scene(&mut self) {
         let screen = std::mem::discriminant(&self.screen);
@@ -6043,9 +6083,13 @@ impl App {
                 || matches!(&self.screen, Screen::Result(_, v) if v.review.is_some())
                 // 遅れを測り終えて結果を出した直後も（叩いた続きで選ばないように）
                 || matches!(&self.screen, Screen::Sync(v, _) if !v.tapping()),
+            mixer: self.mixer.is_some(),
             confirm: self.confirm.is_some(),
             result: matches!(self.screen, Screen::Result(..)),
-            check: self.checking(),
+            // パッドの割り当てを待っているあいだも（割り当て終えた打撃の続きで動かさない）
+            check: self.checking()
+                || matches!(&self.screen, Screen::Config(v, _) if v.wants_raw())
+                || self.quick.as_ref().is_some_and(|q| q.wants_raw()),
             step: match &self.screen {
                 Screen::Welcome(v, _) => v.scene(),
                 Screen::Title => match &self.crash {
@@ -6054,8 +6098,61 @@ impl App {
                 },
                 _ => 0,
             },
+            level: self.depth(),
         };
-        self.gate.observe(scene, Instant::now());
+        self.gate
+            .observe(scene, self.shutter.covers(), Instant::now());
+    }
+
+    /// パッド `lane` が、今の画面で曲や項目を送るだけの操作か（ほかは決定・戻る・並べ替え・ページの切り替えなど）。
+    /// 送るパッドは速く続けて叩くので、弱い打撃もそのまま受ける
+    fn only_steps(&self, lane: DrumLane) -> bool {
+        let up_down = matches!(lane, DrumLane::HT | DrumLane::LT);
+        let sideways = matches!(lane, DrumLane::SD | DrumLane::FT);
+        if self.confirm.is_some() {
+            return false;
+        }
+        if self.mixer.is_some() {
+            return up_down || sideways;
+        }
+        if let Some(q) = &self.quick {
+            return up_down || sideways && q.steps_sideways();
+        }
+        match &self.screen {
+            Screen::Config(v, _) => up_down || sideways && v.steps_sideways(),
+            Screen::Drills(v) => up_down || sideways && v.steps_sideways(),
+            // 選曲の SD・FT は並べ替え。練習メニューでは値を変える
+            Screen::Select => up_down || sideways && self.menu.is_some(),
+            Screen::Records(_) | Screen::Dev(..) | Screen::Loading(_) => up_down || sideways,
+            // 結果の 1 ページ目の HT・LT はページの切り替え、SD・FT はもう一度と補正
+            Screen::Result(_, v) if v.review.is_some() => up_down || sideways,
+            Screen::Result(_, v) => up_down && v.choosing(),
+            _ => up_down,
+        }
+    }
+
+    /// 決定や戻るなどとして受ける強さで叩いたか（二度打ちの 2 つ目も受けない）
+    fn hard_enough(&mut self, hit: MenuHit) -> bool {
+        let needed = self.config.settings.menu_firmness().needed();
+        self.menu_pads.judge(hit, needed, Instant::now()) == Verdict::Take
+    }
+
+    /// パッドの 1 打を、今の画面で受けるか。場面が変わった直後と、そのあと叩き続けているあいだは受けない
+    /// （前の画面で叩いた続きが効かないように）。決定や戻るなどは、触れただけの弱い打撃も受けない
+    fn takes_pad(&mut self, hit: MenuHit) -> bool {
+        let now = Instant::now();
+        if hit.clicked {
+            return self.gate.click(now);
+        }
+        if self.only_steps(hit.lane) {
+            return self.gate.step(now);
+        }
+        // 触れただけの打撃では、受けない時間を延ばさない
+        let soft = hit.strength < self.config.settings.menu_firmness().needed();
+        if soft {
+            return self.gate.open(now) && self.hard_enough(hit);
+        }
+        self.gate.act(now) && self.hard_enough(hit)
     }
 
     /// パッド `lane` が 2 回叩いて確かめる操作なら、それ（結果の SD・RD・HH と 1 ページ目の FT、
@@ -6365,22 +6462,22 @@ impl App {
     /// HT で上、LT で下、CY か RD で決定、LC で戻る。選曲は HH を 2 回で難易度、RD で簡易設定（決定は CY だけ）。
     /// 結果は SD でもう一度、RD で区間練習、CY か LC で選曲へ（練習の結果なら CY・RD・LC で練習メニューへ）。
     /// 足で踏むパッド（BD・LP・LBD）は演奏の合間に踏んでしまうので、メニューの操作には使わない
-    fn on_menu_pad(&mut self, lane: DrumLane, at_us: i64) {
+    fn on_menu_pad(&mut self, hit: MenuHit) {
         if self.after_close.is_some() || self.applying.is_some() {
             return;
         }
+        let MenuHit { lane, at_us, .. } = hit;
         self.track_scene();
         // 読み込み中は、間違えて始めた曲から LC 2 回で戻る（叩き続けていても効く）。
         // ほかのパッドは特殊な音の板の操作と、HH 2 回で板を出し直すことだけ
         if matches!(self.screen, Screen::Loading(_)) {
             if lane == DrumLane::LC {
-                self.back_out(at_us);
-                return;
+                if self.hard_enough(hit) {
+                    self.back_out(at_us);
+                }
+            } else if self.takes_pad(hit) {
+                self.loading_pad(lane, at_us);
             }
-            if !self.gate.pad(Instant::now()) {
-                return;
-            }
-            self.loading_pad(lane, at_us);
             return;
         }
         // 遅れを合わせる画面で測っているあいだは、叩いた時刻をそのまま渡す（LC だけは「やめる」）
@@ -6393,8 +6490,7 @@ impl App {
             }
             return;
         }
-        // 場面が変わった直後と、そのあと叩き続けているあいだは何もしない（前の画面で叩いた続きが効かないように）
-        if !self.gate.pad(Instant::now()) {
+        if !self.takes_pad(hit) {
             return;
         }
         // 確かめを開いていれば、CY ではい、LC でいいえ。ほかのパッドは効かない
@@ -6549,18 +6645,12 @@ impl App {
                 }
                 match lane {
                     DrumLane::HT | DrumLane::LT => {
-                        self.gate.release_decide(Instant::now());
                         self.move_cursor(if lane == DrumLane::HT { -1 } else { 1 });
                     }
                     // v2 と同じく SD と FT で並べ替え
                     DrumLane::SD => self.change_sort(-1),
                     DrumLane::FT => self.change_sort(1),
-                    // BOX に入った直後の 2 打目で、中の曲を始めない
-                    DrumLane::CY => {
-                        if self.gate.decide(Instant::now()) {
-                            self.select_action(ui::SelectAction::Enter);
-                        }
-                    }
+                    DrumLane::CY => self.select_action(ui::SelectAction::Enter),
                     // 簡易設定（v2 は BD 2 回だが、足は演奏の合間に踏んでしまうので手で叩く RD にした）
                     DrumLane::RD => self.open_quick(),
                     // v2 と同じく LC は Esc と同じ（BOX の中なら出て、一番上ならタイトルへ）
@@ -6979,7 +7069,7 @@ impl App {
                     }
                     None => {
                         self.view.jumped();
-                        self.gate.hold_decide(Instant::now());
+                        self.gate.hold_acts(Instant::now());
                         let left = self.songs.breadcrumbs().len() < depth;
                         self.sfx.play(if left { Se::Cancel } else { Se::Decide });
                     }
@@ -7399,7 +7489,7 @@ impl App {
         match press {
             Press::Answer(yes) => self.answer_confirm(yes),
             _ if self.confirm.is_some() => {}
-            Press::Pad(pad) => self.on_menu_pad(pad.lane(), host_us()),
+            Press::Pad(pad) => self.on_menu_pad(MenuHit::click(pad.lane(), host_us())),
             Press::Key(code) => self.on_key(code),
             Press::Row(i) => self.press_row(i),
         }
@@ -7430,6 +7520,8 @@ impl App {
             pad_guard::draw_confirm(c, &mut self.gfx, &confirm.question, &confirm.note);
         } else if let Some((lane, action)) = self.guard.armed(Instant::now()) {
             pad_guard::draw_armed(c, &mut self.gfx, lane, action.label());
+        } else if let Some(lane) = self.menu_pads.hint(Instant::now()) {
+            pad_guard::draw_soft(c, &mut self.gfx, lane);
         }
     }
 
@@ -7569,6 +7661,7 @@ impl App {
                 info.check = self.model_check.as_ref();
                 info.backups = &self.backups;
                 info.rollback = self.rollback.supported().then_some(&self.rollback);
+                info.last_hit = self.menu_pads.seen();
                 let rows = config_view::rows(view.page(), &info);
                 ctx.input(|i| view.feed_text(&i.events));
                 view.draw(&c, &mut self.gfx, &rows, &info);
@@ -7879,6 +7972,7 @@ fn config_info<'a>(
         song_quiet: false,
         song_mixed: false,
         song_favorite: songs.is_favorite(),
+        last_hit: None,
     }
 }
 

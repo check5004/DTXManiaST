@@ -412,6 +412,16 @@ impl DrillMenu {
         }
     }
 
+    /// 今いる列（変わった直後は、決定や戻るを少し止める）
+    pub fn column(&self) -> u32 {
+        self.focus as u32
+    }
+
+    /// 左右（SD・FT）は値を変えるだけ（左の列の分け方の行では、右で真ん中の列に入る）
+    pub fn steps_sideways(&self) -> bool {
+        self.focus != Focus::Left || left_items()[self.left] == Item::Rise
+    }
+
     pub fn input(&mut self, input: Input) -> Response {
         let r = match self.focus {
             Focus::Left => self.input_left(input),
