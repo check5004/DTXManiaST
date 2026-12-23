@@ -611,13 +611,26 @@ pub fn save_file(title: &str, filter: (&str, &[&str]), name: &str) -> Option<Pat
         .save_file()
 }
 
-/// 演奏の画面で、レーンの下に短い知らせを出す
-pub fn play_toast(ctx: &egui::Context, c: &Canvas, msg: &str, (x, y): (f32, f32)) {
+/// 短い知らせを出す所
+pub struct ToastAt {
+    /// 1280×720 の画面での位置
+    pub pos: (f32, f32),
+    /// 知らせのどこを `pos` に合わせるか（下の端なら、2 行になったときに上へ伸びる）
+    pub pivot: Align2,
+    /// 折り返す幅
+    pub w: f32,
+}
+
+/// 短い知らせを出す
+pub fn play_toast(ctx: &egui::Context, c: &Canvas, msg: &str, at: ToastAt) {
+    let (x, y) = at.pos;
     // 文ごとに別の Id にする（egui は Area の大きさを Id ごとに覚えるので、同じ Id だと
     // 前の短い知らせの幅で長い知らせを折り返してしまう）
-    egui::Area::new(egui::Id::unique(("play-toast", msg)))
+    egui::Area::new(egui::Id::unique(("play-toast", msg, c.scale().to_bits())))
         .fixed_pos(c.pos(x, y))
-        .pivot(Align2::CENTER_TOP)
+        .pivot(at.pivot)
+        // 決めておかないと、画面が大きくても 600 ドットで折り返す
+        .default_width(at.w * c.scale())
         .interactable(false)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -631,22 +644,6 @@ pub fn play_toast(ctx: &egui::Context, c: &Canvas, msg: &str, (x, y): (f32, f32)
                             .color(Color32::WHITE)
                             .size(15.0 * c.scale()),
                     );
-                });
-        });
-}
-
-/// 画面の下に短い知らせを出す
-pub fn message_overlay(ctx: &egui::Context, msg: &str) {
-    egui::Area::new(egui::Id::unique("message"))
-        .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -24.0))
-        .interactable(false)
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(Color32::from_black_alpha(200))
-                .corner_radius(6.0)
-                .inner_margin(egui::Margin::symmetric(16, 10))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(msg).color(Color32::WHITE).size(16.0));
                 });
         });
 }

@@ -152,6 +152,8 @@ pub const AUTO_SAVE_RESULT: &str = "auto_save_result";
 pub const SMALL_UPDATES: &str = "small_updates";
 /// Discord に遊んでいる曲を出す（[`crate::discord`]）
 pub const DISCORD: &str = "discord";
+/// エラーで終了したら、次に起動したときに報告するかを聞く（[`crate::crash`]）
+pub const CRASH_ASK: &str = "crash_ask";
 
 /// ゲージの減り方（MISS の減りにかける数を選ぶ）
 pub const DAMAGE_LEVEL: &str = "damage_level";
@@ -1965,6 +1967,19 @@ pub const ALL: &[Def] = &[
         desc: tr(
             "When ON, your Discord profile shows the song and difficulty you're playing and the time left. Scores and records are never shared.\nIt works while the Discord app is open on this PC (not Discord in a browser).",
             "ON にすると、Discord のプロフィールやフレンドの一覧に、遊んでいる曲名と難易度、残り時間が出ます。スコアや記録は出しません。\nこの PC で Discord のアプリを開いているときに出ます（ブラウザの Discord では出ません）。",
+        ),
+        in_play: false,
+    },
+    Def {
+        key: CRASH_ASK,
+        group: Group::App,
+        // Discord の見出しの下に入らないように、間を空けて置く
+        section: tr(" ", " "),
+        name: tr("Ask to Report Errors", "エラーで終了したら報告するか聞く"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "If the game quits because of an error, it asks on the next start whether you want to report it to the developer.\nNothing is sent on its own. You read the report on GitHub and submit it yourself.",
+            "エラーで終了したとき、次に起動したときに、開発者に知らせるかどうかを聞きます。\n勝手に送ることはありません。GitHub の画面で内容を確かめて、自分で送ります。",
         ),
         in_play: false,
     },
