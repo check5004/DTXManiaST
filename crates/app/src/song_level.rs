@@ -89,7 +89,7 @@ impl Meter {
 
     /// ステレオ（左右交互）の音を足す
     pub fn push(&mut self, stereo: &[f32]) {
-        for f in stereo.chunks_exact(2) {
+        for f in stereo.as_chunks::<2>().0 {
             for (ch, &x) in f.iter().enumerate() {
                 self.peak = self.peak.max(x.abs());
                 let y = self.filters[ch]
