@@ -56,7 +56,7 @@ pub const OFFSET_RANGE: f64 = 200.0;
 const WAIT_FOR: Duration = Duration::from_secs(5);
 /// 順に割り当てるとき、叩かなければ次のレーンへ飛ばすまで
 const FLOW_STEP: Duration = Duration::from_secs(4);
-/// 順に割り当てるとき、1 つ割り当ててから次の打撃を受けるまで（1 回の打撃でノートが 2 つ届く機器があるので）
+/// 割り当てるとき、決定するか 1 つ割り当ててから、次の打撃を受けるまで（1 回の打撃でノートが 2 つ届く機器があるので）
 const FLOW_GUARD: Duration = Duration::from_millis(300);
 /// 画面の下の短い知らせを出しておく時間
 const TOAST_FOR: Duration = Duration::from_millis(2500);
@@ -1269,6 +1269,8 @@ pub struct ConfigInfo<'a> {
     pub song_mixed: bool,
     /// 選んでいる曲がお気に入り
     pub song_favorite: bool,
+    /// メニューで最後に叩いたパッドと、いつもの強さに対する割合（設定の画面だけ）
+    pub last_hit: Option<(DrumLane, f32)>,
 }
 
 /// 曲ごとの音源のキット（簡易設定の行に出すもの）
@@ -3641,6 +3643,8 @@ pub struct ConfigView {
     single: bool,
     /// カーソルのある項目（一覧を描いたか、操作したときのもの）
     focused: Option<ItemId>,
+    /// カーソルのある項目は、中の一覧を開く行（◀▶ で変える値が無い）
+    opens: bool,
 }
 
 impl Default for ConfigView {
@@ -3670,6 +3674,7 @@ impl ConfigView {
             panel: false,
             single: false,
             focused: None,
+            opens: false,
         }
     }
 
@@ -3784,6 +3789,23 @@ impl ConfigView {
         &mut self.stack.last_mut().expect("the category level").cursor
     }
 
+    /// 今いる段（左の列、一覧、その中の一覧、選択肢や確かめ）。変わった直後は、決定や戻るを少し止める
+    pub fn depth(&self) -> u32 {
+        let open = [
+            self.focus_list,
+            self.picker.is_some(),
+            self.confirm.is_some(),
+            self.name.is_some(),
+        ];
+        open.iter()
+            .fold(self.stack.len() as u32, |n, on| n * 2 + u32::from(*on))
+    }
+
+    /// 左右（SD・FT）は値を変えるだけ（一覧に入ったり、中の一覧を開いたりしない）
+    pub fn steps_sideways(&self) -> bool {
+        self.picker.is_some() || self.confirm.is_some() || (self.focus_list && !self.opens)
+    }
+
     /// 叩いたノートやキーを、そのまま受け取りたい（割り当てを待っている）
     pub fn wants_raw(&self) -> bool {
         self.wait.is_some() || self.flow.is_some()
@@ -3827,6 +3849,7 @@ impl ConfigView {
         };
         *self.cursor_mut() = fixed;
         self.focused = rows[fixed].id;
+        self.opens = matches!(rows[fixed].ctl, Ctl::Page(_));
     }
 
     /// 出る（v2 と同じく、白へは消さずに App がシャッターを閉じる）
@@ -4124,7 +4147,12 @@ impl ConfigView {
 
     /// 割り当てを待っているあいだに、MIDI のポート（何番目か）のノートが届いた
     pub fn pad_hit(&mut self, port: usize, note: u8) -> Response {
-        if let Some((target, _)) = self.wait.take() {
+        if let Some((target, since)) = self.wait {
+            // 決定したパッドの振動で鳴った、隣のパッドは割り当てない
+            if since.elapsed() < FLOW_GUARD {
+                return Response::default();
+            }
+            self.wait = None;
             return Response::action(Se::Decide, ConfigAction::TogglePad(target, port, note));
         }
         if let Some(f) = &self.flow {
@@ -5219,8 +5247,99 @@ fn draw_preview(
         Some(ItemId::Table(key)) if key.starts_with("auto_") => {
             preview_auto(c, g, cfg, (x, y, w, h));
         }
+        Some(ItemId::Table(settings::MENU_FIRMNESS)) => {
+            let needed = cfg.settings.menu_firmness().needed();
+            preview_firmness(c, g, needed, info.last_hit, (x, y, w, h));
+        }
         _ => ui::pad_roles(c, g, x, y, w, h),
     }
+}
+
+/// メニューで最後に叩いた強さと、決定や戻るに必要な強さ
+fn preview_firmness(
+    c: &Canvas,
+    g: &mut Gfx,
+    needed: f32,
+    last: Option<(DrumLane, f32)>,
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
+    let (left, inner) = (x + 14.0, w - 28.0);
+    ui::text(
+        c,
+        g,
+        t("Last Hit", "最後に叩いた強さ"),
+        left,
+        y + 12.0,
+        &ui::plain(13.0, ui::MUTED),
+        inner,
+    );
+    let Some((lane, strength)) = last else {
+        ui::paragraph(
+            c,
+            g,
+            t(
+                "(Hit a pad and its strength shows up here.)",
+                "（パッドを叩くと、ここに強さが出ます）",
+            ),
+            left,
+            y + 40.0,
+            inner,
+            26.0,
+            y + h - 30.0,
+            &ui::plain(17.0, ui::DIM),
+        );
+        return;
+    };
+    let enough = strength >= needed;
+    let color = if enough { ui::YELLOW } else { ui::MUTED };
+    ui::pad_chip(c, g, lane, left, y + 40.0);
+    ui::text(
+        c,
+        g,
+        &tf!(
+            "{}% of your usual strength",
+            "いつもの強さの {} %",
+            (strength * 100.0).round()
+        ),
+        left + 52.0,
+        y + 38.0,
+        &ui::bold(20.0, Color32::WHITE),
+        inner - 52.0,
+    );
+    // 帯の右端がいつもの強さ。縦の線が必要な強さ
+    let (by, bh) = (y + 80.0, 18.0);
+    ui::round_fill(c, left, by, inner, bh, bh / 2.0, Color32::from_gray(40));
+    let filled = (inner * strength.clamp(0.0, 1.0)).max(bh);
+    ui::round_fill(c, left, by, filled, bh, bh / 2.0, color);
+    if needed > 0.0 {
+        let at = left + inner * needed;
+        c.fill(at - 1.5, by - 6.0, 3.0, bh + 12.0, Color32::WHITE);
+        ui::text_center(
+            c,
+            g,
+            t("Needed", "必要な強さ"),
+            at.max(left + 34.0),
+            by + bh + 8.0,
+            &ui::plain(13.0, ui::DIM),
+            90.0,
+        );
+    }
+    ui::text(
+        c,
+        g,
+        if enough {
+            t("Enough to select and go back", "決定や戻るに効く強さです")
+        } else {
+            t(
+                "Too soft to select or go back",
+                "弱いので、決定や戻るには効きません",
+            )
+        },
+        left,
+        by + bh + 30.0,
+        &ui::plain(16.0, if enough { ui::TEXT } else { ui::ORANGE }),
+        inner,
+    );
 }
 
 /// Discord での見え方と、つながり具合
@@ -6368,6 +6487,7 @@ mod tests {
             song_quiet: false,
             song_mixed: false,
             song_favorite: false,
+            last_hit: None,
             kinds: BTreeMap::new(),
             all_kinds: Vec::new(),
             extras: Default::default(),
@@ -7352,6 +7472,13 @@ mod tests {
         assert!(v.wants_raw());
         // 待っているあいだは動かない
         assert_eq!(v.input(ConfigInput::Down, &lanes), Response::default());
+        // 決定したパッドの振動で鳴った、隣のパッドは割り当てない
+        assert_eq!(v.pad_hit(1, 51), Response::default());
+        assert!(v.wants_raw());
+        v.wait = Some((
+            Target::Lane(DrumLane::HT),
+            Instant::now().checked_sub(FLOW_GUARD).unwrap(),
+        ));
         assert_eq!(
             v.pad_hit(1, 48).action,
             Some(ConfigAction::TogglePad(Target::Lane(DrumLane::HT), 1, 48))
@@ -7379,6 +7506,40 @@ mod tests {
         v.input(ConfigInput::Cancel, &lanes);
         assert_eq!(v.page(), Page::Cat(Cat::Input));
         assert_eq!(v.level().cursor, find(&input, ItemId::Lanes));
+    }
+
+    #[test]
+    fn every_level_of_the_settings_has_its_own_depth() {
+        let config = Config::default();
+        let info = info(&config);
+        let input = rows(Page::Cat(Cat::Input), &info);
+        let mut v = ConfigView::new();
+        let mut seen = vec![v.depth()];
+        // 左の列では、右（FT）は一覧に入る操作
+        assert!(!v.steps_sideways());
+        let mut v2 = at(Page::Cat(Cat::Input), &input, ItemId::Lanes);
+        v2.sync(&input);
+        seen.push(v2.depth());
+        // 中の一覧を開く行でも、右は開く操作。値の行では値を変えるだけ
+        assert!(!v2.steps_sideways());
+        *v2.cursor_mut() = find(&input, ItemId::Table(settings::MENU_FIRMNESS));
+        v2.sync(&input);
+        assert!(v2.steps_sideways());
+        // 選択肢を開いても、深さが変わる
+        v2.input(ConfigInput::Decide, &input);
+        assert!(v2.picker.is_some() && v2.steps_sideways());
+        seen.push(v2.depth());
+        v.focus_list = true;
+        v.confirm = Some(Confirm {
+            id: ItemId::ResetPads,
+            text: String::new(),
+            yes: false,
+        });
+        seen.push(v.depth());
+        let mut unique = seen.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), seen.len(), "{seen:?}");
     }
 
     #[test]

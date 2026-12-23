@@ -559,7 +559,14 @@ impl SongList {
         self.cursor = self.back_rows() + from[pick(seed, from.len())];
     }
 
-    /// 上下に動く（端から端へ回る）
+    /// 選んでいる行から `delta` 本先に行があるか（端の先には無い）
+    pub fn has_row(&self, delta: isize) -> bool {
+        self.cursor
+            .checked_add_signed(delta)
+            .is_some_and(|i| i < self.len())
+    }
+
+    /// 上下に動く（端の先は反対の端）
     pub fn move_by(&mut self, delta: isize) {
         let n = self.len();
         if n == 0 {

@@ -228,6 +228,11 @@ pub struct PracticeMenu {
 }
 
 impl PracticeMenu {
+    /// 「速度・つなぎ方」を開いている
+    pub fn in_settings(&self) -> bool {
+        self.settings.is_some()
+    }
+
     /// `spots` は前に開いたときの苦手な所（同じ曲の練習から戻ってきたとき。無ければ記録から出す）。
     /// `finished` は今終えた練習
     pub fn new(setup: PracticeSetup, spots: Option<Vec<Spot>>, finished: Option<Finished>) -> Self {
