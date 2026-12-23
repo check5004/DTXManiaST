@@ -53,6 +53,10 @@ const QUIT_WAIT: Duration = Duration::from_millis(2500);
 const REASON: &str = "kit for a song";
 /// パッドの音量を書き戻しの記録に残すわけ
 const PAD_REASON: &str = "pad muted for chart sounds";
+/// キット全体の音量を書き戻しの記録に残すわけ
+const KIT_MUTE_REASON: &str = "kit muted for hit sounds";
+/// 音を消すのに失敗した（音源が見つからないなど）あと、もう一度試すまで
+const MUTE_RETRY: Duration = Duration::from_secs(3);
 /// フレーズの音がこれより近づいたら、受け取りを待たずに眠って時刻どおりに送る
 /// （`recv_timeout` は Windows では 15 ms ほど遅れることがある）
 const EXACT: Duration = Duration::from_millis(20);
@@ -80,8 +84,6 @@ pub struct State {
     pub busy: bool,
     /// このアプリが切り替えて、まだ戻していない
     pub switched: bool,
-    /// 譜面の音で鳴らすパッドの用意ができた（頼みの番号と、調べたこと）
-    pub pads: Option<(u64, pad_mute::Units)>,
 }
 
 impl State {
@@ -145,6 +147,8 @@ enum Cmd {
     MutePads(Vec<(Unit, bool)>),
     /// 消しているパッドを全部元の音量に戻す
     ReleasePads,
+    /// キット全体の音を消す（true）か元の音量に戻す。キットの切り替えのあとで行う
+    MuteKit(bool),
 }
 
 /// 曲ごとのキットを受け持つスレッドとのつながり
@@ -154,7 +158,11 @@ pub struct Kits {
     worker: Option<JoinHandle<()>>,
     /// 終えたことを知らせる
     done: Option<Receiver<()>>,
+    /// 譜面の音で鳴らすパッドの用意ができた（頼みの番号と、調べたこと）
+    pads: Receiver<(u64, pad_mute::Units)>,
     quiet: bool,
+    /// キット全体の音を消すよう頼んでいる
+    kit_muted: bool,
 }
 
 impl Kits {
@@ -163,12 +171,13 @@ impl Kits {
         let state = Arc::new(Mutex::new(State::default()));
         let (tx, rx) = channel();
         let (done_tx, done) = channel();
+        let (pads_tx, pads) = channel();
         let names_at = supported_port().map(|_| Instant::now() + NAMES_DELAY);
         let shared = state.clone();
         let worker = std::thread::Builder::new()
             .name("module-kits".into())
             .spawn(move || {
-                Worker::new(shared, names_at).run(&rx);
+                Worker::new(shared, pads_tx, names_at).run(&rx);
                 let _ = done_tx.send(());
             })
             .map_err(|e| log::warn!("drum module kits thread: {e}"))
@@ -178,7 +187,9 @@ impl Kits {
             state,
             worker,
             done: Some(done),
+            pads,
             quiet: false,
+            kit_muted: false,
         }
     }
 
@@ -259,14 +270,11 @@ impl Kits {
         self.send(port.map_or(Cmd::Gone, Cmd::Detect));
     }
 
-    /// 譜面の音で鳴らすパッドを用意する（[`Cmd::PreparePads`]）。用意ができたら [`State::pads`] に `ticket` と一緒に入る
+    /// 譜面の音で鳴らすパッドを用意する（[`Cmd::PreparePads`]）。用意ができたら [`Kits::ready_pads`] が
+    /// `ticket` と一緒に返す
     pub fn prepare_pads(&self, ticket: u64, all: Vec<u8>, needed: Vec<u8>) {
-        {
-            let mut st = self.state();
-            st.pads = None;
-            // 戻すものができるので、選曲に戻るときに書き戻す
-            st.switched = true;
-        }
+        // 戻すものができるので、選曲に戻るときに書き戻す
+        self.state().switched = true;
         self.send(Cmd::PreparePads {
             ticket,
             all,
@@ -281,10 +289,22 @@ impl Kits {
         }
     }
 
+    /// 用意ができたパッド（頼みの番号と、調べたこと。届いた順）
+    pub fn ready_pads(&self) -> Vec<(u64, pad_mute::Units)> {
+        self.pads.try_iter().collect()
+    }
+
     /// 消しているパッドを全部元の音量に戻す
     pub fn release_pads(&self) {
-        self.state().pads = None;
         self.send(Cmd::ReleasePads);
+    }
+
+    /// キット全体の音を消す（true）か元の音量に戻す（変わったときだけ送る。画面のフレームごとに呼んでよい）
+    pub fn mute_kit(&mut self, on: bool) {
+        if self.kit_muted != on {
+            self.kit_muted = on;
+            self.send(Cmd::MuteKit(on));
+        }
     }
 
     /// 演奏しているあいだは音源に名前を聞かない（変わったときだけ送る）
@@ -377,6 +397,8 @@ struct DemoRun {
 
 struct Worker {
     state: Arc<Mutex<State>>,
+    /// 用意ができたパッドを画面のスレッドへ渡す
+    pads_out: Sender<(u64, pad_mute::Units)>,
     link: Option<ModuleLink>,
     /// 最後に音源とやり取りした時刻
     used: Instant,
@@ -395,6 +417,20 @@ struct Worker {
     prepare: Option<(u64, Vec<u8>, Vec<u8>)>,
     /// 音量を覚えたパッド
     pads: Option<PadVolumes>,
+    /// キット全体の音を消したい
+    kit_want: bool,
+    /// キット全体の音を消している（そのキットと元の音量）
+    kit_mute: Option<KitVolume>,
+    /// キット全体の音を消すのに失敗した。この時刻までは試さない
+    kit_retry: Option<Instant>,
+}
+
+/// 消しているキット全体の音量
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KitVolume {
+    kit: u16,
+    /// 元の音量（DT1 で送るバイト列）
+    original: Vec<u8>,
 }
 
 /// 譜面の音で鳴らすために音量を覚えたパッド
@@ -410,9 +446,14 @@ struct PadVolumes {
 }
 
 impl Worker {
-    fn new(state: Arc<Mutex<State>>, names_at: Option<Instant>) -> Self {
+    fn new(
+        state: Arc<Mutex<State>>,
+        pads_out: Sender<(u64, pad_mute::Units)>,
+        names_at: Option<Instant>,
+    ) -> Self {
         Self {
             state,
+            pads_out,
             link: None,
             used: Instant::now(),
             want: None,
@@ -424,6 +465,9 @@ impl Worker {
             missing_logged: false,
             prepare: None,
             pads: None,
+            kit_want: false,
+            kit_mute: None,
+            kit_retry: None,
         }
     }
 
@@ -454,6 +498,8 @@ impl Worker {
         }
         self.stop_phrase();
         self.release_pads();
+        self.kit_want = false;
+        self.release_kit();
         // 終えるときは、選んでいたキットも曲のキットも前のキットに戻す
         if self.state().switched {
             self.switch(None, Then::Nothing);
@@ -467,6 +513,9 @@ impl Worker {
                 self.stop_phrase();
                 self.demo = None;
                 self.release_pads();
+                // キットを切り替える・戻すのは演奏の画面の外。消していたキットの音を先に戻す
+                self.kit_want = false;
+                self.release_kit();
                 self.prepare = None;
                 self.want = Some(Want {
                     kit,
@@ -529,6 +578,9 @@ impl Worker {
             Cmd::Gone => {
                 self.stop_phrase();
                 self.demo = None;
+                // 音量は戻せない。つなぎ直したときに書き戻しの記録から戻す
+                self.pads = None;
+                self.kit_mute = None;
                 self.link = None;
                 self.names.clear();
                 let mut st = self.state();
@@ -556,7 +608,17 @@ impl Worker {
                 self.prepare = None;
                 self.release_pads();
             }
+            Cmd::MuteKit(on) => {
+                self.kit_want = on;
+                // 頼みが変わったら、失敗していてもすぐに試す
+                self.kit_retry = None;
+            }
         }
+    }
+
+    /// キット全体の音量を、頼みに合わせる必要がある
+    fn kit_due(&self) -> bool {
+        self.kit_want != self.kit_mute.is_some()
     }
 
     /// 次に何かするまで待つ長さ
@@ -566,6 +628,18 @@ impl Worker {
         if let Some(w) = self.want {
             return until(w.at);
         }
+        let rest = self.wait_rest(now);
+        match (self.kit_due(), self.kit_retry) {
+            (true, None) => Duration::ZERO,
+            // 失敗したあとは、ほかのことをしながら時間をおいて試す
+            (true, Some(t)) => rest.min(until(t)),
+            _ => rest,
+        }
+    }
+
+    /// 切り替えとキット全体の音量のほかに、次に何かするまで待つ長さ
+    fn wait_rest(&self, now: Instant) -> Duration {
+        let until = |t: Instant| t.saturating_duration_since(now);
         if self.prepare.is_some() {
             return Duration::ZERO;
         }
@@ -581,8 +655,8 @@ impl Worker {
                 return until(t);
             }
         }
-        // パッドの音量を覚えているあいだ（演奏中）は、つながりを閉じない（つなぎ直すと消すのが遅れる）
-        if self.link.is_some() && self.pads.is_none() {
+        // 音量を覚えているあいだ（演奏中）は、つながりを閉じない（つなぎ直すと消すのが遅れる）
+        if self.link.is_some() && !self.holds_volume() {
             return until(self.used + LINK_IDLE);
         }
         Duration::from_secs(3600)
@@ -597,6 +671,10 @@ impl Worker {
             return;
         }
         if self.want.is_some() {
+            return;
+        }
+        if self.kit_due() && self.kit_retry.is_none_or(|t| t <= now) {
+            self.sync_kit();
             return;
         }
         if let Some((ticket, all, needed)) = self.prepare.take() {
@@ -619,9 +697,14 @@ impl Worker {
                 return;
             }
         }
-        if self.link.is_some() && self.pads.is_none() && self.used.elapsed() >= LINK_IDLE {
+        if self.link.is_some() && !self.holds_volume() && self.used.elapsed() >= LINK_IDLE {
             self.link = None;
         }
+    }
+
+    /// 音源の音量を変えたまま覚えている（パッドかキット全体）
+    fn holds_volume(&self) -> bool {
+        self.pads.is_some() || self.kit_mute.is_some()
     }
 
     fn queue_names(&mut self) {
@@ -645,7 +728,7 @@ impl Worker {
         if self.link.is_none() {
             let mut notes = Vec::new();
             match ModuleLink::find(&mut |s| notes.push(s)) {
-                Ok(l) => {
+                Ok(mut l) => {
                     let mut st = self.state();
                     if st.model != Some(l.model) {
                         st.names = load_names(l.model);
@@ -653,6 +736,7 @@ impl Worker {
                     }
                     drop(st);
                     self.missing_logged = false;
+                    self.restore_left(&mut l);
                     self.link = Some(l);
                 }
                 Err(e) => {
@@ -671,15 +755,98 @@ impl Worker {
         self.link.as_mut()
     }
 
+    /// つないだとき、前に書き換えたまま戻せていない値（アプリが落ちた・USB を抜いた・音源の電源を
+    /// 切ったなど）があれば書き戻す。曲のあいだ（quiet）は音量だけ（曲のキットはそのまま）
+    fn restore_left(&mut self, link: &mut ModuleLink) {
+        let volumes = [PAD_REASON, KIT_MUTE_REASON];
+        let left = if self.quiet {
+            link.pending_for(&volumes)
+        } else {
+            link.pending()
+        };
+        if left == 0 {
+            return;
+        }
+        let result = if self.quiet {
+            link.restore_for(&volumes)
+        } else {
+            link.restore()
+        };
+        // 書き戻したので、前に覚えた音量はもう使わない（消すなら読み直す）
+        self.pads = None;
+        self.kit_mute = None;
+        match result {
+            Ok(r) if r.failed.is_empty() => {
+                log::info!("drum module: restored {} values left changed", r.verified);
+                if !self.quiet {
+                    self.state().switched = false;
+                }
+            }
+            Ok(r) => log::warn!("drum module: could not restore {}", r.failed.join("; ")),
+            Err(e) => log::warn!("drum module: restoring values left changed: {e:#}"),
+        }
+    }
+
+    /// キット全体の音量を頼みに合わせる（消すなら元の音量を読んで書き戻しの記録に残してから）
+    fn sync_kit(&mut self) {
+        let want = self.kit_want;
+        let held = self.kit_mute.clone();
+        let Some(link) = self.link() else {
+            if want {
+                self.kit_retry = Some(Instant::now() + MUTE_RETRY);
+            } else {
+                // 音源が見つからない。つないだときに書き戻しの記録から戻す
+                self.kit_mute = None;
+            }
+            return;
+        };
+        let result = match (want, held) {
+            (true, None) => mute_kit(link).map(Some),
+            (false, Some(k)) => unmute_kit(link, &k).map(|()| None),
+            (_, held) => Ok(held),
+        };
+        match result {
+            Ok(k) => {
+                if k.is_some() {
+                    // 戻すものができたので、選曲に戻るときに書き戻しの記録も片付ける
+                    self.state().switched = true;
+                }
+                self.kit_mute = k;
+                self.kit_retry = None;
+            }
+            Err(e) => {
+                self.lost(&e);
+                if want {
+                    self.kit_retry = Some(Instant::now() + MUTE_RETRY);
+                }
+            }
+        }
+    }
+
+    /// 消しているキット全体の音を戻す（つながっていなければ、つないだときに書き戻しの記録から戻す）
+    fn release_kit(&mut self) {
+        let Some(k) = self.kit_mute.take() else {
+            return;
+        };
+        if let Some(link) = self.link.as_mut()
+            && let Err(e) = unmute_kit(link, &k)
+        {
+            self.lost(&e);
+        }
+    }
+
     /// 譜面の音で鳴らすパッドの音量を読んで覚える（[`Cmd::PreparePads`]）
     fn prepare_pads(&mut self, ticket: u64, all: &[u8], needed: &[u8]) {
         let Some(link) = self.link() else {
+            log::info!(
+                "drum module: no module to get pads ready for chart sounds (request {ticket})"
+            );
             return;
         };
         match prepare_pads(link, all, needed) {
             Ok((pads, units)) => {
                 log::info!(
-                    "drum module: pads for chart sounds on kit {}: {}",
+                    "drum module: pads for chart sounds on kit {}: {} (request {ticket})",
                     pads.kit,
                     units
                         .ready
@@ -689,9 +856,10 @@ impl Worker {
                         .join(", ")
                 );
                 self.pads = Some(pads);
-                let mut st = self.state();
-                st.pads = Some((ticket, units));
-                st.switched = true;
+                self.state().switched = true;
+                if self.pads_out.send((ticket, units)).is_err() {
+                    log::warn!("drum module: nobody took the pads for chart sounds");
+                }
             }
             Err(e) => self.lost(&e),
         }
@@ -733,6 +901,7 @@ impl Worker {
         log::warn!("drum module kits: {e:#}");
         self.link = None;
         self.pads = None;
+        self.kit_mute = None;
         self.prepare = None;
         self.names.clear();
         self.playing = None;
@@ -1087,6 +1256,43 @@ fn mute_pads(link: &mut impl Link, pads: &mut PadVolumes, changes: &[(Unit, bool
     Ok(())
 }
 
+/// 今のキット全体の音を消す。元の音量を読んで書き戻しの記録に残してから -INF にする
+fn mute_kit(link: &mut impl Link) -> Result<KitVolume> {
+    let current = link.read(vseries::current())?;
+    let kit = vseries::KIT_NUM
+        .read(&current)
+        .and_then(|n| u16::try_from(n + 1).ok())
+        .ok_or_else(|| anyhow!("no kit number in {current:?}"))?;
+    let block = vseries::kit_common(kit);
+    let mut data = link.read(block)?;
+    let field = vseries::KIT_VOLUME;
+    let at = field.offset as usize..field.offset as usize + field.len;
+    let value = field
+        .read(&data)
+        .ok_or_else(|| anyhow!("no kit volume in kit {kit}"))?;
+    if value == vseries::VOLUME_OFF {
+        // キット全体が -INF なのは、前に消したまま戻せなかったもの（記録が無くなった）とみなし、0 dB に戻す
+        log::warn!("drum module: kit {kit} volume was -INF; it goes back to +0.0 dB");
+        data[at.clone()].copy_from_slice(&field.encode(0));
+    }
+    let original = data[at].to_vec();
+    link.remember(block, &data, field.offset, field.len, KIT_MUTE_REASON)?;
+    link.write(block.at(field.offset), &field.encode(vseries::VOLUME_OFF))?;
+    log::info!(
+        "drum module: kit {kit} muted for hit sounds (was {})",
+        vseries::volume_label(field.read(&original).unwrap_or(0))
+    );
+    Ok(KitVolume { kit, original })
+}
+
+/// 消したキット全体の音を元の音量に戻す
+fn unmute_kit(link: &mut impl Link, k: &KitVolume) -> Result<()> {
+    let field = vseries::KIT_VOLUME;
+    link.write(vseries::kit_common(k.kit).at(field.offset), &k.original)?;
+    log::info!("drum module: kit {} volume turned back", k.kit);
+    Ok(())
+}
+
 /// 書き戻しの記録から前のキットに戻し、今のキットを読み直す。書き戻したら true も返す
 fn restore(link: &mut impl Link) -> Result<(Option<u16>, bool)> {
     let mut wrote = false;
@@ -1318,6 +1524,8 @@ mod tests {
     struct Memory {
         bytes: BTreeMap<u32, u8>,
         kept: Vec<(u32, usize)>,
+        /// 書き戻しの記録に残した元の値
+        originals: Vec<Vec<u8>>,
         writes: Vec<(drum_module::roland::Address, Vec<u8>)>,
     }
 
@@ -1341,12 +1549,14 @@ mod tests {
         fn remember(
             &mut self,
             block: vseries::Block,
-            _data: &[u8],
+            data: &[u8],
             offset: u32,
             len: usize,
             _reason: &str,
         ) -> Result<()> {
             self.kept.push((block.at(offset).to_index(), len));
+            self.originals
+                .push(data[offset as usize..offset as usize + len].to_vec());
             Ok(())
         }
         fn write(&mut self, addr: drum_module::roland::Address, data: &[u8]) -> Result<()> {
@@ -1420,6 +1630,35 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_kit_is_muted_and_turned_back() {
+        let field = vseries::KIT_VOLUME;
+        let common = vseries::kit_common(12);
+        let at = common.at(field.offset);
+        let volume = |m: &Memory| field.read(&m.get(common.addr, common.size as usize));
+        let mut m = Memory::default();
+        m.put(vseries::current().addr, &vseries::KIT_NUM.encode(11));
+        m.put(at, &field.encode(-20));
+        // 今のキット（12）の音量を覚えてから -INF に
+        let k = mute_kit(&mut m).unwrap();
+        assert_eq!(k.kit, 12);
+        assert_eq!(m.kept, vec![(at.to_index(), 4)]);
+        assert_eq!(m.originals, vec![field.encode(-20)]);
+        assert_eq!(volume(&m), Some(vseries::VOLUME_OFF));
+        unmute_kit(&mut m, &k).unwrap();
+        assert_eq!(volume(&m), Some(-20));
+        assert_eq!(m.writes.len(), 2);
+
+        // 前に消したまま戻せなかった（-INF のまま）なら、0 dB を元の値にする
+        let mut m = Memory::default();
+        m.put(vseries::current().addr, &vseries::KIT_NUM.encode(11));
+        m.put(at, &field.encode(vseries::VOLUME_OFF));
+        let k = mute_kit(&mut m).unwrap();
+        assert_eq!(m.originals, vec![field.encode(0)]);
+        unmute_kit(&mut m, &k).unwrap();
+        assert_eq!(volume(&m), Some(0));
+    }
+
+    #[test]
     fn notes_sent_and_soon_returned_are_echoes() {
         // ほかのテストと取り合わないように、ここでしか使わないノート番号にする
         let t = 1_000_000_000;
@@ -1437,7 +1676,8 @@ mod tests {
 
     #[test]
     fn the_demo_drums_come_back_at_the_next_bar() {
-        let mut w = Worker::new(Arc::new(Mutex::new(State::default())), None);
+        let (pads_tx, _pads) = channel();
+        let mut w = Worker::new(Arc::new(Mutex::new(State::default())), pads_tx, None);
         let ms = Duration::from_millis;
         // 2 小節（4 秒）のくり返し。拍ごとに 1 打
         let events: Vec<kit_phrase::Event> = (0..4)

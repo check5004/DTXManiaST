@@ -760,6 +760,9 @@ pub const SE_VOLUME: &str = "se_volume";
 pub const BGM_SOUND: &str = "bgm_sound";
 pub const BGM_ADJUST: &str = "bgm_adjust";
 pub const METRONOME: &str = "metronome";
+/// 叩いた音を鳴らしているあいだ、つないでいる音源（V シリーズ）のキット全体の音を消す。
+/// 画面には音源をつないでいるときだけ、機種の名前で出す（config_view）
+pub const MUTE_MODULE: &str = "mute_module_with_hit_sounds";
 
 /// 叩く強さで叩いた音の大きさを変える度合い（[`crate::touch::Response::ALL`] と同じ並び）
 pub const HIT_DYNAMICS: &str = "hit_dynamics";
@@ -1740,6 +1743,21 @@ pub const ALL: &[Def] = &[
             "拍ごとにクリックを鳴らします（小節の頭は強く）。演奏中も一時停止から切り替えられます。\n区間練習では、「練習」の設定の「メトロノーム」に従います。",
         ),
         in_play: true,
+    },
+    Def {
+        key: MUTE_MODULE,
+        group: Group::Sound,
+        section: tr("Playback", "鳴らす音"),
+        name: tr(
+            "Mute Drum Module With Hit Sounds",
+            "叩いた音を鳴らすあいだ電子ドラムの音を消す",
+        ),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "While Hit Sounds is ON, turns your drum module's kit volume all the way down during play, so you hear only the app's sounds.",
+            "「叩いた音」が ON のあいだ、演奏中は電子ドラムのキットの音量を下げきって、アプリの音だけが聞こえるようにします。",
+        ),
+        in_play: false,
     },
     Def {
         key: HIT_DYNAMICS,

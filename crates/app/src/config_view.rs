@@ -975,9 +975,25 @@ fn table_shown(d: &settings::Def, v: &settings::Values) -> bool {
     match d.key {
         // 幅が変わるのは 2 本のときだけ（1 本なら右の列は小さくならない）
         settings::EXTRA_LANE_WIDTH => lanes >= 2,
+        // 音源をつないでいるときだけ、叩いた音のすぐ下に機種の名前で出す（module_mute_row）
+        settings::MUTE_MODULE => false,
         settings::CHART_EXTRA_LANES => lanes > 0,
         _ => true,
     }
+}
+
+/// 「叩いた音を鳴らすあいだ（機種）の音を消す」の行
+fn module_mute_row(model: &str, v: &settings::Values) -> Row {
+    let mut r = table_row(settings::def(settings::MUTE_MODULE), v);
+    r.name = tf!(
+        "Mute {model} With Hit Sounds",
+        "叩いた音を鳴らすあいだ {model} の音を消す"
+    );
+    r.desc = tf!(
+        "While Hit Sounds is ON, the app turns your {model}'s kit volume all the way down during play, so you hear only the app's sounds.\nIt turns the volume back when you pause, when the song ends, and when you quit. If the app closes unexpectedly or the {model} is unplugged or turned off, it turns the volume back the next time it finds your {model}.",
+        "「叩いた音」が ON のあいだ、演奏中は {model} のキットの音量を下げきって、アプリの音だけが聞こえるようにします。\n一時停止・曲の終わり・アプリを閉じたときに元の音量に戻します。アプリが途中で落ちたときや、{model} の USB を抜いた・電源を切ったときは、次に {model} とつながったときに戻します。"
+    );
+    r
 }
 
 /// 「アップデートを確認」の行。新しい版を見つけたら、決定でダウンロード、ダウンロードし終えたら再起動して
@@ -1998,6 +2014,10 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 .push(value_row(Setting::MasterVolume, c));
             s.at(t("Playback", "鳴らす音"))
                 .push(value_row(Setting::HitSound, c));
+            // 叩いた音を鳴らすあいだ音源の音を消す（対応している音源をつないでいるときだけ、機種の名前で）
+            if let Some(m) = &info.module {
+                s.at(t("Playback", "鳴らす音")).push(module_mute_row(m, v));
+            }
             s.table(Group::Sound, v);
             // ドラムの音のバランスの画面へ（「パートの大きさをそろえる」の上）
             let changed = c.drum_faders().iter().filter(|&&f| f != 100).count();
@@ -5674,7 +5694,11 @@ mod tests {
         c.settings.set_raw(settings::RISKY, 0);
         // 追加レーンの行は、2 本使うときに全部出る
         c.settings.set_raw(settings::EXTRA_LANE_COUNT, 2);
-        let info = info(&c);
+        // 音源の音を消す行は、音源をつないでいるときに出る
+        let info = ConfigInfo {
+            module: Some("V51".to_owned()),
+            ..info(&c)
+        };
         for d in settings::ALL {
             let found: Vec<Row> = CATS
                 .iter()
@@ -6127,6 +6151,26 @@ mod tests {
             v.input(ConfigInput::Decide, &list).action,
             Some(ConfigAction::Set(hit, 0))
         );
+    }
+
+    #[test]
+    fn muting_the_module_is_offered_only_when_one_is_connected() {
+        let _ja = i18n::scoped(Lang::Ja);
+        let config = Config::default();
+        let mute = ItemId::Table(settings::MUTE_MODULE);
+        let plain = rows(Page::Cat(Cat::Sound), &info(&config));
+        assert!(!plain.iter().any(|r| r.id == Some(mute)));
+        let with = ConfigInfo {
+            module: Some("V51".to_owned()),
+            ..info(&config)
+        };
+        let rows = rows(Page::Cat(Cat::Sound), &with);
+        // 叩いた音のすぐ下に、つないでいる機種の名前で（既定 ON）
+        let i = find(&rows, mute);
+        assert_eq!(rows[i - 1].id, Some(ItemId::Value(Setting::HitSound)));
+        assert_eq!(rows[i].name, "叩いた音を鳴らすあいだ V51 の音を消す");
+        assert_eq!(rows[i].value, "ON");
+        assert!(rows[i].desc.contains("次に V51 とつながったときに戻します"));
     }
 
     #[test]
