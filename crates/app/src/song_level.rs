@@ -22,8 +22,10 @@ use crate::chart_sound::AutoVoice;
 use crate::drum_mix::{self, Biquad, Part};
 use crate::stretch::mix_bgm;
 
-/// そろえる先の大きさ（LUFS）。手元の曲の曲の音の真ん中（このくらいの曲はほとんど変わらない）
-pub const TARGET_LUFS: f32 = -16.0;
+/// そろえる先の大きさ（LUFS）。手元の 126 曲の BGM は -15.9〜-4.8 LUFS（真ん中 -10.3）で、-14 なら 124 曲が
+/// ここから 1 dB 以内にそろう（上げきれないのは 2 曲。たいていの曲は下げるだけで、平均 3.8 dB 小さくなる）。
+/// -12 にすると、山の上限で上げきれない曲が 14 曲に増える
+pub const TARGET_LUFS: f32 = -14.0;
 /// 上げ下げする幅の上限（dB）
 pub const MAX_SHIFT_DB: f32 = 12.0;
 /// 上げるときは、まとめた音の山がここ（dBFS）を超えないところまで
