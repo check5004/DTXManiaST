@@ -260,7 +260,9 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
 
 <p align="center"><img src="docs/readme/update.svg" width="960" alt="Updating: 1. a New version row appears under the title menu. 2. it downloads while you play, with a percentage in the corner. 3. choose Restart to switch versions. 4. done, settings and records are kept."></p>
 
-When a new version is out, a row appears under the title menu (Windows, installed with the Setup.exe). Choose it, keep playing while it downloads, then restart to switch. Your settings and play records stay where they are.
+When a new version is out, a row appears under the title menu (Windows, installed with the Setup.exe). Choose it to read what's new, select **Update Now**, and keep playing while it downloads. Then restart to switch. Your settings and play records stay where they are.
+
+After an update, the same row shows what changed, and **What's New** in Settings > General keeps the list for earlier versions too.
 
 By default you're only told about bigger updates (like 0.15 → 0.16), and you always get the newest release. Turn on **Include Small Updates** in Settings > General to hear about small fixes (like 0.15.3 → 0.15.4) too, or use **Check for Updates** there any time. If a new version gives you trouble, **Roll Back to an Earlier Version** in the same place goes back to an earlier release (0.18.0 or later) with your records and settings as they are.
 

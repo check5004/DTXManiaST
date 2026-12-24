@@ -25,7 +25,7 @@ pub const LEVEL_SETTLE: Duration = Duration::from_millis(300);
 pub const KEEP_QUIET: Duration = Duration::from_millis(400);
 
 /// 今の場面。`screen` は画面の種類、`menu` は選曲に重ねる練習メニュー、`quick` は簡易設定・一時停止の板、
-/// `mixer` はドラムの音のバランス、`confirm` は「もう一度遊びますか？」などの確かめ（`pad_guard`）、
+/// `mixer` はドラムの音のバランスと読むための板（`reader`）、`confirm` は「もう一度遊びますか？」などの確かめ（`pad_guard`）、
 /// `check` は設定で叩くのを待っているところ（「叩いて確かめる」とパッドの割り当て）、`step` は初めての案内の区切り
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scene<K> {

@@ -84,6 +84,7 @@ mod practice_menu;
 mod privacy;
 mod progress;
 mod ranking_view;
+mod reader;
 mod records_view;
 mod replay;
 mod replay_view;
@@ -124,6 +125,7 @@ mod update;
 mod update_view;
 mod version;
 mod welcome;
+mod whats_new;
 mod window_mode;
 mod xa;
 
@@ -166,6 +168,7 @@ use crate::play_view::PlayView;
 use crate::practice::{PracticeOptions, PracticeSetup};
 use crate::practice_menu::{Done, Finished, MenuInput, PracticeMenu, Spot};
 use crate::ranking_view::{RankInput, Ranking};
+use crate::reader::Reader;
 use crate::records_view::{RecordsAction, RecordsInput, RecordsView};
 use crate::replay_view::{Back, ReplayRun};
 use crate::result_compare::Compare;
@@ -628,6 +631,8 @@ struct App {
     song_mixed: bool,
     /// ドラムの音のバランスの画面（簡易設定か設定の画面の上に重ねる）
     mixer: Option<Box<mixer_view::MixerView>>,
+    /// 読むための板（アップデートの変更点。タイトルか設定の画面の上に重ねる）
+    reader: Option<Box<Reader>>,
     /// 最後に LC を叩いた時刻（間違えて始めた曲から 2 回で戻る）
     last_lc_us: Option<i64>,
     /// 場面（画面と、重ねている練習メニュー・板）が変わった直後は、パッドと Esc を少しのあいだ受け付けない
@@ -711,6 +716,10 @@ struct App {
     key_velocity: bool,
     /// 新しい版を確かめ、頼まれたら落とし、終えるときか再起動で入れ替える
     updater: update::Updater,
+    /// 更新して起動し直したときの、前の版（分からなければ空）。タイトルから、そのあとの変更点を読める
+    updated_from: String,
+    /// 変更点を見せた新しい版（落とし終えたあとの再起動では、もう見せない）
+    news_seen: Option<String>,
     /// 「再起動して入れ替える」を選んだ（入れ替える版と時刻）。「更新しています」を出してから閉じる
     applying: Option<(String, Instant)>,
     /// 更新の印の回る輪の起点
@@ -1035,9 +1044,14 @@ impl App {
             config.settings.flag(settings::SMALL_UPDATES),
         );
         let mut title = TitleView::new();
-        // 前と違う版で起動したら（更新したら）、タイトルで知らせる
+        // 前と違う版で起動したら（更新したら）、タイトルで知らせ、変更点の行を出す
+        let mut updated_from = String::new();
         if let Some(previous) = config.remember_version(version::CURRENT) {
             config.save_unless_broken();
+            updated_from.clone_from(&previous);
+            if !whats_new::since(&previous, version::CURRENT).is_empty() {
+                title.set_news(true);
+            }
             title.set_updated(version::CURRENT, previous);
         }
         // 前回エラーで終わっていたら、タイトルで知らせるかを聞く
@@ -1092,6 +1106,7 @@ impl App {
             song_quiet: false,
             song_mixed: false,
             mixer: None,
+            reader: None,
             last_lc_us: None,
             gate: InputGate::new(Instant::now()),
             menu_pads: MenuPads::default(),
@@ -1134,6 +1149,8 @@ impl App {
             autoplay: std::env::var_os("DTXMANIAST_AUTOPLAY").is_some_and(|v| v == "1"),
             key_velocity: std::env::var_os("DTXMANIAST_KEY_VELOCITY").is_some_and(|v| v == "1"),
             updater,
+            updated_from,
+            news_seen: None,
             applying: None,
             update_since: Instant::now(),
             perf: perf::PerfView::default(),
@@ -3572,6 +3589,9 @@ impl App {
         if let Some(m) = &mut self.mixer {
             m.update(&mut self.sfx);
         }
+        if self.reader.is_some() && !matches!(self.screen, Screen::Title | Screen::Config(..)) {
+            self.reader = None;
+        }
         // つないでいる音源の機種が分かった・変わったら、この曲のキットをその機種のものに読み直す
         let kit_for = self.kits.model().map(|m| m.key);
         if let Some(t) = &mut self.timing
@@ -4001,14 +4021,77 @@ impl App {
                 self.begin_end();
             }
             Some(TitleItem::Update) => self.title_update(),
+            Some(TitleItem::News) => {
+                self.sfx.play(Se::Decide);
+                self.title.set_news(false);
+                let now = version::CURRENT;
+                let notes = whats_new::since(&self.updated_from, now);
+                self.read_changes(&notes, &self.updated_from.clone(), now, None);
+            }
             None => {}
         }
     }
 
-    /// タイトルの「更新」の行を決めた（落とし始める、もう一度落とす、再起動して入れ替える）
+    /// タイトルの「更新」の行を決めた（変更点を見せる、落とし始める、もう一度落とす、再起動して入れ替える）
     fn title_update(&mut self) {
-        if self.start_update() {
+        if self.offer_update() || self.start_update() {
             self.sfx.play(Se::Decide);
+        }
+    }
+
+    /// 見つけてある新しい版の変更点を、入れる前に見せる（板のボタンで [`Self::start_update`] に進む）。
+    /// 変更点が書いてないか、見せてから落とし終えたところなら false
+    fn offer_update(&mut self) -> bool {
+        let (version, go) = match self.updater.status() {
+            update::Status::Available(v) => (v, t("Update Now", "アップデートする")),
+            update::Status::Ready(v) if self.news_seen.as_ref() != Some(v) => {
+                (v, t("Restart to Update", "再起動してアップデート"))
+            }
+            _ => return false,
+        };
+        let version = version.clone();
+        let notes = self.updater.notes();
+        if notes.is_empty() {
+            return false;
+        }
+        self.read_changes(&notes, version::CURRENT, &version, Some(go));
+        self.news_seen = Some(version);
+        true
+    }
+
+    /// `to` の変更点の板を開く。`from` は上げる前の版（分からなければ空）、`go` は板から進むボタンの文
+    fn read_changes(
+        &mut self,
+        notes: &[whats_new::Notes],
+        from: &str,
+        to: &str,
+        go: Option<&'static str>,
+    ) {
+        let v = version::label(to);
+        let title = tf!("What's New in v{v}", "v{v} の変更点");
+        let side = if from.is_empty() {
+            String::new()
+        } else {
+            format!("v{from} → v{to}")
+        };
+        let parts = whats_new::parts(notes);
+        self.reader = Some(Box::new(Reader::new(title, side, parts, go)));
+    }
+
+    /// 読むための板を操作する
+    fn reader_do(&mut self, f: impl FnOnce(&mut Reader) -> (Option<Se>, Option<reader::Done>)) {
+        let Some(r) = &mut self.reader else {
+            return;
+        };
+        let (se, done) = f(r);
+        if let Some(se) = se {
+            self.sfx.play(se);
+        }
+        if done.is_some() {
+            self.reader = None;
+        }
+        if done == Some(reader::Done::Go) {
+            self.start_update();
         }
     }
 
@@ -5234,9 +5317,15 @@ impl App {
             ItemId::CheckUpdate => {
                 if self.updater.status() == &update::Status::Idle {
                     self.updater.check_now();
-                } else {
+                } else if !self.offer_update() {
                     self.start_update();
                 }
+            }
+            ItemId::WhatsNew => {
+                let title = t("What's New", "変更点").to_owned();
+                let side = tf!("Now v{}", "今のバージョン v{}", version::current());
+                let parts = whats_new::parts(&whats_new::all());
+                self.reader = Some(Box::new(Reader::new(title, side, parts, None)));
             }
             ItemId::Version => {
                 if self.config.developer {
@@ -5437,6 +5526,9 @@ impl App {
         if self.mixer.is_some() {
             return true;
         }
+        if self.reader.is_some() {
+            return up_down;
+        }
         if let Some(q) = &self.quick {
             return up_down || q.focused() != Some(ItemId::SongKit);
         }
@@ -5485,6 +5577,19 @@ impl App {
                 _ => return,
             };
             self.mixer_input(input);
+            return;
+        }
+        if self.reader.is_some() {
+            let input = match code {
+                KeyCode::ArrowUp => reader::Input::Up,
+                KeyCode::ArrowDown => reader::Input::Down,
+                KeyCode::PageUp => reader::Input::PageUp,
+                KeyCode::PageDown => reader::Input::PageDown,
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => reader::Input::Decide,
+                KeyCode::Escape | KeyCode::Backspace => reader::Input::Cancel,
+                _ => return,
+            };
+            self.reader_do(|r| r.input(input));
             return;
         }
         let at = host_us();
@@ -6118,7 +6223,7 @@ impl App {
                 || matches!(&self.screen, Screen::Result(_, v) if v.review.is_some())
                 // 遅れを測り終えて結果を出した直後も（叩いた続きで選ばないように）
                 || matches!(&self.screen, Screen::Sync(v, _) if !v.tapping()),
-            mixer: self.mixer.is_some(),
+            mixer: self.mixer.is_some() || self.reader.is_some(),
             confirm: self.confirm.is_some(),
             result: matches!(self.screen, Screen::Result(..)),
             // パッドの割り当てを待っているあいだも（割り当て終えた打撃の続きで動かさない）
@@ -6153,6 +6258,9 @@ impl App {
         }
         if self.mixer.is_some() {
             return up_down || sideways;
+        }
+        if self.reader.is_some() {
+            return up_down;
         }
         if let Some(q) = &self.quick {
             return up_down || sideways && q.steps_sideways();
@@ -6570,6 +6678,17 @@ impl App {
                 _ => return,
             };
             self.mixer_input(input);
+            return;
+        }
+        if self.reader.is_some() {
+            let input = match lane {
+                DrumLane::HT => reader::Input::Up,
+                DrumLane::LT => reader::Input::Down,
+                DrumLane::CY | DrumLane::RD => reader::Input::Decide,
+                DrumLane::LC => reader::Input::Cancel,
+                _ => return,
+            };
+            self.reader_do(|r| r.input(input));
             return;
         }
         if self.quick.is_some()
@@ -7587,6 +7706,10 @@ impl App {
             self.mixer_do(|m| m.press(press));
             return;
         }
+        if self.reader.is_some() {
+            self.reader_do(|r| r.press(press));
+            return;
+        }
         if self.quick.is_some() {
             self.quick_do(|q, rows| q.press(press, rows));
             return;
@@ -7666,7 +7789,7 @@ impl App {
         if let Some(p) = m.hover {
             if let Some(v) = &mut self.mixer {
                 v.point_at(p);
-            } else if self.quick.is_none() {
+            } else if self.quick.is_none() && self.reader.is_none() {
                 match &mut self.screen {
                     Screen::Config(view, _) => view.point_at(p),
                     Screen::Drills(view) => view.point_at(p),
@@ -7822,10 +7945,13 @@ impl App {
                 let painter = ctx.layer_painter(egui::LayerId::background());
                 let c = Canvas::new(&painter, ctx.content_rect());
                 self.gfx.begin(&c, ctx.pixels_per_point());
-                let covered = self.crash.is_some();
+                let covered = self.crash.is_some() || self.reader.is_some();
                 self.title.draw(&c, &mut self.gfx, scanning, covered);
                 if let Some((_, view)) = &self.crash {
                     view.draw(&c, &mut self.gfx);
+                }
+                if let Some(r) = &mut self.reader {
+                    r.draw(&c, &mut self.gfx);
                 }
             }
             Screen::Drills(m) => {
@@ -7857,12 +7983,16 @@ impl App {
                 info.last_hit = self.menu_pads.seen();
                 let rows = config_view::rows(view.page(), &info);
                 ctx.input(|i| view.feed_text(&i.events));
-                view.draw(&c, &mut self.gfx, &rows, &info);
+                let covered = self.mixer.is_some() || self.reader.is_some();
+                view.draw(&c, &mut self.gfx, &rows, &info, covered);
                 if let Some(ime) = view.ime() {
                     ctx.output_mut(|o| o.ime = Some(ime));
                 }
                 if let Some(m) = &self.mixer {
                     m.draw(&c, &mut self.gfx);
+                }
+                if let Some(r) = &mut self.reader {
+                    r.draw(&c, &mut self.gfx);
                 }
             }
             Screen::End(e) => {

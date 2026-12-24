@@ -320,6 +320,8 @@ pub enum ItemId {
     OpenPrivacy,
     /// 新しい版を自分で確かめる（見つけたら落とし、落とし終えたら再起動して入れ替える）
     CheckUpdate,
+    /// アップデートの変更点を読む
+    WhatsNew,
     /// アプリの版（7 回続けて決定すると開発者モード）
     Version,
     /// 開発者メニューを開く（開発者モードのときだけ）
@@ -2436,6 +2438,17 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.at("").push(value_row(Setting::Update, c));
             s.table(Group::App, v);
             s.at("").push(check_update_row(&info.update));
+            s.at("").push(action(
+                ItemId::WhatsNew,
+                t("What's New", "変更点"),
+                t("Read", "読む").to_owned(),
+                t(
+                    "What changed in this version and the ones before it.",
+                    "今のバージョンと、これまでのバージョンで変わったところを読めます。",
+                )
+                .to_owned(),
+                None,
+            ));
             if let Some(rb) = info.rollback {
                 s.at("").push(versions_row(rb));
             }
@@ -4624,7 +4637,15 @@ fn hints_for(view: &ConfigView, row: Option<&Row>) -> Vec<ui::Hint<'static>> {
 }
 
 impl ConfigView {
-    pub fn draw(&mut self, c: &Canvas, g: &mut Gfx, rows: &[Row], info: &ConfigInfo<'_>) {
+    /// `covered` は、上に別の板を重ねている（下の案内は、重ねたもののほうが出す）
+    pub fn draw(
+        &mut self,
+        c: &Canvas,
+        g: &mut Gfx,
+        rows: &[Row],
+        info: &ConfigInfo<'_>,
+        covered: bool,
+    ) {
         if self.focus_list {
             self.sync(rows);
         }
@@ -4666,7 +4687,7 @@ impl ConfigView {
         if let Some(ch) = checking {
             draw_check(c, g, ch);
             ui::legend(c, g, &check_hints());
-        } else {
+        } else if !covered {
             ui::legend(c, g, &hints_for(self, picked.or(row)));
         }
         if self
@@ -8049,6 +8070,8 @@ mod tests {
         let small = find(&app, ItemId::Table(settings::SMALL_UPDATES));
         let check = find(&app, ItemId::CheckUpdate);
         assert!(mode < small && small < check, "{mode} {small} {check}");
+        // 変わったところは、そのすぐ下から読める
+        assert_eq!(find(&app, ItemId::WhatsNew), check + 1);
         // 小さなアップデートは既定で知らせない
         assert_eq!(
             app[small].ctl,

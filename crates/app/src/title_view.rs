@@ -4,7 +4,7 @@
 //! 入るときは白からフェードし、決めたら App がシャッター（`shutter`）を閉じて次の画面へ移る（NX v2.0）。
 //! 曲を探しているあいだは左上に「曲を探しています」の画像を明滅させる（上流 `CActEnumSongs`）。
 //! 新しい版があるときだけ、メニューの下に「更新」の行を足す（このアプリだけ。見本の案 A、2026-11-22）。
-//! 落としている間は左上の版の下に進み具合を出し、更新して起動し直したら左下に知らせる。
+//! 落としている間は左上の版の下に進み具合を出し、更新して起動し直したら左下に知らせ、同じ行から変更点を読める。
 //! 画面の下には、設定の画面と同じ操作の案内の帯（どのパッドとキーで何ができるか）を出す（2026-11-22 ユーザー依頼）。
 
 use std::f64::consts::PI;
@@ -69,6 +69,8 @@ pub enum TitleItem {
     Exit,
     /// 新しい版があるときだけ出る行（落とす、入れ替える）
     Update,
+    /// 更新して起動し直したときだけ、「更新」の行の所に出る行（変更点を読む）
+    News,
 }
 
 impl TitleItem {
@@ -88,7 +90,7 @@ impl TitleItem {
             TitleItem::Config => Some(2),
             TitleItem::Exit => Some(3),
             TitleItem::Drills => Some(6),
-            TitleItem::Update => None,
+            TitleItem::Update | TitleItem::News => None,
         }
     }
 }
@@ -118,6 +120,8 @@ pub struct TitleView {
     update: Status,
     /// 更新して起動し直した（今の版、前の版）と、知らせを出し始めた時刻
     updated: Option<(String, String, Option<Instant>)>,
+    /// 変更点の行を出す（まだ読んでいなければ true。NEW の印を付ける）
+    news: Option<bool>,
     /// 「更新」の行の NEW の明滅と、回る輪の起点
     since: Instant,
     /// ほかの DTXMania を見つけた（その名前。引き継ぐ場所を知らせる。設定を開いたら消す）
@@ -136,14 +140,24 @@ impl TitleView {
             chosen: None,
             update: Status::Idle,
             updated: None,
+            news: None,
             since: now,
             found: None,
         }
     }
 
-    /// 出している行の数（新しい版があれば「更新」の行で 1 つ多い）
+    /// 板の下に足す行。新しい版があれば「更新」、更新したあとなら変更点
+    fn extra(&self) -> Option<TitleItem> {
+        if self.update != Status::Idle {
+            Some(TitleItem::Update)
+        } else {
+            self.news.map(|_| TitleItem::News)
+        }
+    }
+
+    /// 出している行の数（板の下に足す行があれば 1 つ多い）
     fn len(&self) -> usize {
-        TitleItem::MENU.len() + usize::from(self.update != Status::Idle)
+        TitleItem::MENU.len() + usize::from(self.extra().is_some())
     }
 
     /// 画面に入り直す（白からのフェードから。カーソルはそのまま）
@@ -198,20 +212,21 @@ impl TitleView {
 
     /// 選んでいる項目
     pub fn selected(&self) -> TitleItem {
+        let extra = || self.extra().unwrap_or(TitleItem::Exit);
         TitleItem::MENU
             .get(self.cursor)
             .copied()
-            .unwrap_or(TitleItem::Update)
+            .unwrap_or_else(extra)
     }
 
     /// 決める（v2 と同じく、EXIT のほかは App がシャッターを閉じてから移る）。
-    /// 「更新」はこの画面にとどまるので、続けて操作できる
+    /// 「更新」と変更点はこの画面にとどまるので、続けて操作できる
     pub fn decide(&mut self) -> Option<TitleItem> {
         if !self.ready() {
             return None;
         }
         let item = self.selected();
-        if item != TitleItem::Update {
+        if !matches!(item, TitleItem::Update | TitleItem::News) {
             self.chosen = Some(item);
         }
         Some(item)
@@ -250,7 +265,12 @@ impl TitleView {
         self.updated = Some((current.to_owned(), previous, None));
     }
 
-    /// `covered` は、前回のエラーを聞く板を上に重ねている（下の案内は、重ねたもののほうが出す）
+    /// 変更点の行を出す（`unread` はまだ読んでいない）。読んだあとも、アプリを終えるまでは出しておく
+    pub fn set_news(&mut self, unread: bool) {
+        self.news = Some(unread);
+    }
+
+    /// `covered` は、前回のエラーを聞く板や変更点の板を上に重ねている（下の案内は、重ねたもののほうが出す）
     pub fn draw(&mut self, c: &Canvas, g: &mut Gfx, scanning: bool, covered: bool) {
         match g.skin.tex("Graphics/2_background.jpg") {
             Some(t) => c.draw(&t, 0.0, 0.0),
@@ -386,6 +406,7 @@ impl TitleView {
                 // 落としている間は、決めても何もしない
                 Status::Downloading { .. } | Status::Idle => None,
             },
+            TitleItem::News => Some(t("Read (Enter)", "読む（Enter）")),
         };
         if let Some(d) = decide {
             v.push((&[Pad::CY, Pad::RD], d));
@@ -422,7 +443,11 @@ impl TitleView {
     fn draw_update_label(&self, c: &Canvas, g: &mut Gfx) {
         let selected = self.selected() == TitleItem::Update;
         let (label, new) = match &self.update {
-            Status::Idle => return,
+            Status::Idle => {
+                let v = version::current();
+                let label = tf!("What's New in v{v}", "v{v} の変更点");
+                (label, self.news == Some(true))
+            }
             Status::Available(v) if selected => {
                 let v = version::label(v);
                 (tf!("Update to v{v}", "v{v} にアップデート"), false)
@@ -649,6 +674,26 @@ mod tests {
         // 行が消えたら一つ上へ
         v.set_update(&Status::Idle);
         assert_eq!(v.selected(), TitleItem::Exit);
+    }
+
+    #[test]
+    fn the_change_notes_stay_until_the_app_is_closed() {
+        let _en = i18n::scoped(i18n::Lang::En);
+        let mut v = TitleView::new();
+        v.entered -= FADE;
+        v.set_news(true);
+        assert!(v.pick(TitleItem::MENU.len()));
+        assert_eq!(v.decide(), Some(TitleItem::News));
+        assert_eq!(v.hints()[2].1, "Read (Enter)");
+        // 読んだあとも行は残る（カーソルが「終了」に落ちて、続けて押したら終わるのを防ぐ）
+        v.set_news(false);
+        assert_eq!(v.selected(), TitleItem::News);
+        assert!(v.ready());
+        // もっと新しい版があれば、同じ所がその行に変わる
+        v.set_update(&Status::Available("9.9.9".to_owned()));
+        assert_eq!(v.selected(), TitleItem::Update);
+        v.set_update(&Status::Idle);
+        assert_eq!(v.selected(), TitleItem::News);
     }
 
     #[test]

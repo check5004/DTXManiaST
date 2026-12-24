@@ -9,6 +9,8 @@
 #   前の版から更新すると Velopack がショートカットの行き先と名前を直す）
 # - Setup.exe と Update.exe（アプリと機能の一覧）のアイコンは --icon。ショートカットは exe に埋め込んだアイコン（crates/app/build.rs）
 # - インストール先には exe と、ライセンスの表記（LICENSE.txt・THIRD-PARTY-LICENSES.html）を入れる
+# - この版の変更点（changes/<version>.md と <version>.en.md）を releases.win.json と .nupkg に入れる。
+#   前の版のアプリが、アップデートする前に画面の言語の分を見せる（crates/app/src/whats_new.rs）
 # - リリースに載せるのは package.sh（Setup.exe、この版の .nupkg、releases.win.json）
 set -euo pipefail
 
@@ -50,6 +52,21 @@ if grep -Eq "\"Version\": *\"$version\"" "$out/releases.win.json" 2> /dev/null; 
   mkdir -p "$out"
 fi
 
+# 変更点。2 つの言語をまとめ、始まりの行（# English と # 日本語）で分ける（whats_new.rs の EN・JA と同じ）
+changes=.github/release/changes
+notes=()
+if [ -f "$changes/$version.en.md" ] && [ -f "$changes/$version.md" ]; then
+  {
+    printf '# English\n\n'
+    cat "$changes/$version.en.md"
+    printf '\n# 日本語\n\n'
+    cat "$changes/$version.md"
+  } > stage/changes.md
+  notes=(--releaseNotes stage/changes.md)
+else
+  echo "::warning::$version の変更点（$changes/$version.md と $version.en.md）が無いので、アプリでは変更点を出さない"
+fi
+
 vpk pack \
   --packId DTXmaniaNXT \
   --packVersion "$version" \
@@ -58,6 +75,7 @@ vpk pack \
   --packTitle DTXManiaST \
   --packAuthors check5004 \
   --icon assets/icon/dtxmaniast.ico \
+  "${notes[@]}" \
   --noPortable \
   --outputDir "$out"
 ls -l "$out"

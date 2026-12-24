@@ -70,7 +70,8 @@ pack_unix "$linux" linux-x64
 (cd dist && sha256sum -- * > SHA256SUMS.txt)
 ls -l dist/
 
-# リリースの説明。載せられたファイルだけ並べる。その版で変わったことは changes/<version>.md に書いておくと先頭に入る
+# リリースの説明。載せられたファイルだけ並べる。その版で変わったことは changes/<version>.md（英語は <version>.en.md）に
+# 書いておくと先頭に入る
 {
   # 1.0 になるまで（メジャーが 0 の間）は、ベータ版だと一番上に書く（アプリのタイトル画面と設定にも BETA と出る）
   if [[ $version == 0.* ]]; then
@@ -81,6 +82,12 @@ ls -l dist/
     echo "## このバージョンの主な変更"
     echo
     cat "$here/changes/$version.md"
+    echo
+  fi
+  if [ -f "$here/changes/$version.en.md" ]; then
+    echo "## What's New"
+    echo
+    cat "$here/changes/$version.en.md"
     echo
   fi
   echo "## ダウンロード"
