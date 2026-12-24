@@ -956,13 +956,7 @@ bg = Image.open(os.path.join(OUT, "1_background.jpg")).convert("RGB").resize((12
 bg = ImageEnhance.Brightness(bg.filter(ImageFilter.GaussianBlur(3))).enhance(0.8)
 save(bg, "4_background.png")
 
-# ---- 設定の上の帯 4_header panel.png（1280×105。右上に小さい札）と下の帯 4_footer panel.png（v2 でも透明）
-hp = Image.new("RGBA", (1280, 105), (0, 0, 0, 0))
-tag, tm = panel(1280, 105, (1146, 16, 1270, 50), radius=4, fill=(14, 14, 18), alpha=235, rough=1.2)
-spray_line(tag, edge_of(tm, 1), LIME, alpha=200, over=0.5)
-text_on(tag, (1208, 33), "FREE PLAY", SPRAY, 18, LIME, stroke=2, anchor="mm")
-hp.alpha_composite(tag)
-save(hp, "4_header panel.png")
+# ---- 設定の下の帯 4_footer panel.png（v2 でも透明。上の帯 4_header panel.png は、描くものが無いので作らない）
 save(Image.new("RGBA", (1280, 30), (0, 0, 0, 0)), "4_footer panel.png")
 
 # ---- 英数字の文字 Screen font dfp.png と強調の dfp em.png（256×256。gfx.rs の DFP の表の升に 1 文字ずつ）

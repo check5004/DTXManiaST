@@ -1,4 +1,4 @@
-//! クレジット（DTXMania と派生版への感謝、スキンの声・音楽・絵の出どころ）。設定の画面の「全般」に出し、決定で一覧のページを開く。
+//! クレジット（DTXMania と派生版への感謝、スキンの声・音楽・絵と、デモ曲の出どころ）。設定の画面の「全般」に出し、決定で一覧のページを開く。
 //! 声は VOICEVOX の春日部つむぎで、規約で「ユーザーが探して見つけられる場所」への表記を求められている
 //! （ゲームならエンディングなど）。詳しい一覧はリポジトリの `assets/README.md`（日本語）、
 //! 英語の画面では README の「Credits and rights」を開く。
@@ -16,11 +16,6 @@ const URL_JA: &str = "https://github.com/check5004/DTXManiaST/blob/main/assets/R
 /// 今の言語で開くページ
 pub fn url() -> &'static str {
     if i18n::is_ja() { URL_JA } else { URL_EN }
-}
-
-/// 既定のブラウザで一覧を開く
-pub fn open() -> std::io::Result<crate::editor::Opened> {
-    crate::editor::open_url(url())
 }
 
 #[cfg(test)]

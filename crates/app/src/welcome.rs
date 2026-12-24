@@ -8,10 +8,11 @@
 //! ものを上に重ねる。
 
 use dtx::DrumLane;
-use egui::{Color32, Pos2};
+use egui::Color32;
 use i18n::{Lang, t, tf};
 
-use crate::gfx::{Canvas, Gfx};
+use crate::demo_song;
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::settings_ui::{self as ui, Pad, bold, plain};
 use crate::sfx::Se;
 use crate::sync_view::{draw_frame, draw_steps};
@@ -48,6 +49,8 @@ pub enum Input {
     Cancel,
     /// この段を飛ばす（キーボードの S）
     Skip,
+    /// マウスで押した行に決める
+    Pick(usize),
 }
 
 /// App に頼むこと
@@ -166,7 +169,10 @@ pub struct Info {
     pub devices: Vec<Device>,
     /// キーボードで叩くキー（レーンごと）
     pub keys: Vec<(DrumLane, String)>,
+    /// 自分で追加した曲の数
     pub songs: usize,
+    /// 最初から入っている曲が、一覧に出ている
+    pub demo: bool,
     /// 曲を探しているあいだの、見つけた数
     pub scanning: Option<usize>,
     /// 曲のフォルダ
@@ -225,8 +231,6 @@ pub struct WelcomeView {
     found: Option<Found>,
     /// 設定の画面から開いた（最初の段で戻れば、設定へ戻る）
     from_config: bool,
-    /// 描いた行の場所（マウスで選ぶとき）
-    spots: Vec<Rect>,
 }
 
 impl WelcomeView {
@@ -239,7 +243,6 @@ impl WelcomeView {
                 .unwrap_or(0),
             found: None,
             from_config,
-            spots: Vec::new(),
         }
     }
 
@@ -404,6 +407,10 @@ impl WelcomeView {
                 Response::se(Se::Move)
             }
             Input::Up | Input::Down => Response::default(),
+            Input::Pick(i) => {
+                self.row = i.min(rows.len() - 1);
+                self.choose(rows[self.row].choice)
+            }
             Input::Decide => self.choose(rows[self.row].choice),
             Input::Skip => self.next(Se::Decide),
             Input::Cancel if self.at > 0 => {
@@ -461,18 +468,6 @@ impl WelcomeView {
                 .unwrap_or(0),
             _ => 0,
         };
-    }
-
-    /// マウスで押した行を選ぶ（押したら true。決定として扱う）
-    pub fn click(&mut self, p: Pos2) -> bool {
-        let hit = self
-            .spots
-            .iter()
-            .position(|&(x, y, w, h)| p.x >= x && p.x < x + w && p.y >= y && p.y < y + h);
-        if let Some(i) = hit {
-            self.row = i;
-        }
-        hit.is_some()
     }
 
     fn heading(&self, info: &Info) -> (&'static str, &'static str) {
@@ -593,12 +588,25 @@ impl WelcomeView {
                     t("No songs in this folder", "このフォルダには曲がありませんでした").to_owned(),
                     places(&info.folders),
                 ),
+                None if info.demo => plain(
+                    true,
+                    tf!(
+                        "“{}” is ready to play",
+                        "「{}」がすぐに遊べます",
+                        demo_song::TITLE
+                    ),
+                    t(
+                        "It comes with the game. To add more songs, just drop in the ZIP files you download.",
+                        "最初から入っている曲です。ダウンロードした曲の ZIP は、そのまま入れられます。",
+                    )
+                    .to_owned(),
+                ),
                 None => plain(
                     false,
                     t("No songs yet", "まだ曲がありません").to_owned(),
                     t(
-                        "The game doesn't come with songs. You can drop in the ZIP files you download as they are.",
-                        "ゲームに曲は付いていません。ダウンロードした曲の ZIP は、そのまま入れられます。",
+                        "You can drop in the ZIP files you download as they are.",
+                        "ダウンロードした曲の ZIP は、そのまま入れられます。",
                     )
                     .to_owned(),
                 ),
@@ -651,10 +659,17 @@ impl WelcomeView {
                     "If you already play another DTXMania, choose its song folder. Both games can use the same songs.",
                     "ほかの DTXMania で遊んでいるなら、その曲のフォルダを選んでください。両方で同じ曲を遊べます。",
                 ),
-                t(
-                    "No songs yet? Drills on the title screen works without any.",
-                    "曲が無くても、タイトルの Drills（基礎練習）はすぐに遊べます。",
-                ),
+                if info.demo {
+                    t(
+                        "You can add songs any time, so it's fine to skip this for now.",
+                        "曲はあとからいつでも追加できます。今は飛ばしてもかまいません。",
+                    )
+                } else {
+                    t(
+                        "No songs yet? Drills on the title screen works without any.",
+                        "曲が無くても、タイトルの Drills（基礎練習）はすぐに遊べます。",
+                    )
+                },
             ],
             Step::Timing => vec![
                 t(
@@ -756,8 +771,8 @@ impl WelcomeView {
         if let Some(s) = self.status(info) {
             y = draw_status(c, g, &s, (x, y, w)) + 22.0;
         }
-        self.spots.clear();
         for (i, r) in rows.iter().enumerate() {
+            g.clickable((x, y, w, ROW_H), Press::Row(i));
             let sel = i == self.row;
             if sel {
                 ui::selection(c, x, y, w, ROW_H, 1.0);
@@ -774,7 +789,6 @@ impl WelcomeView {
             );
             let style = plain(16.0, ui::DIM);
             ui::text_right(c, g, r.note, x + w - 18.0, y + 14.0, &style, 160.0);
-            self.spots.push((x, y, w, ROW_H));
             y += ROW_STEP;
         }
     }
@@ -1041,10 +1055,11 @@ mod tests {
 
     #[test]
     fn a_click_chooses_the_row_under_it() {
-        let mut v = at(2);
-        v.spots = vec![(70.0, 300.0, 700.0, 50.0), (70.0, 358.0, 700.0, 50.0)];
-        assert!(!v.click(Pos2::new(100.0, 290.0)));
-        assert!(v.click(Pos2::new(100.0, 360.0)));
-        assert_eq!(v.row, 1);
+        let info = Info::default();
+        let (mut keys, mut mouse) = (at(2), at(2));
+        keys.input(Input::Down, &info);
+        let decided = keys.input(Input::Decide, &info);
+        assert_eq!(mouse.input(Input::Pick(1), &info), decided);
+        assert_eq!((mouse.row, mouse.step()), (keys.row, keys.step()));
     }
 }

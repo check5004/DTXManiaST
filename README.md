@@ -76,7 +76,7 @@ With DTX Web Editor, a free chart editor in your browser by the same author.
 1. **Install.** Download [DTXManiaST-Setup.exe](https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe) and run it. It installs for your Windows user only (no admin rights) and starts right away.
    The installer isn't code-signed yet, so Windows may say “Windows protected your PC”. Click **More info**, then **Run anyway**.
    The first time you start the game, a short guide takes you through the language, your e-drums, your songs and the timing, one screen at a time. You can skip any step, and open the guide again from **Config** → **General** → **Getting Started Guide**.
-2. **Add your songs.** Choose your song folder in the guide (or later in **Config** → **Songs**), or simply drop the folder onto the window. Any folder with DTX charts works. If you also play DTXManiaNX, you can add its `Songs` folder and play the same songs in both. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
+2. **Add your songs.** Choose your song folder in the guide (or later in **Config** → **Songs**), or simply drop the folder onto the window. Any folder with DTX charts works. No songs yet? “Neon Skyline”, a demo song with four difficulties, comes with the game, so you can play right away. If you also play DTXManiaNX, you can add its `Songs` folder and play the same songs in both. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
 3. **Plug in and play.** Connect your electronic drum kit by USB-MIDI and hit any pad when the guide asks. The game finds the kit and maps the pads for that model. No kit? Use the keyboard or a gamepad (beta).
 
 <details>
@@ -94,7 +94,11 @@ With DTX Web Editor, a free chart editor in your browser by the same author.
 | Quit the song (while playing) | <kbd>Esc</kbd> twice | |
 | Back out of a song you started by mistake | <kbd>Esc</kbd> twice | LC twice before the first note |
 
+The mouse works on every screen too. Click a row or a button, click ◀ ▶ to change a value, and use the wheel to scroll. To close a list or the quick settings, click outside.
+
 Playing on the keyboard: <kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> are LC, HH, LP, SD, HT, BD, LT, FT, CY and RD, and <kbd>Q</kbd> is the open hi-hat. While playing, <kbd>↑</kbd> <kbd>↓</kbd> change the scroll speed, <kbd>R</kbd> restarts and <kbd>←</kbd> <kbd>→</kbd> skip back and forward. <kbd>F11</kbd> or <kbd>Alt</kbd>+<kbd>Enter</kbd> toggles full screen, <kbd>F9</kbd> shows the frame rate and latency, and <kbd>F12</kbd> saves a screenshot. Mashing <kbd>Esc</kbd> goes back one screen at a time and stops there, so it never quits the game.
+
+The full list, for every screen, is in the game: **Config** → **General** → **Controls**.
 </details>
 
 ## Made for electronic drums
@@ -233,23 +237,23 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
   <img src="docs/readme/shots/select.gif" width="720" alt="Song select: the song list scrolls smoothly, each song with a lamp in the colour of the cleared difficulty, and the panel under the jacket shows the rank and achievement for each difficulty.">
 </p>
 
-- **Your songs.** Add your song folder in Config, or drop it onto the window. Drop a downloaded zip or song folder later and it's copied in and selected. `set.def`, `box.def`, WAV, OGG, MP3 and old XA sounds all work, and chart videos (#AVI) play on Windows.
-- **Song select** follows the DTXManiaNX v2.0 layout, drawn with artwork and sounds made for this app. Browse folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty.
+- **Your songs.** Add your song folder in Config, or drop it onto the window. Drop a downloaded zip or song folder later and it's copied in and selected. Once you have songs of your own, you can hide the included demo song under **Config** → **Songs**. `set.def`, `box.def`, WAV, OGG, MP3 and old XA sounds all work, and chart videos (#AVI) play on Windows.
+- **Song select** follows the DTXManiaNX v2.0 layout, drawn with artwork and sounds made for this app. Browse folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty. Press <kbd>F3</kbd> to search, or <kbd>F</kbd> to add a song to Favorites (Quick Settings does it from the pads).
 - **BPM and tempo changes.** The current BPM sits in the left column. Two measures before the tempo changes mid-song, the next BPM and a beat countdown appear there, and the bar line where it changes turns orange (faster) or blue (slower). Nothing is drawn over the notes, small wobbles aren't flagged, and in practice the BPM is the tempo you actually hear.
 - **Quick Settings** (<kbd>F2</kbd> or RD) has the settings you change most, the metronome, and **This Song's Records**: your practice time over the last four weeks and how far you've come on each song.
-- **Results** show your rank, judgements and timing, with a suggested offset. Page 2 shows your weak bars and phrases, one press away from practice.
+- **Results** show your rank, judgements and timing, with a suggested offset, and how you did against your best and your last play. Page 2 breaks the play down by measure and by pad, and you can practice a weak spot right from there.
 - **Replays.** The top-left of song select shows your five best scores for the chart, and plays marked ▶ can be watched again (click one, or press <kbd>V</kbd>). On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Pause a replay to see your timing on the notes and practice those bars from there.
 - **Discord.** Turn on Show Song on Discord (Config > General) and your Discord profile shows the song, difficulty and time left while you play. It's off by default, and scores are never shared.
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/shots/result.jpg" alt="Result screen: rank A and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel showing the current offset, how early or late this play was and a suggested offset, above a histogram of early and late hits, and a Weak Measures panel.">
-<br><sub>The result screen, with your timing and a suggested offset.</sub>
+<img src="docs/readme/shots/result.jpg" alt="Result screen: rank S and STAGE CLEARED, the judgement counts, achievement and skill, the difference from the best and the last play with a small graph, a timing panel showing the current offset, how early or late this play was and a suggested offset, above a histogram of early and late hits, and a Weak Measures panel.">
+<br><sub>The result screen, with your progress, your timing and a suggested offset.</sub>
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/shots/result-analysis.jpg" alt="Second page of the result: a bar of all measures coloured from green to red by how often they were missed, and the weakest phrases with a Practice button each.">
-<br><sub>Page 2: your weak bars and phrases, one press away from practice.</sub>
+<img src="docs/readme/shots/result-analysis.jpg" alt="Second page of the result: a chart of all measures with taller, redder bars where more notes were missed, the spots to practice, the judgements, misses and average timing of each pad, and a table of timing habits on and off the beat.">
+<br><sub>Page 2: your weak spots, pad by pad and measure by measure.</sub>
 </td>
 </tr>
 </table>
@@ -258,7 +262,9 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
 
 <p align="center"><img src="docs/readme/update.svg" width="960" alt="Updating: 1. a New version row appears under the title menu. 2. it downloads while you play, with a percentage in the corner. 3. choose Restart to switch versions. 4. done, settings and records are kept."></p>
 
-When a new version is out, a row appears under the title menu (Windows, installed with the Setup.exe). Choose it, keep playing while it downloads, then restart to switch. Your settings and play records stay where they are.
+When a new version is out, a row appears under the title menu (Windows, installed with the Setup.exe). Choose it to read what's new, select **Update Now**, and keep playing while it downloads. Then restart to switch. Your settings and play records stay where they are.
+
+After an update, the same row shows what changed, and **What's New** in Settings > General keeps the list for earlier versions too.
 
 By default you're only told about bigger updates (like 0.15 → 0.16), and you always get the newest release. Turn on **Include Small Updates** in Settings > General to hear about small fixes (like 0.15.3 → 0.15.4) too, or use **Check for Updates** there any time. If a new version gives you trouble, **Roll Back to an Earlier Version** in the same place goes back to an earlier release (0.18.0 or later) with your records and settings as they are.
 
@@ -267,7 +273,7 @@ By default you're only told about bigger updates (like 0.15 → 0.16), and you a
 <details>
 <summary><b>Do I need DTXManiaNX or DTXMania installed?</b></summary>
 
-No. Everything the app needs, including the screens and sounds, comes in the installer. Just bring your songs. If you also play DTXManiaNX, the two can be installed side by side: DTXManiaST never changes DTXManiaNX's settings or scores.
+No. Everything the app needs, including the screens and sounds, comes in the installer, along with one demo song. Just bring your own songs. If you also play DTXManiaNX, the two can be installed side by side: DTXManiaST never changes DTXManiaNX's settings or scores.
 </details>
 
 <details>
@@ -368,6 +374,7 @@ The names and the order above follow the DTXManiaNX READMEs and the projects' ow
 - **The code** (the `main` branch) is new code written in Rust for this project. It contains no code from DTXMania or DTXManiaNX, but much of how it behaves, from reading DTX files to judgement and the screen layout, follows those projects, which we studied as a reference. We owe them a great deal. The code is under the [MIT License](LICENSE).
 - **The skin** (`assets/skin`, the images and sounds you see and hear) started as the DTXManiaNX v2.0 skin. So that we can license and ship everything in the app ourselves, every file has since been **replaced with artwork and sounds made for DTXManiaST**, in three steps (see below). It keeps the v2.0 file names and layout, and it is built into the app. Our artwork and sounds are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); please credit “DTXManiaST”. Details for every file: [assets/README.md](assets/README.md).
 - **The voices** (difficulty and sort names, and the voice over the jingles) are **VOICEVOX:春日部つむぎ** (Kasukabe Tsumugi), and they are the exception. They are under neither CC BY nor the MIT License; they follow the [VOICEVOX terms](https://voicevox.hiroshiba.jp/term/) and the [Kasukabe Tsumugi terms](https://tsumugi-official.studio.site/rule). They are only for use inside DTXManiaST, so please don't extract them for other works or redistribute them. The credit is also shown in the app under Config → General → Credits.
+- **The demo song** (`assets/demo`, “Neon Skyline”) is an original song made for [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor), arranged for this app and built into it. The music, jacket and charts are under CC BY 4.0, like the skin. The drum sounds you play it with come from [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) by Karoryfer Samples (CC0 1.0). Details: [assets/README.md](assets/README.md).
 - **Releases up to 0.10.0** contained files from the DTXManiaNX v2.0 skin (the `Runtime/System` folder of [BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) at tag `V2.0.0-20260121-5`): the step 1 images up to 0.8.0, the sounds up to 0.9.1 and the step 3 images up to 0.10.0. We took those releases down in December 2026. Older commits, and the source code archives of their tags, still contain the files. Bundling them in DTXManiaST was our own decision, and the responsibility for that is ours. Those files are under neither the MIT License nor CC BY. Their rights stay with their original creators; there is no record of who made each image. The DTXManiaNX repositories have no license file, and DTXMania's own license (`Runtime/Licenses/dtxmania.txt`, MIT-style) covers the DTXMania software, not these files.
 - **The app icon** is a remake of DTXManiaNX's `dtx.ico` (an icon handed down from DTXMania): redrawn with image generation on top of the original as an electronic drum kit, keeping its layout, with the “DTX” lettering changed to “ST”. Because it is based on that icon, it is not under the MIT License either.
 - **The `master` branch** keeps the upstream C# DTXManiaNX code for reference only. Our license doesn't apply to it.
@@ -377,9 +384,9 @@ The names and the order above follow the DTXManiaNX READMEs and the projects' ow
 
 | Step | What | Now |
 | --- | --- | --- |
-| 1 | Images that contained KONAMI's GITADORA artwork or logos (backgrounds, title logo, shutter, STAGE FAILED, ranks and more) | **Replaced** with artwork made for DTXManiaST (23 files). Unused ones were deleted. |
+| 1 | Images that contained KONAMI's GITADORA artwork or logos (backgrounds, title logo, shutter, STAGE FAILED, ranks and more) | **Replaced** with artwork made for DTXManiaST (25 files). Unused ones were deleted. |
 | 2 | Sound effects and voices | **Replaced** with sounds made for DTXManiaST (25 files). Unused ones were deleted. |
-| 3 | All other images (lanes, notes, pads, judgement text, numbers, gauge, song bars, sort icons and more) | **Replaced** with artwork made for DTXManiaST (116 files). Unused ones were deleted. |
+| 3 | All other images (lanes, notes, pads, judgement text, numbers, gauge, song bars, sort icons and more) | **Replaced** with artwork made for DTXManiaST (118 files). Unused ones were deleted. |
 
 - Images, step 1: made with an image-generation AI (OpenAI GPT Image 2.6 Sunburst, through OpenRouter), then cropped, resized and lettered (with IPA Gothic and Inter). The prompts are in `tools/skin/prompts.json`; they don't name any existing game or product.
 - Images, step 3: mostly drawn by `tools/skin/build_stage3.py` from shapes and fonts (Rubik Spray Paint and Inter, both SIL Open Font License). The result lettering, the sort icons and the practice medal come from two more images made with the same AI.
@@ -403,7 +410,7 @@ GITADORA is a trademark of Konami Digital Entertainment Co., Ltd. The screen lay
 
 ### About the pictures
 
-The screenshots and clips come from the current development build, so details may differ slightly from the release you download. They show the current skin, which is all original artwork, with the English screens (the Japanese README shows the Japanese screens). The picture of DTX Web Editor comes from its own README. All songs shown are demo songs made for these pictures, not real songs: “Neon Skyline” is the original demo song of DTX Web Editor, and the other titles are made-up names given to copies of it. The play records shown are made up as well.
+The screenshots and clips come from the current development build, so details may differ slightly from the release you download. They show the current skin, which is all original artwork, with the English screens (the Japanese README shows the Japanese screens). The picture of DTX Web Editor comes from its own README. All songs shown are demo songs made for these pictures, not real songs: “Neon Skyline” is the original demo song of DTX Web Editor (it also comes with this app), and the other titles are made-up names given to copies of it. The play records shown are made up as well.
 
 ## For developers
 
@@ -432,6 +439,7 @@ Set `DTXMANIAST_AUTOPLAY=1` to have every note hit automatically while you check
 | `crates/app` | The app: winit + wgpu + egui, cpal, midir. Draws the skin at the same coordinates as DTXManiaNX v2.0 |
 | `assets/skin` | The bundled skin, all our own artwork and sounds (see [Credits and rights](#credits-and-rights)) |
 | `tools/skin` | Prompts and build scripts for the new skin artwork and sounds |
+| `assets/demo` | The demo song that comes with the app, “Neon Skyline” (built by `tools/demo/build.py`) |
 | `testdata/charts` | Test charts with hand-checked expected results |
 
 - How judging works: hits are judged by MIDI arrival time and audio playback position, never by frame.
@@ -443,4 +451,4 @@ Pull requests go to `main` of this repository (check5004/DTXManiaST), not to the
 
 ## License
 
-The code on the `main` branch is under the [MIT License](LICENSE). The skin in `assets/skin` (our artwork and sounds are CC BY 4.0 except the voices, which follow the VOICEVOX and Kasukabe Tsumugi terms), the app icon in `assets/icon` and the upstream code on the `master` branch are not covered by it (see [Credits and rights](#credits-and-rights)).
+The code on the `main` branch is under the [MIT License](LICENSE). The skin in `assets/skin` (our artwork and sounds are CC BY 4.0 except the voices, which follow the VOICEVOX and Kasukabe Tsumugi terms), the demo song in `assets/demo` (CC BY 4.0), the app icon in `assets/icon` and the upstream code on the `master` branch are not covered by it (see [Credits and rights](#credits-and-rights)).

@@ -14,7 +14,7 @@
 use std::time::{Duration, Instant};
 
 /// 新しい場面が見えてから、パッドを受け付けない時間（結果の画面は、変わってから [`RESULT_SETTLE`] も待つ）。
-/// Esc と画面の下の説明のクリックは、場面が変わってから数える
+/// Esc とマウス（クリックとホイール）は、場面が変わってから数える
 pub const SCENE_SETTLE: Duration = Duration::from_millis(500);
 pub const RESULT_SETTLE: Duration = Duration::from_millis(1000);
 /// BOX に出入りしてから、決定や戻るを受け付けない時間
@@ -25,7 +25,7 @@ pub const LEVEL_SETTLE: Duration = Duration::from_millis(300);
 pub const KEEP_QUIET: Duration = Duration::from_millis(400);
 
 /// 今の場面。`screen` は画面の種類、`menu` は選曲に重ねる練習メニュー、`quick` は簡易設定・一時停止の板、
-/// `mixer` はドラムの音のバランス、`confirm` は「もう一度遊びますか？」などの確かめ（`pad_guard`）、
+/// `mixer` はドラムの音のバランスと読むための板（`reader`）、`confirm` は「もう一度遊びますか？」などの確かめ（`pad_guard`）、
 /// `check` は設定で叩くのを待っているところ（「叩いて確かめる」とパッドの割り当て）、`step` は初めての案内の区切り
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scene<K> {
@@ -54,7 +54,7 @@ pub struct InputGate<K> {
     /// 同じ画面の中で移ったあと、決定や戻るなどを受け付ける時刻と、そのあいだに叩いたら延ばすか
     acts_from: Instant,
     acts_extend: bool,
-    /// 画面の下の説明のクリックを受け付ける時刻
+    /// マウスのクリックとホイールを受け付ける時刻
     clicks_from: Instant,
     esc_from: Instant,
 }
@@ -74,16 +74,17 @@ impl<K: Copy + PartialEq> InputGate<K> {
 
     /// 今の場面を見せる。変わっていれば、少しのあいだ受け付けない。
     /// `covered` は、まだシャッターが画面にかかっていて、新しい画面が見えていない。
-    /// 板（一時停止・簡易設定）や確かめを開け閉めしただけなら Esc は止めない（Esc を続けて 2 回で演奏をやめられるように）
-    pub fn observe(&mut self, scene: Scene<K>, covered: bool, now: Instant) {
+    /// 板（一時停止・簡易設定）や確かめを開け閉めしただけなら Esc は止めない（Esc を続けて 2 回で演奏をやめられるように）。
+    /// 場面が変わっていれば true（同じ画面の中の段だけなら false）
+    pub fn observe(&mut self, scene: Scene<K>, covered: bool, now: Instant) -> bool {
         if covered {
             self.hold_pads(now + SCENE_SETTLE);
         }
         let Some(before) = self.scene.replace(scene) else {
-            return;
+            return false;
         };
         if before == scene {
-            return;
+            return false;
         }
         if before
             == (Scene {
@@ -93,7 +94,7 @@ impl<K: Copy + PartialEq> InputGate<K> {
         {
             self.acts_from = self.acts_from.max(now + LEVEL_SETTLE);
             self.acts_extend = false;
-            return;
+            return false;
         }
         let settle = if scene.result && before.screen != scene.screen {
             RESULT_SETTLE
@@ -105,6 +106,7 @@ impl<K: Copy + PartialEq> InputGate<K> {
         if before.screen != scene.screen || before.menu != scene.menu {
             self.esc_from = self.esc_from.max(now + SCENE_SETTLE);
         }
+        true
     }
 
     fn hold_pads(&mut self, until: Instant) {
@@ -121,12 +123,20 @@ impl<K: Copy + PartialEq> InputGate<K> {
     /// 曲や項目を送るパッドを受け付けてよいか。叩き続けていても延ばさない（決定や戻るのほうは延びる）
     pub fn step(&mut self, now: Instant) -> bool {
         pass(&mut self.pads_from, now);
-        if now < self.moves_from {
-            return false;
+        self.stepped(now >= self.moves_from, now)
+    }
+
+    /// マウス（ホイールと、下の説明の「上」「下」）で曲や項目を送ってよいか
+    pub fn scroll(&mut self, now: Instant) -> bool {
+        self.stepped(now >= self.clicks_from, now)
+    }
+
+    /// 送ったら、BOX に入った直後でもすぐ決められる
+    fn stepped(&mut self, ok: bool, now: Instant) -> bool {
+        if ok {
+            self.acts_from = now;
         }
-        // 送ったら、BOX に入った直後でもすぐ決められる
-        self.acts_from = now;
-        true
+        ok
     }
 
     /// 決定や戻るなどのパッドを受け付けてよいか。まだなら、そこから [`KEEP_QUIET`] 延ばす
@@ -146,7 +156,7 @@ impl<K: Copy + PartialEq> InputGate<K> {
         now >= self.pads_from && now >= self.acts_from
     }
 
-    /// 画面の下の説明や、選んでいる行のクリックを受け付けてよいか（ダブルクリックの 2 回目が、移った先に効かないように）
+    /// 行やボタン、画面の下の説明のクリックを受け付けてよいか（ダブルクリックの 2 回目が、移った先に効かないように）
     pub fn click(&self, now: Instant) -> bool {
         now >= self.clicks_from && now >= self.acts_from
     }
@@ -218,6 +228,27 @@ mod tests {
         // 叩かずに待っていれば 0.5 秒で受け付ける
         g.observe(scene(2), false, ms(t0, 5000));
         assert!(g.act(ms(t0, 5500)));
+    }
+
+    /// ホイールは、場面が変わった直後だけ受けない。クリックは、一覧が入れ替わった直後も受けない
+    #[test]
+    fn the_wheel_only_waits_for_a_new_screen() {
+        let t0 = Instant::now();
+        let mut g = gate(t0);
+        opening(&mut g, scene(1), t0, 1000);
+        assert!(!g.scroll(ms(t0, 1450)));
+        assert!(g.scroll(ms(t0, 1500)));
+        // 同じ画面の中で階層だけ変わった（設定の左の列から一覧へ、など）
+        g.observe(
+            Scene {
+                level: 1,
+                ..scene(1)
+            },
+            false,
+            ms(t0, 3000),
+        );
+        assert!(!g.click(ms(t0, 3100)));
+        assert!(g.scroll(ms(t0, 3100)));
     }
 
     #[test]

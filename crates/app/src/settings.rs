@@ -131,6 +131,8 @@ pub const AUDIO_BUFFER: &str = "audio_buffer";
 
 /// 音の出し方の小見出し（音を出す機器の行もここに出す）
 pub const OUTPUT_SECTION: Tr = tr("Output", "出力");
+/// 曲のフォルダの小見出し（フォルダの行もここに出す）
+pub const SONG_FOLDERS: Tr = tr("Song Folders", "曲のフォルダ");
 
 /// 早送り・巻き戻しの幅（ミリ秒）
 pub const SKIP_MS: &str = "skip_ms";
@@ -154,6 +156,9 @@ pub const SMALL_UPDATES: &str = "small_updates";
 pub const DISCORD: &str = "discord";
 /// エラーで終了したら、次に起動したときに報告するかを聞く（[`crate::crash`]）
 pub const CRASH_ASK: &str = "crash_ask";
+/// 最初から入っている曲を一覧に出す（[`crate::demo_song`]）。起動したときに決めて、いつも書いておく
+/// （[`crate::config::Config::settle_demo_song`]）
+pub const DEMO_SONG: &str = "demo_song";
 
 /// ゲージの減り方（MISS の減りにかける数を選ぶ）
 pub const DAMAGE_LEVEL: &str = "damage_level";
@@ -1998,6 +2003,18 @@ pub const ALL: &[Def] = &[
         in_play: false,
     },
     Def {
+        key: DEMO_SONG,
+        group: Group::Songs,
+        section: SONG_FOLDERS,
+        name: tr("Included Demo Song", "最初から入っている曲"),
+        kind: Kind::Toggle { default: true },
+        desc: tr(
+            "Shows “Neon Skyline”, the song that comes with the game, in your song list. It has four difficulties.\nTurn it OFF once you have songs of your own. Your records on it are kept.",
+            "ゲームに付いている曲「Neon Skyline」を、曲の一覧に出します。難易度は 4 つあります。\n自分の曲を追加したら、OFF にすると一覧から消せます。遊んだ記録は残ります。",
+        ),
+        in_play: false,
+    },
+    Def {
         key: SMALL_UPDATES,
         group: Group::App,
         section: EMPTY,
@@ -2077,6 +2094,11 @@ pub struct Values(BTreeMap<String, toml::Value>);
 impl Values {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// 値を書いてあるか（書いていなければ既定の値になる）
+    pub fn has(&self, key: &str) -> bool {
+        self.0.contains_key(key)
     }
 
     /// ON / OFF の値。まとめての項目は、全部 ON なら true

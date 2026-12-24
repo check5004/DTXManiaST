@@ -19,12 +19,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Local};
-use egui::{Color32, Pos2};
+use egui::Color32;
 use i18n::{t, tf};
 
 use crate::config::Config;
 use crate::dev_report::{self, Environment, Finding, Names, REPORTS_DIR, Report, Send};
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::logging::PREV_LOG_FILE;
 use crate::settings_ui::{self as ui, Pad, bold, plain};
 use crate::version;
@@ -512,8 +512,6 @@ pub struct CrashView {
     row: usize,
     /// 「送る内容を見る」を選んだあと
     opened: Option<Opened>,
-    /// 描いた行の場所（マウスで選ぶとき）
-    spots: Vec<Rect>,
 }
 
 impl CrashView {
@@ -560,16 +558,9 @@ impl CrashView {
         }
     }
 
-    /// マウスで押した行を選ぶ（押したら true。決定として扱う）
-    pub fn click(&mut self, p: Pos2) -> bool {
-        let hit = self
-            .spots
-            .iter()
-            .position(|&(x, y, w, h)| p.x >= x && p.x < x + w && p.y >= y && p.y < y + h);
-        if let Some(i) = hit {
-            self.row = i;
-        }
-        hit.is_some()
+    /// マウスで押した行を選ぶ（続けて決める）
+    pub fn pick(&mut self, i: usize) {
+        self.row = i.min(self.answers().len() - 1);
     }
 
     /// 見出しと本文、下に添える文
@@ -642,8 +633,9 @@ impl CrashView {
         (title, text, note)
     }
 
-    pub fn draw(&mut self, c: &Canvas, g: &mut Gfx) {
+    pub fn draw(&self, c: &Canvas, g: &mut Gfx) {
         c.cover(Color32::from_black_alpha(150));
+        g.block(Press::Nothing);
         let (px, py, pw, ph) = PANEL;
         ui::panel(c, px, py, pw, ph);
         let (x, w) = (px + 36.0, pw - 72.0);
@@ -651,9 +643,9 @@ impl CrashView {
         ui::text(c, g, title, x, py + 34.0, &bold(27.0, ui::TEXT), w);
         let dim = plain(18.0, ui::DIM);
         ui::paragraph(c, g, &text, x, py + 84.0, w, 27.0, py + ROWS_Y - 10.0, &dim);
-        self.spots.clear();
         let mut y = py + ROWS_Y;
         for (i, a) in self.answers().iter().enumerate() {
+            g.clickable((x, y, w, ROW_H), Press::Row(i));
             let sel = i == self.row;
             if sel {
                 ui::selection(c, x, y, w, ROW_H, 1.0);
@@ -663,7 +655,6 @@ impl CrashView {
             ui::text(c, g, name, x + 20.0, y + 11.0, &bold(20.0, color), 440.0);
             let dim = plain(15.0, ui::DIM);
             ui::text_right(c, g, side, x + w - 18.0, y + 15.0, &dim, 250.0);
-            self.spots.push((x, y, w, ROW_H));
             y += ROW_STEP;
         }
         ui::text(c, g, note, x, py + ph - 42.0, &plain(16.0, ui::DIM), w);
@@ -890,9 +881,7 @@ mod tests {
         assert!(v.step(1) && v.step(1));
         assert!(!v.step(1));
         assert_eq!(v.answer(), Answer::Never);
-        v.spots = vec![(0.0, 0.0, 10.0, 10.0), (0.0, 20.0, 10.0, 10.0)];
-        assert!(!v.click(Pos2::new(5.0, 15.0)));
-        assert!(v.click(Pos2::new(5.0, 25.0)));
+        v.pick(1);
         assert_eq!(v.answer(), Answer::NotNow);
         assert_eq!(v.cancel(), Answer::NotNow);
     }

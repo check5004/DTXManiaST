@@ -62,7 +62,7 @@ pub struct MenuHit {
     pub at_us: i64,
     /// 強さ（そのパッドのいつもの強さを 1 として。[`touch::strength`]）
     pub strength: f32,
-    /// 画面の下の操作の説明をマウスで押したもの（強さや二度打ちは見ない）
+    /// マウスでしたもの（画面の下の操作の説明を押した、ホイールを回した）。強さや二度打ちは見ない
     pub clicked: bool,
 }
 
@@ -77,7 +77,7 @@ impl MenuHit {
         }
     }
 
-    /// 画面の下の操作の説明をマウスで押した
+    /// マウスで、このパッドを叩いたのと同じことをした
     pub fn click(lane: DrumLane, at_us: i64) -> Self {
         Self {
             lane,

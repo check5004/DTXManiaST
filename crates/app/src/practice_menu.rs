@@ -17,7 +17,7 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Color32, Pos2, Stroke, StrokeKind};
+use egui::{Color32, Stroke, StrokeKind};
 use engine::practice::{LoopStyle, STEP_SPEED, Section, SpeedPlan};
 use engine::practice_way::{Build, WAIT_LAPS, Way};
 use i18n::{count, t, tf};
@@ -25,7 +25,7 @@ use i18n::{count, t, tf};
 use crate::band::{Band, BandData, CLEARED_COLOR};
 use crate::chart_picture::{Look, WEAK_COLOR};
 use crate::game::SONG_TAIL_MS;
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Pointer, Press};
 use crate::practice::{
     PracticeOptions, PracticeSetup, build_label, hide_label, no_stops_line, part_label, pass_line,
     section_label, style_label, way_help, way_label,
@@ -66,6 +66,8 @@ const THROUGH_ROWS_Y: f32 = LIST.1 + 98.0;
 const BARS: (f32, f32, f32, f32) = (DETAIL.0 + 20.0, DETAIL.1 + 60.0, DETAIL.2 - 40.0, 210.0);
 /// 練習を始めるボタン
 const START: (f32, f32, f32, f32) = (DETAIL.0 + DETAIL.2 - 250.0, DETAIL.1 + 478.0, 230.0, 48.0);
+/// 「速度・くり返し方」の行をマウスで押したときの番号は、一覧の行と重ならないようここから
+const SET_ROW_FROM: usize = 100;
 /// クリアの知らせを出しておく時間
 const BANNER_FOR: Duration = Duration::from_secs(5);
 
@@ -187,17 +189,6 @@ impl Response {
             done: None,
         }
     }
-}
-
-/// マウスの操作（NX の座標）
-#[derive(Debug, Clone, Copy, Default)]
-pub struct MenuMouse {
-    /// 押した場所
-    pub pressed: Option<Pos2>,
-    /// 押したまま
-    pub down: bool,
-    /// 指している場所
-    pub hover: Option<Pos2>,
 }
 
 /// 選んでいる所の音の具合（右の板に出す）
@@ -647,43 +638,55 @@ impl PracticeMenu {
         before != (s.style, s.speed, s.pitch, s.metronome)
     }
 
-    /// マウス：札や行を押すとそこを選び（選んでいる札をもう一度押すと始める）、帯を押すかドラッグすると
-    /// 自分で選ぶ区間を決める
-    pub fn mouse(&mut self, m: MenuMouse) -> Response {
-        let n = self.setup.measure_count();
-        self.hover = m.hover.and_then(|p| BAND.measure_at(n, p));
-        if let Some(p) = m.pressed {
-            if self.settings.is_some() {
-                if let Some(i) = set_row_at(p) {
-                    self.settings = Some(i);
-                    return self.settings_input(i, MenuInput::Decide);
-                }
-                if !in_rect(p, DETAIL) {
-                    self.settings = None;
-                }
-            }
-            if in_rect(p, START)
-                && self.settings.is_none()
-                && (self.shown.is_some() || self.through())
-            {
-                return self.start();
-            }
-            if let Some(i) = self.item_at(p) {
+    /// マウスで押した。苦手な所の札は、選んでいる札をもう一度押すと始める。値の行は、選んでから ◀▶ で変える
+    pub fn press(&mut self, press: Press) -> Response {
+        let row = match press {
+            Press::Row(i) | Press::Step(i, _) => i.checked_sub(SET_ROW_FROM),
+            _ => None,
+        };
+        if let Some(row) = row.filter(|&i| i < SET_ROWS.len()) {
+            self.settings = Some(row);
+            let input = match press {
+                Press::Step(_, d) if d < 0 => MenuInput::Left,
+                Press::Step(..) => MenuInput::Right,
+                _ => MenuInput::Decide,
+            };
+            return self.settings_input(row, input);
+        }
+        // 「速度・くり返し方」を開いたまま、ほかの所を押したら閉じる
+        let closed = self.settings.take().is_some();
+        match press {
+            Press::Row(i) | Press::Step(i, _) if i < self.items().len() => {
                 let again = i == self.cursor;
                 self.cursor = i;
                 self.sync();
-                let item = self.item();
-                return match item {
-                    Item::Spot(_) if again => self.start(),
-                    Item::Settings | Item::Back => self.input(MenuInput::Decide),
+                match (self.item(), press) {
+                    (_, Press::Step(_, d)) => self.input(if d < 0 {
+                        MenuInput::Left
+                    } else {
+                        MenuInput::Right
+                    }),
+                    (Item::Spot(_), _) if again => self.start(),
+                    (Item::Settings | Item::Back, _) => self.input(MenuInput::Decide),
                     _ => Response::se(Se::Move),
-                };
+                }
             }
-            // 「曲を通して」は区間を選ばない
-            self.drag = BAND.measure_at(n, p).filter(|_| !self.through());
-            if self.drag.is_some() {
-                self.cursor = self.item_index(Item::Section);
-            }
+            Press::Start => self.start(),
+            _ if closed => Response::se(Se::Cancel),
+            _ => Response::default(),
+        }
+    }
+
+    /// マウスを動かした。帯を押すかドラッグすると、自分で選ぶ区間を決める
+    pub fn mouse(&mut self, m: Pointer) -> Response {
+        let n = self.setup.measure_count();
+        self.hover = m.hover.and_then(|p| BAND.measure_at(n, p));
+        // 「曲を通して」は区間を選ばない
+        let pressed = m.pressed.filter(|_| !self.through());
+        if let Some(at) = pressed.and_then(|p| BAND.measure_at(n, p)) {
+            self.settings = None;
+            self.drag = Some(at);
+            self.cursor = self.item_index(Item::Section);
         }
         if let Some(from) = self.drag {
             if let Some(to) = self.hover {
@@ -732,18 +735,13 @@ impl PracticeMenu {
         }
     }
 
-    fn item_at(&self, p: Pos2) -> Option<usize> {
-        if p.x < LIST.0 + 10.0 || p.x > LIST.0 + LIST.2 - 10.0 {
-            return None;
-        }
-        (0..self.items().len()).find(|&i| {
-            let (y, h) = self.item_rect(i);
-            p.y >= y && p.y < y + h
-        })
-    }
-
     pub fn draw(&self, c: &Canvas, g: &mut Gfx, sound: Sound) {
         c.cover(Color32::from_black_alpha(DIM));
+        g.block(if self.settings.is_some() {
+            Press::Outside
+        } else {
+            Press::Nothing
+        });
         g.heading(c, 40.0, 16.0, t("Section Practice", "区間練習"));
         let s = &self.setup;
         let song = if s.artist.is_empty() {
@@ -777,6 +775,9 @@ impl PracticeMenu {
     fn draw_band(&self, c: &Canvas, g: &mut Gfx) {
         let (x, y, w, h) = TOP;
         panel(c, (x, y, w, h));
+        if !self.through() {
+            g.clickable((BAND.x, BAND.y, BAND.w, BAND.cell_h), Press::Own);
+        }
         let cleared: Vec<Section> = self.setup.cleared_sections().iter().map(|c| c.0).collect();
         BAND.draw(
             c,
@@ -867,6 +868,7 @@ impl PracticeMenu {
             let (cy, ch) = self.item_rect(i);
             let on = current == Item::Spot(i);
             let card = (x + 12.0, cy, w - 24.0, ch);
+            g.clickable(card, Press::Row(i));
             round_fill(
                 c,
                 card,
@@ -955,13 +957,10 @@ impl PracticeMenu {
         for (k, item) in self.rows().into_iter().enumerate() {
             let (ry, rh) = self.item_rect(n + k);
             let on = current == item;
+            let area = (x + 12.0, ry, w - 24.0, rh - 2.0);
+            g.clickable(area, Press::Row(n + k));
             if on {
-                round_fill(
-                    c,
-                    (x + 12.0, ry, w - 24.0, rh - 2.0),
-                    6.0,
-                    ORANGE.gamma_multiply(0.9),
-                );
+                round_fill(c, area, 6.0, ORANGE.gamma_multiply(0.9));
             }
             let ink = if on {
                 Color32::from_rgb(40, 20, 0)
@@ -1033,6 +1032,9 @@ impl PracticeMenu {
                     let vw = g.texts.get(&value, &vs).map_or(60.0, |tx| tx.w);
                     ui::triangle(c, x + w - 52.0 - vw, cy, 10.0, -1, ink);
                     ui::triangle(c, x + w - 28.0, cy, 10.0, 1, ink);
+                    let (left, right) = (x + w - 66.0 - vw, x + w - 40.0);
+                    g.clickable((left, ry, 28.0, rh), Press::Step(n + k, -1));
+                    g.clickable((right, ry, 28.0, rh), Press::Step(n + k, 1));
                 }
             }
         }
@@ -1322,6 +1324,7 @@ impl PracticeMenu {
     /// 始めるボタン
     fn draw_start(&self, c: &Canvas, g: &mut Gfx, text: &str) {
         let on = self.item().starts();
+        g.clickable(START, Press::Start);
         round_fill(
             c,
             START,
@@ -1368,19 +1371,17 @@ impl PracticeMenu {
     fn draw_settings(&self, c: &Canvas, g: &mut Gfx, cursor: usize) {
         let (x, y, w, _) = DETAIL;
         panel(c, DETAIL);
+        g.clickable(DETAIL, Press::Nothing);
         let left = x + 20.0;
         let right = x + w - 20.0;
         g.heading(c, left, y + 12.0, t("Speed & Looping", "速度・くり返し方"));
         for (i, &row) in SET_ROWS.iter().enumerate() {
             let (ry, rh) = (set_row_y(i), ROW_H);
             let on = i == cursor;
+            let area = (left - 8.0, ry, right - left + 16.0, rh - 2.0);
+            g.clickable(area, Press::Row(SET_ROW_FROM + i));
             if on {
-                round_fill(
-                    c,
-                    (left - 8.0, ry, right - left + 16.0, rh - 2.0),
-                    6.0,
-                    ORANGE.gamma_multiply(0.9),
-                );
+                round_fill(c, area, 6.0, ORANGE.gamma_multiply(0.9));
             }
             let ink = if on {
                 Color32::from_rgb(40, 20, 0)
@@ -1407,6 +1408,10 @@ impl PracticeMenu {
                     let cy = ry + rh / 2.0 - 1.0;
                     ui::triangle(c, x + 386.0, cy, 10.0, -1, ink);
                     ui::triangle(c, right - 10.0, cy, 10.0, 1, ink);
+                    for (cx, d) in [(x + 386.0, -1), (right - 10.0, 1)] {
+                        let area = (cx - 14.0, ry, 28.0, rh);
+                        g.clickable(area, Press::Step(SET_ROW_FROM + i, d));
+                    }
                 }
             }
         }
@@ -1616,20 +1621,6 @@ fn set_row_y(i: usize) -> f32 {
     DETAIL.1 + 52.0 + i as f32 * ROW_H
 }
 
-fn set_row_at(p: Pos2) -> Option<usize> {
-    if p.x < DETAIL.0 + 10.0 || p.x > DETAIL.0 + DETAIL.2 - 10.0 {
-        return None;
-    }
-    (0..SET_ROWS.len()).find(|&i| {
-        let y = set_row_y(i);
-        p.y >= y && p.y < y + ROW_H
-    })
-}
-
-fn in_rect(p: Pos2, (x, y, w, h): (f32, f32, f32, f32)) -> bool {
-    p.x >= x && p.x < x + w && p.y >= y && p.y < y + h
-}
-
 fn panel(c: &Canvas, (x, y, w, h): (f32, f32, f32, f32)) {
     c.fill(x, y, w, h, PANEL_FILL);
     c.frame(x, y, w, h, Color32::from_gray(150));
@@ -1808,6 +1799,7 @@ mod tests {
     use super::*;
     use crate::chart_picture::{ChartPicture, Marks};
     use crate::game::WeakMap;
+    use egui::Pos2;
     use engine::analysis::WeakPhrase;
     use engine::practice::PassRule;
     use records::ClearRecord;
@@ -1985,6 +1977,76 @@ mod tests {
         assert_eq!(m.input(MenuInput::Cancel).done, None);
         assert_eq!(m.settings, None);
         assert_eq!(m.item(), Item::Settings);
+    }
+
+    /// 苦手な所は 1 回目で選び、もう一度で始める。三角はその場で変える
+    #[test]
+    fn a_second_click_on_a_spot_starts() {
+        let mut m = PracticeMenu::new(setup(16, None), None, None);
+        let r = m.press(Press::Row(m.item_index(Item::Spot(1))));
+        assert_eq!(r, Response::se(Se::Move));
+        assert_eq!(m.shown(), Some(Section::new(9, 9)));
+        let r = m.press(Press::Row(m.item_index(Item::Spot(1))));
+        assert!(matches!(
+            r.done,
+            Some(Done::Start(o)) if o.section == Section::new(9, 9)
+        ));
+        // 「自分で選ぶ」は、行を何度押しても始まらない（三角で動かす）
+        let section = m.item_index(Item::Section);
+        for _ in 0..2 {
+            assert_eq!(m.press(Press::Row(section)).done, None);
+        }
+        assert_eq!(m.shown(), Some(Section::new(0, 3)));
+        m.press(Press::Step(section, 1));
+        assert_eq!(m.shown(), Some(Section::new(1, 4)));
+        m.press(Press::Step(section, -1));
+        assert_eq!(m.shown(), Some(Section::new(0, 3)));
+        assert!(matches!(
+            m.press(Press::Start).done,
+            Some(Done::Start(o)) if o.section == Section::new(0, 3)
+        ));
+        // 帯を押すかドラッグすると、その小節から
+        let at = |x: f32| Some(Pos2::new(x, BAND.y + 5.0));
+        let hold = |pressed: Option<Pos2>, hover: Option<Pos2>| Pointer {
+            pressed,
+            hover,
+            down: true,
+            ..Default::default()
+        };
+        let x = |measure: f32| BAND.x + BAND.w * (measure + 0.5) / 16.0;
+        m.mouse(hold(at(x(6.0)), at(x(6.0))));
+        m.mouse(hold(None, at(x(2.0))));
+        let r = m.mouse(Pointer {
+            hover: at(x(2.0)),
+            ..Default::default()
+        });
+        assert_eq!(r, Response::se(Se::Change));
+        assert_eq!(m.shown(), Some(Section::new(2, 6)));
+    }
+
+    /// 「速度・くり返し方」は行と三角で変え、ほかの所を押すと閉じる
+    #[test]
+    fn clicking_the_settings_and_outside_of_them() {
+        let mut m = PracticeMenu::new(setup(16, None), None, None);
+        m.press(Press::Row(m.item_index(Item::Settings)));
+        assert_eq!(m.settings, Some(0));
+        let at = |row: SetRow| SET_ROW_FROM + SET_ROWS.iter().position(|&r| r == row).unwrap();
+        let before = m.setup.speed.first_speed();
+        m.press(Press::Step(at(SetRow::SpeedValue), 1));
+        assert_eq!(m.setup.speed.first_speed(), before + 5);
+        m.press(Press::Step(at(SetRow::SpeedValue), -1));
+        assert_eq!(m.setup.speed.first_speed(), before);
+        assert!(m.settings.is_some());
+        assert_eq!(m.press(Press::Outside), Response::se(Se::Cancel));
+        assert_eq!(m.settings, None);
+        // 閉じているときに外を押しても、何も起きない
+        assert_eq!(m.press(Press::Outside), Response::default());
+        m.press(Press::Row(m.item_index(Item::Settings)));
+        m.press(Press::Row(at(SetRow::Done)));
+        assert_eq!(m.settings, None);
+        // 「戻る」の行は 1 回で閉じる
+        let r = m.press(Press::Row(m.item_index(Item::Back)));
+        assert_eq!(r.done, Some(Done::Close));
     }
 
     #[test]
@@ -2176,15 +2238,17 @@ mod tests {
         assert_eq!((o.speed, o.pitch), (SpeedPlan::Fixed(70), Pitch::Tape));
         assert!(o.metronome);
         // 帯を押しても区間は選ばない
-        let press = |x: f32, y: f32| MenuMouse {
-            pressed: Some(Pos2::new(x, y)),
+        let on_band = Some(Pos2::new(600.0, BAND.y + 5.0));
+        let press = Pointer {
+            pressed: on_band,
             down: true,
-            hover: Some(Pos2::new(x, y)),
+            hover: on_band,
+            ..Default::default()
         };
-        assert_eq!(m.mouse(press(600.0, BAND.y + 5.0)), Response::default());
+        assert_eq!(m.mouse(press), Response::default());
         assert_eq!((m.drag, m.shown()), (None, None));
         // 始めるボタンは効く
-        let r = m.mouse(press(START.0 + 20.0, START.1 + 20.0));
+        let r = m.press(Press::Start);
         assert!(matches!(r.done, Some(Done::Start(_))));
         // ほかのやり方に戻すと、選んでいた区間に戻る。区間の練習の速度とメトロノームは変えていない
         m.cursor = m.item_index(Item::Way);

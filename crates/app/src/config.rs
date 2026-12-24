@@ -12,7 +12,7 @@ use i18n::Lang;
 use serde::{Deserialize, Serialize};
 
 use crate::practice::{PracticePrefs, ThroughPrefs};
-use crate::settings::{DisplayMode, Values};
+use crate::settings::{self, DisplayMode, Values};
 use crate::stretch::Pitch;
 use crate::update::UpdateMode;
 use crate::window_mode::{MonitorPick, Placement};
@@ -511,13 +511,32 @@ impl Config {
         }
     }
 
-    /// 設定のファイルが無いとき（初めての起動）。英語で始め、次に書くときに言語も残す。初めての案内を出す
+    /// 設定のファイルが無いとき（初めての起動）。英語で始め、次に書くときに言語も残す。初めての案内を出す。
+    /// 難易度は一番やさしいものから（最初から入っている曲を、いきなり難しい譜面で始めないように）
     fn first_run() -> Self {
         Self {
             language: Lang::En.code().to_owned(),
             welcome: true,
+            level: 0,
             ..Self::default()
         }
+    }
+
+    /// 最初から入っている曲を出すかを、まだ決めていなければ決める。曲のフォルダがまだ無い人にだけ出す
+    /// （もう曲のある人の一覧には、勝手に足さない）。一度決めたら、曲を追加しても、設定で変えるまでそのまま
+    pub fn settle_demo_song(&mut self) {
+        if !self.settings.has(settings::DEMO_SONG) {
+            let on = self.song_dirs.is_empty();
+            self.settings.set_raw(settings::DEMO_SONG, i64::from(on));
+        }
+    }
+
+    /// 曲を探す所（曲のフォルダと、最初から入っている曲を出すか）
+    pub fn song_sources(&self) -> (Vec<PathBuf>, bool) {
+        (
+            self.song_dirs.clone(),
+            self.settings.flag(settings::DEMO_SONG),
+        )
     }
 
     /// 言語を書いていない設定のファイルは、英語版より前（日本語だけの版）から使っている人なので日本語のままにする
@@ -556,10 +575,17 @@ impl Config {
     }
 
     /// 設定を入れたばかりの状態に戻したもの（設定の画面の「設定をすべて初めに戻す」）。
-    /// 曲のフォルダ、言語、パッドとキーの割り当て（MIDI の機器ごとの設定も）、選んでいた曲と難易度、
-    /// 基礎練習の進み具合と、アプリが覚えておくこと（前のバージョン、引き継ぎを勧めたか、開発者モード、ウィンドウの位置）は残す
+    /// 曲のフォルダ（最初から入っている曲を出すかも）、言語、パッドとキーの割り当て（MIDI の機器ごとの設定も）、
+    /// 選んでいた曲と難易度、基礎練習の進み具合と、アプリが覚えておくこと（前のバージョン、引き継ぎを勧めたか、
+    /// 開発者モード、ウィンドウの位置）は残す
     pub fn reset_settings(&self) -> Self {
+        let mut settings = Values::default();
+        settings.set_raw(
+            settings::DEMO_SONG,
+            i64::from(self.settings.flag(settings::DEMO_SONG)),
+        );
         Self {
+            settings,
             song_dirs: self.song_dirs.clone(),
             add_songs_to: self.add_songs_to.clone(),
             language: self.language.clone(),
@@ -860,6 +886,23 @@ mod tests {
         assert!(!toml::from_str::<Config>(&text).unwrap().welcome);
         // 設定を初めに戻しても、もう一度は出さない
         assert!(!Config::first_run().reset_settings().welcome);
+    }
+
+    #[test]
+    fn the_included_song_is_only_shown_to_people_without_songs() {
+        // 初めての人には出し、曲のフォルダを追加しても出したまま（消すのは設定で）
+        let mut c = Config::first_run();
+        c.settle_demo_song();
+        assert_eq!(c.song_sources(), (vec![], true));
+        c.song_dirs.push(PathBuf::from("a"));
+        let mut c: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        c.settle_demo_song();
+        assert_eq!(c.song_sources(), (vec![PathBuf::from("a")], true));
+        // もう曲のある人の一覧には、勝手に足さない。設定を初めに戻しても出てこない
+        let mut old: Config = toml::from_str("song_dirs = [\"a\"]").unwrap();
+        old.settle_demo_song();
+        assert!(!old.song_sources().1);
+        assert!(!old.reset_settings().song_sources().1);
     }
 
     #[test]

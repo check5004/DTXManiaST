@@ -1,10 +1,11 @@
 //! 選曲に曲が 1 つも無いときの案内。曲の入れ方と、曲が無くてもできること、戻り方を選べるようにする
-//! （空の一覧だけでは、初めての人がそこで行き止まりになる）。
+//! （空の一覧だけでは、初めての人がそこで行き止まりになる）。最初から入っている曲しか無いときは、
+//! 一覧の下に曲の増やし方だけを出す（[`draw_more`]）。
 
-use egui::{Color32, Pos2, Rect, pos2, vec2};
+use egui::Color32;
 use i18n::{t, tf};
 
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::select_hud::{ENTER, ESC, Hint, UP_DOWN};
 use crate::settings_ui::{self as ui, Pad};
 use crate::sfx::Se;
@@ -61,11 +62,61 @@ impl Choice {
     }
 }
 
+/// [`draw_more`] のボタン（押すと [`Press::Row`] の番号で届く）
+pub const MORE: [Choice; 2] = [Choice::Folder, Choice::Import];
+
+/// 曲の増やし方の板。並ぶ曲が 2 つまでなら、一覧の下の空いた所に収まる
+const MORE_Y: f32 = 510.0;
+const MORE_H: f32 = 160.0;
+
+/// 最初から入っている曲しか無いときに、一覧の下に出す曲の増やし方
+pub fn draw_more(c: &Canvas, g: &mut Gfx) {
+    ui::panel(c, X, MORE_Y, W, MORE_H);
+    let left = X + 24.0;
+    let inner = W - 48.0;
+    ui::text(
+        c,
+        g,
+        t("Add Your Own Songs", "曲を追加するには"),
+        left,
+        MORE_Y + 14.0,
+        &ui::bold(20.0, ui::TEXT),
+        inner,
+    );
+    ui::paragraph(
+        c,
+        g,
+        t(
+            "Drop song folders or the ZIP files you download onto this screen.\nYou can also add folders under Settings > Songs.",
+            "曲のフォルダや、ダウンロードした曲の ZIP を、この画面にドラッグ＆ドロップします。\n設定 ＞ 曲 で、フォルダを追加することもできます。",
+        ),
+        left,
+        MORE_Y + 46.0,
+        inner,
+        23.0,
+        MORE_Y + 98.0,
+        &ui::plain(15.0, ui::DIM),
+    );
+    let (gap, h) = (14.0, 42.0);
+    let w = (inner - gap) / 2.0;
+    let y = MORE_Y + MORE_H - h - 14.0;
+    for (i, choice) in MORE.into_iter().enumerate() {
+        let x = left + i as f32 * (w + gap);
+        g.clickable((x, y, w, h), Press::Row(i));
+        ui::round_fill(c, x, y, w, h, 6.0, Color32::from_white_alpha(20));
+        ui::round_frame(c, x, y, w, h, 6.0, 1.0, Color32::from_white_alpha(80));
+        let name = ui::bold(15.0, ui::TEXT);
+        ui::text_center(c, g, choice.name(), x + w / 2.0, y + 11.0, &name, w - 20.0);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Up,
     Down,
     Decide,
+    /// マウスで押した行に決める
+    Pick(usize),
 }
 
 /// 案内の、選んでいる行
@@ -81,6 +132,10 @@ impl NoSongs {
             Input::Up if self.row > 0 => self.row -= 1,
             Input::Down if self.row + 1 < CHOICES.len() => self.row += 1,
             Input::Up | Input::Down => return (None, None),
+            Input::Pick(i) => {
+                self.row = i.min(CHOICES.len() - 1);
+                return self.input(Input::Decide);
+            }
             Input::Decide => {
                 let choice = CHOICES[self.row];
                 let se = match choice {
@@ -91,17 +146,6 @@ impl NoSongs {
             }
         }
         (Some(Se::Move), None)
-    }
-
-    /// 押した所（NX の座標）の行を決める
-    pub fn click(&mut self, p: Pos2) -> (Option<Se>, Option<Choice>) {
-        match (0..CHOICES.len()).find(|&i| row_rect(i).contains(p)) {
-            Some(i) => {
-                self.row = i;
-                self.input(Input::Decide)
-            }
-            None => (None, None),
-        }
     }
 
     /// `folders` は探した曲のフォルダ
@@ -134,6 +178,7 @@ impl NoSongs {
         );
         for (i, choice) in CHOICES.into_iter().enumerate() {
             let y = ROW_Y + i as f32 * ROW_STEP;
+            g.clickable((ROW_X, y, ROW_W, ROW_H), Press::Row(i));
             if i == self.row {
                 ui::selection(c, ROW_X, y, ROW_W, ROW_H, 1.0);
             } else {
@@ -175,10 +220,6 @@ impl NoSongs {
     }
 }
 
-fn row_rect(i: usize) -> Rect {
-    Rect::from_min_size(pos2(ROW_X, ROW_Y + i as f32 * ROW_STEP), vec2(ROW_W, ROW_H))
-}
-
 /// 下に出す操作の説明
 pub fn hints() -> Vec<Hint> {
     vec![
@@ -213,10 +254,9 @@ mod tests {
     #[test]
     fn clicking_a_row_decides_it() {
         let mut v = NoSongs::default();
-        let drills = row_rect(2).center();
-        assert_eq!(v.click(drills), (Some(Se::Decide), Some(Choice::Drills)));
-        // 行の外では何もしない
-        assert_eq!(v.click(pos2(100.0, 100.0)), (None, None));
-        assert_eq!(v.click(pos2(X + 40.0, Y + 30.0)), (None, None));
+        let drills = (Some(Se::Decide), Some(Choice::Drills));
+        assert_eq!(v.input(Input::Pick(2)), drills);
+        // 選んだ行に残っている
+        assert_eq!(v.input(Input::Decide), drills);
     }
 }

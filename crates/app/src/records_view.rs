@@ -15,7 +15,7 @@ use egui::{Color32, Shape, Stroke, StrokeKind};
 use i18n::{t, tf};
 use records::{ChartProgress, PlayTime};
 
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::progress::{self, SongTrend, Spent, TimeLog, duration_text};
 use crate::settings_ui::{self as ui, Hint, Pad};
 use crate::songs::SongList;
@@ -31,6 +31,8 @@ const BARS: Rect = (448.0, 104.0, 772.0, 150.0);
 const ROW_Y: f32 = 344.0;
 const ROW_H: f32 = 60.0;
 const ROW_GAP: f32 = 6.0;
+/// 右上の期間の、右の端
+const PERIOD_RIGHT: f32 = 1240.0;
 const ROWS: usize = 5;
 /// 折れ線に出すプレイの数（多いときは新しいほうから）
 const MAX_POINTS: usize = 30;
@@ -199,6 +201,20 @@ impl RecordsView {
         }
     }
 
+    /// マウスで押した。曲は、選んでいる行をもう一度押すと選曲でその曲へ
+    pub fn press(&mut self, press: Press) -> RecordsAction {
+        match press {
+            Press::Row(i) if i == self.cursor => self.input(RecordsInput::Decide),
+            Press::Row(i) if i < self.songs.len() => {
+                self.cursor = i;
+                RecordsAction::Moved
+            }
+            Press::Step(_, d) if d < 0 => self.input(RecordsInput::Left),
+            Press::Step(..) => self.input(RecordsInput::Right),
+            _ => RecordsAction::None,
+        }
+    }
+
     fn scroll_to_cursor(&mut self) {
         if self.cursor < self.top {
             self.top = self.cursor;
@@ -231,19 +247,33 @@ impl RecordsView {
         }
         c.cover(Color32::from_black_alpha(150));
         g.heading(c, 40.0, 14.0, t("Records", "上達の記録"));
-        ui::text_right(
-            c,
-            g,
-            self.period.label(),
-            1240.0,
-            20.0,
-            &Style::edged(16.0, ui::DIM, Color32::BLACK, 1.0),
-            400.0,
-        );
+        self.draw_period(c, g);
         self.draw_time(c, g);
         self.draw_list(c, g);
         self.draw_song(c, g);
         ui::legend(c, g, &self.hints());
+    }
+
+    /// 右上の期間（◀▶ でも変えられる。端では三角を暗く）
+    fn draw_period(&self, c: &Canvas, g: &mut Gfx) {
+        let style = Style::edged(16.0, ui::DIM, Color32::BLACK, 1.0);
+        let label = self.period.label();
+        let w = ui::text_width(g, label, &style).min(400.0);
+        ui::text_right(c, g, label, PERIOD_RIGHT - 22.0, 20.0, &style, 400.0);
+        let ends = [Period::ALL.first(), Period::ALL.last()];
+        let arrows = [(PERIOD_RIGHT - 34.0 - w, -1), (PERIOD_RIGHT - 8.0, 1)];
+        for ((x, dir), end) in arrows.into_iter().zip(ends) {
+            let stop = end == Some(&self.period);
+            let color = if stop {
+                ui::MUTED.gamma_multiply(0.4)
+            } else {
+                ORANGE
+            };
+            ui::triangle(c, x, 31.0, 10.0, dir, color);
+            if !stop {
+                g.clickable((x - 14.0, 14.0, 28.0, 34.0), Press::Step(0, dir as i8));
+            }
+        }
     }
 
     /// 上の板: 練習した時間
@@ -490,6 +520,7 @@ impl RecordsView {
             let on = i == self.cursor;
             let ry = ROW_Y + row as f32 * (ROW_H + ROW_GAP);
             let card = (x + 12.0, ry, w - 24.0, ROW_H);
+            g.clickable(card, Press::Row(i));
             ui::round_fill(
                 c,
                 card.0,
@@ -1082,6 +1113,25 @@ mod tests {
             RecordsAction::Pick(PathBuf::from("6.dtx"))
         );
         assert_eq!(v.input(RecordsInput::Cancel), RecordsAction::Back);
+    }
+
+    /// 1 回目のクリックで選び、選んでいる曲をもう一度押すと選曲へ
+    #[test]
+    fn a_second_click_picks_the_song() {
+        let mut v = view(7, None);
+        assert_eq!(v.press(Press::Row(3)), RecordsAction::Moved);
+        assert_eq!(v.cursor, 3);
+        assert_eq!(
+            v.press(Press::Row(3)),
+            RecordsAction::Pick(PathBuf::from("3.dtx"))
+        );
+        assert_eq!(v.press(Press::Row(7)), RecordsAction::None);
+        // 期間の三角
+        let before = v.period;
+        assert_eq!(v.press(Press::Step(0, 1)), RecordsAction::Changed);
+        assert_ne!(v.period, before);
+        assert_eq!(v.press(Press::Step(0, -1)), RecordsAction::Changed);
+        assert_eq!(v.period, before);
     }
 
     #[test]

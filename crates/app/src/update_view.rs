@@ -87,7 +87,7 @@ pub fn chip(
 /// 「再起動して入れ替える」を選んだあと、閉じるまで出す板
 pub fn applying(c: &Canvas, g: &mut Gfx, from: &str, to: &str, since: Instant) {
     c.cover(Color32::from_rgba_premultiplied(3, 3, 9, 219));
-    let (x, y, w, h) = (360.0, 275.0, 560.0, 170.0);
+    let (x, y, w, h) = (360.0, 260.0, 560.0, 200.0);
     ui::pick_panel(c, x, y, w, h);
     let (tx, tw) = (x + 32.0, w - 64.0);
     // 前のバージョンに戻すとき（設定の「前のバージョンに戻す」）
@@ -117,12 +117,12 @@ pub fn applying(c: &Canvas, g: &mut Gfx, from: &str, to: &str, since: Instant) {
     let note = if back {
         tf!(
             "The game will close, then start {to} in a few seconds.",
-            "いったん終了します。数秒後に {to} が自動で起動します。"
+            "いったん終了します。\n数秒後に {to} が自動で起動します。"
         )
     } else {
         t(
             "The game will close to install the update, then start the new version in a few seconds.",
-            "アップデートのためにいったん終了します。数秒後に新しいバージョンが自動で起動します。",
+            "アップデートのためにいったん終了します。\n数秒後に新しいバージョンが自動で起動します。",
         )
         .to_owned()
     };

@@ -13,12 +13,12 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
-use egui::Color32;
+use egui::{Color32, Pos2};
 use i18n::{t, tf};
 
 use crate::chart_sound::AutoMix;
 use crate::drum_mix::{self, FADER_MAX, FADER_STEP, Faders, PARTS, Part};
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Pointer, Press};
 use crate::loading::Job;
 use crate::mix_demo::{self, MixDemo};
 use crate::settings_ui::{
@@ -87,6 +87,8 @@ pub struct MixerView {
     /// 開いたときの値（変えたかどうか）
     first: (Faders, [i16; PARTS]),
     cursor: usize,
+    /// 選んでいるつまみを、マウスで押したまま動かしている
+    dragging: bool,
     loading: Option<Job<MixDemo>>,
     demo: Option<MixDemo>,
     /// 曲の音を流せない（読めない・出力が無い）
@@ -134,6 +136,7 @@ impl MixerView {
             song,
             first: (all, song),
             cursor: Part::Sd.index(),
+            dragging: false,
             loading,
             demo: None,
             failed,
@@ -254,6 +257,51 @@ impl MixerView {
         (false, se)
     }
 
+    /// マウスで押した。右上の「この曲」「全曲」と、板の外（閉じる）。つまみは [`Self::mouse`]
+    pub fn press(&mut self, press: Press) -> (bool, Option<Se>) {
+        match press {
+            Press::Chip(_, i) if (i == 1) != (self.scope == Scope::All) => {
+                self.input(MixerInput::Switch)
+            }
+            Press::Outside => self.input(MixerInput::Back),
+            _ => (false, None),
+        }
+    }
+
+    /// マウスでつまみを動かす。溝を押すとそこまで動き、押したまま上下に動かせる
+    pub fn mouse(&mut self, m: Pointer) -> (bool, Option<Se>) {
+        if let Some((p, at)) = m.pressed.and_then(|at| Some((column_at(at)?, at))) {
+            // 数字や札を押したときは、選ぶだけ
+            let track = TRACK_TOP - 12.0..TRACK_TOP + TRACK_H + 12.0;
+            self.dragging = track.contains(&at.y);
+            let se = (self.cursor != p && !self.dragging).then_some(Se::Move);
+            self.cursor = p;
+            if !self.dragging {
+                return (false, se);
+            }
+        }
+        let at = m.hover.filter(|_| self.dragging);
+        self.dragging &= m.down;
+        let Some(at) = at else {
+            return (false, None);
+        };
+        let ratio = 1.0 - (at.y - TRACK_TOP) / TRACK_H;
+        let steps = (ratio * f32::from(FADER_MAX) / f32::from(FADER_STEP)).round() as i32;
+        let value = (steps * i32::from(FADER_STEP)).clamp(0, i32::from(FADER_MAX)) as u8;
+        if value == self.shown(self.cursor) {
+            return (false, None);
+        }
+        self.set(self.cursor, value);
+        (false, None)
+    }
+
+    /// ホイールを回す前に、マウスで指しているつまみを選ぶ
+    pub fn point_at(&mut self, p: Pos2) {
+        if let Some(i) = column_at(p).filter(|_| !self.dragging) {
+            self.cursor = i;
+        }
+    }
+
     /// つまみ `p` に出す値
     fn shown(&self, p: usize) -> u8 {
         match self.scope {
@@ -320,6 +368,9 @@ impl MixerView {
     /// 下の画面（選曲や設定）の上に重ねて描く
     pub fn draw(&self, c: &Canvas, g: &mut Gfx) {
         c.cover(Color32::from_rgba_premultiplied(3, 2, 8, 150));
+        g.block(Press::Outside);
+        let whole = DESC_Y + DESC_H - PANEL_Y;
+        g.clickable((PANEL_X, PANEL_Y, PANEL_W, whole), Press::Nothing);
         let solid = Color32::from_rgb(9, 7, 17);
         c.fill(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, solid);
         c.fill(PANEL_X, PANEL_Y, PANEL_W, 3.0, sui::MAGENTA);
@@ -369,6 +420,8 @@ impl MixerView {
                 (Color32::from_rgb(40, 36, 56), DIM)
             };
             round_fill(c, x, PANEL_Y + 14.0, w, 24.0, 12.0, bg);
+            let i = usize::from(*scope == Scope::All);
+            g.clickable((x, PANEL_Y + 10.0, w, 32.0), Press::Chip(0, i));
             text(c, g, label, x + 11.0, PANEL_Y + 17.0, &bold(14.0, fg), w);
             x -= 6.0;
         }
@@ -378,6 +431,7 @@ impl MixerView {
     fn draw_column(&self, c: &Canvas, g: &mut Gfx, part: Part, at: Option<f64>) {
         let p = part.index();
         let cx = COL_X + COL_DX * p as f32;
+        g.clickable((cx - 21.0, 70.0, 42.0, 376.0), Press::Own);
         let used = self
             .demo
             .as_ref()
@@ -684,6 +738,13 @@ fn part_label(part: Part) -> &'static str {
     }
 }
 
+/// 点（NX の座標）にあるつまみの列
+fn column_at(p: Pos2) -> Option<usize> {
+    let i = ((p.x - COL_X) / COL_DX).round();
+    let inside = (0.0..PARTS as f32).contains(&i) && (70.0..446.0).contains(&p.y);
+    inside.then_some(i as usize)
+}
+
 /// パートの名前（説明の欄）
 fn part_name(part: Part) -> &'static str {
     match part {
@@ -769,6 +830,71 @@ mod tests {
         let (charts, song) = r.song.unwrap();
         assert_eq!(charts.len(), 2);
         assert_eq!(song[Part::Sd.index()], -10);
+    }
+
+    /// 列 `part` の、つまみの溝の上から `ratio`（0 が上の端）の所
+    fn track(part: Part, ratio: f32) -> Pos2 {
+        Pos2::new(
+            COL_X + part.index() as f32 * COL_DX,
+            TRACK_TOP + TRACK_H * ratio,
+        )
+    }
+
+    #[test]
+    fn dragging_moves_the_fader_in_steps_of_five() {
+        let mut v = view(vec![PathBuf::from("a/bas.dtx")]);
+        let hold = |at: Pos2| Pointer {
+            down: true,
+            hover: Some(at),
+            ..Default::default()
+        };
+        // 溝を押すと、そこまで動く
+        let top = track(Part::Hh, 0.0);
+        v.mouse(Pointer {
+            pressed: Some(top),
+            ..hold(top)
+        });
+        assert_eq!(v.cursor, Part::Hh.index());
+        assert_eq!(v.shown(Part::Hh.index()), FADER_MAX);
+        // 押したまま動かすと、5 ずつ付いてくる。隣の列へずれても、つかんだつまみのまま
+        v.mouse(hold(track(Part::Sd, 0.51)));
+        let now = v.shown(Part::Hh.index());
+        assert!(now.is_multiple_of(FADER_STEP) && now < FADER_MAX, "{now}");
+        assert_eq!(v.shown(Part::Sd.index()), 100);
+        v.mouse(hold(track(Part::Hh, 1.5)));
+        assert_eq!(v.shown(Part::Hh.index()), 0);
+        // 離したあとは動かない
+        v.mouse(Pointer {
+            hover: Some(track(Part::Hh, 1.5)),
+            ..Default::default()
+        });
+        v.mouse(Pointer {
+            hover: Some(top),
+            ..Default::default()
+        });
+        assert_eq!(v.shown(Part::Hh.index()), 0);
+        // 溝の下（名前と数字）を押すと、選ぶだけ
+        let below = Pos2::new(track(Part::Cy, 0.0).x, TRACK_TOP + TRACK_H + 30.0);
+        v.mouse(Pointer {
+            pressed: Some(below),
+            ..hold(below)
+        });
+        assert_eq!(v.cursor, Part::Cy.index());
+        assert_eq!(v.shown(Part::Cy.index()), 100);
+        // ホイールは、指している列のつまみを動かす
+        v.point_at(track(Part::Bd, 0.3));
+        assert_eq!(v.cursor, Part::Bd.index());
+    }
+
+    #[test]
+    fn clicking_switches_the_scope_and_closes_outside() {
+        let mut v = view(vec![PathBuf::from("a/bas.dtx")]);
+        assert_eq!(v.press(Press::Chip(0, 0)), (false, None));
+        assert_eq!(v.scope, Scope::Song);
+        v.press(Press::Chip(0, 1));
+        assert_eq!(v.scope, Scope::All);
+        assert_eq!(v.press(Press::Own), (false, None));
+        assert!(v.press(Press::Outside).0);
     }
 
     #[test]

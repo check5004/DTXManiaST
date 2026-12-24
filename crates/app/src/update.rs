@@ -7,6 +7,7 @@
 //!   知らせるときに入れるのは、いつも最新のリリース（途中の版でなく、z も最新）
 //! - 設定の「アップデートを確認」で自分で確かめたときは、小さな更新も見つける
 //! - 確かめるのも落とすのも別のスレッドで行う（画面と判定を止めない）。落としている間は進み具合（%）を受け取る
+//! - 新しい版の変更点は、確かめるときに読む一覧に入っている。落とす前に見せる（[`crate::whats_new`]）
 //! - 落としたものは、自分で「再起動して入れ替える」を選ぶか、アプリを終えたときに入れ替える
 //! - Setup.exe で入れていない（`cargo run`、macOS と Linux の tar.gz）なら何もしない
 //! - 通信できない、GitHub が答えないときは記録に残すだけで、そのまま遊べる
@@ -18,6 +19,8 @@ use std::thread;
 use i18n::t;
 use velopack::sources::GithubSource;
 use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
+
+use crate::whats_new::{self, Notes};
 
 /// 新しい版を探すリポジトリ（Cargo.toml の `repository`）
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
@@ -119,7 +122,7 @@ enum Found {
     /// 新しい版がある（まだ落としていない）
     New(Box<UpdateInfo>),
     /// 新しい版を前に落としてあり、まだ入れ替えていない
-    Downloaded(String),
+    Downloaded(Box<UpdateInfo>),
     /// 今の版が最新
     Latest,
     /// 確かめられなかった（通信できない、GitHub が答えない）
@@ -142,18 +145,24 @@ fn check() -> Found {
         }
         let mut info = UpdateInfo::default();
         info.TargetFullRelease.Version = v;
+        info.TargetFullRelease.NotesMarkdown = whats_new::sample();
         return Found::New(Box::new(info));
     }
     let Some(m) = manager() else {
         return Found::NotInstalled;
     };
-    let pending = m.get_update_pending_restart().map(|a| a.Version);
+    let pending = m.get_update_pending_restart().map(|asset| {
+        Box::new(UpdateInfo {
+            TargetFullRelease: asset,
+            ..UpdateInfo::default()
+        })
+    });
     match m.check_for_updates() {
         Ok(UpdateCheck::UpdateAvailable(info)) => {
-            let version = info.TargetFullRelease.Version.clone();
+            let version = &info.TargetFullRelease.Version;
             log::info!("an update to {version} is available");
-            if pending.as_deref() == Some(version.as_str()) {
-                Found::Downloaded(version)
+            if pending.is_some_and(|p| &p.TargetFullRelease.Version == version) {
+                Found::Downloaded(info)
             } else {
                 Found::New(info)
             }
@@ -256,7 +265,7 @@ pub struct Updater {
     /// 小さな更新（z だけが上がる）も知らせる
     small: bool,
     status: Status,
-    /// 確かめて見つけた新しい版（落とすのに使う。小さな更新で知らせていないときも持っておく）
+    /// 確かめて見つけた新しい版（落とすのと、変更点を見せるのに使う。小さな更新で知らせていないときも持っておく）
     info: Option<Box<UpdateInfo>>,
     job: Option<Job>,
     /// この起動で確かめ始めた
@@ -402,7 +411,10 @@ impl Updater {
                     }
                     match found {
                         Found::New(info) => self.info = Some(info),
-                        Found::Downloaded(v) => self.status = Status::Ready(v),
+                        Found::Downloaded(info) => {
+                            self.status = Status::Ready(info.TargetFullRelease.Version.clone());
+                            self.info = Some(info);
+                        }
                         Found::Latest | Found::Failed | Found::NotInstalled => {}
                     }
                     self.show_found();
@@ -448,6 +460,14 @@ impl Updater {
     /// 今のようす
     pub fn status(&self) -> &Status {
         &self.status
+    }
+
+    /// 見つけてある新しい版の変更点（新しい順。書いてなければ空）
+    pub fn notes(&self) -> Vec<Notes> {
+        self.info
+            .as_deref()
+            .map(whats_new::of_update)
+            .unwrap_or_default()
     }
 
     /// 見つけてある新しい版を落とし始める（落とせなかったあとなら、もう一度）。始めたら true
@@ -568,10 +588,15 @@ mod tests {
         assert!(u.job.is_none());
     }
 
-    fn found(version: &str) -> Found {
+    fn info(version: &str) -> Box<UpdateInfo> {
         let mut info = UpdateInfo::default();
         info.TargetFullRelease.Version = version.to_owned();
-        Found::New(Box::new(info))
+        info.TargetFullRelease.NotesMarkdown = whats_new::sample();
+        Box::new(info)
+    }
+
+    fn found(version: &str) -> Found {
+        Found::New(info(version))
     }
 
     /// 今の版から x.y.z のどれかを上げた版
@@ -615,10 +640,12 @@ mod tests {
         let mut u = updater(Status::Idle);
         u.job = Some(Job::Check(rx));
         assert_eq!(u.poll(), None);
-        tx.send(Found::Downloaded("0.6.0".to_owned())).unwrap();
+        tx.send(Found::Downloaded(info("0.6.0"))).unwrap();
         assert_eq!(u.poll(), None);
         assert_eq!(u.status(), &Status::Ready("0.6.0".to_owned()));
         assert!(u.job.is_none());
+        // 前に落としてあったものも、入れる前に変更点を読める
+        assert_eq!(u.notes().len(), 1);
     }
 
     #[test]

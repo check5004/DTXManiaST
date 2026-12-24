@@ -10,7 +10,7 @@ use egui::{Color32, Pos2, Stroke};
 use i18n::{t, tf};
 use records::RankEntry;
 
-use crate::gfx::{Canvas, Gfx};
+use crate::gfx::{Canvas, Gfx, Press};
 use crate::replay_view::grouped;
 use crate::result_view::Rank;
 use crate::settings_ui as ui;
@@ -449,6 +449,7 @@ impl Ranking {
     fn draw_row(&self, c: &Canvas, g: &mut Gfx, i: usize, y: f32) {
         let e = &self.entries[i];
         let (x0, w, h) = (X + 8.0, W - 16.0, ROW_H - 6.0);
+        g.clickable((x0, y, w, h), Press::Own);
         let latest = self.latest == Some(e.entry.session_id);
         let hovered = self.hover == Some(i);
         let chosen = self.focus && i == self.cursor;

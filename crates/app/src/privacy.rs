@@ -13,11 +13,6 @@ pub fn url() -> &'static str {
     if i18n::is_ja() { URL_JA } else { URL_EN }
 }
 
-/// 既定のブラウザで開く
-pub fn open() -> std::io::Result<crate::editor::Opened> {
-    crate::editor::open_url(url())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
