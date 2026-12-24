@@ -307,20 +307,23 @@ mod tests {
 
     #[test]
     fn the_guide_page_is_in_the_screen_language() {
+        // Windows では改行を CRLF にして取り出すので、行に分けて比べる
         let page = || {
             let file = url()
                 .strip_prefix("https://github.com/check5004/DTXManiaST/blob/main/")
                 .and_then(|p| p.strip_suffix("#get-started"))
                 .unwrap();
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            std::fs::read_to_string(root.join(file)).unwrap()
+            let text = std::fs::read_to_string(root.join(file)).unwrap();
+            text.lines().map(str::to_owned).collect::<Vec<_>>()
         };
         let en = i18n::scoped(Lang::En);
-        assert!(page().contains("\n## Get started\n"));
+        assert!(page().iter().any(|l| l == "## Get started"));
         drop(en);
         let _ja = i18n::scoped(Lang::Ja);
         // 日本語の見出しには、英語と同じ名前の印を置いてある
-        assert!(page().contains("<a id=\"get-started\"></a>\n\n## はじめかた\n"));
+        let heading = ["<a id=\"get-started\"></a>", "", "## はじめかた"];
+        assert!(page().windows(3).any(|w| w == heading));
     }
 
     #[test]
