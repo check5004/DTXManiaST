@@ -1868,7 +1868,8 @@ impl App {
         if std::mem::take(&mut self.config.welcome) {
             self.config.save();
         }
-        if from == GuideFrom::Start {
+        // 案内のあいだに曲をドロップしていれば、そのまま選曲でその曲を出すので、タイトルの説明は要らない
+        if from == GuideFrom::Start && self.jump_to.is_none() {
             let text = if self.songs.library.songs > 0 {
                 t(
                     "You're all set. Choose Start to pick a song",
@@ -3992,8 +3993,10 @@ impl App {
     }
 
     fn title_decide(&mut self) {
-        // 起動したときの知らせ（記録を移した・戻したなど）は、タイトルから先へ進んだら消す
+        // 起動したときの知らせ（記録を移した・戻したなど）と、案内を終えたときの「Start で曲を選べます」は、
+        // タイトルから先へ進んだら消す（選曲の難易度のパネルに重ならないように）
         self.message = None;
+        self.toast = None;
         match self.title.decide() {
             Some(TitleItem::GameStart) => {
                 // 上流と同じく、GAME START の音が無ければ決定の音
