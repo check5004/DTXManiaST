@@ -30,6 +30,7 @@ mod config;
 mod config_view;
 mod crash;
 mod credits;
+mod demo_song;
 mod dev_report;
 mod dev_view;
 mod discord;
@@ -959,6 +960,12 @@ fn first_note(received: &[(midi::RawMidi, Vec<MidiMessage>)]) -> Option<(usize, 
     })
 }
 
+/// 曲を探し直す（曲のフォルダと、出すことにしていれば最初から入っている曲）
+fn rescan_songs(songs: &mut SongList, config: &Config) {
+    let (dirs, demo) = config.song_sources();
+    songs.rescan(dirs, demo);
+}
+
 /// 設定の音量（全体と、ミキサーの系統ごと）を出力に渡す。鳴っている音にもすぐ効く
 fn apply_volumes(config: &Config) {
     audio::set_master_volume(config.master_volume());
@@ -1003,14 +1010,13 @@ impl App {
                 pending = Some(p);
             }
         }
+        config.settle_demo_song();
         let mut songs = SongList::new(
             config.level,
             SortKind::from_key(&config.select_sort).unwrap_or_default(),
             Some(PathBuf::from(&config.select_chart)).filter(|p| !p.as_os_str().is_empty()),
         );
-        if !config.song_dirs.is_empty() {
-            songs.rescan(config.song_dirs.clone());
-        }
+        rescan_songs(&mut songs, &config);
         let egui_ctx = egui::Context::default();
         let gfx = Gfx::new(&egui_ctx);
         // 画面の音を開く前に、出口の出し方を決めておく
@@ -1451,7 +1457,7 @@ impl App {
             self.reopen_midi();
         }
         if applied.songs {
-            self.songs.rescan(self.config.song_dirs.clone());
+            rescan_songs(&mut self.songs, &self.config);
         }
         self.import.backup = takeover::backup_time();
         let text = tf!(
@@ -1486,12 +1492,13 @@ impl App {
             );
             return;
         };
-        let songs_changed = before.song_dirs != self.config.song_dirs;
+        let songs_before = self.config.song_sources();
         // 窓の位置と大きさは今のまま（引き継ぎでは変えないので、戻すと窓の覚えだけが古くなる）
         let window = self.config.window;
         self.config = before;
         self.config.window = window;
         self.config.import_offered = true;
+        self.config.settle_demo_song();
         self.config.save();
         takeover::remove_backup();
         self.import.backup = None;
@@ -1502,8 +1509,8 @@ impl App {
         self.updater
             .set_small(self.config.settings.flag(settings::SMALL_UPDATES));
         self.reopen_midi();
-        if songs_changed {
-            self.songs.rescan(self.config.song_dirs.clone());
+        if self.config.song_sources() != songs_before {
+            rescan_songs(&mut self.songs, &self.config);
         }
         self.config_toast(
             t(
@@ -1786,7 +1793,8 @@ impl App {
         welcome::Info {
             devices,
             keys,
-            songs: self.songs.library.songs,
+            songs: self.songs.own_songs(),
+            demo: self.songs.library.songs > self.songs.own_songs(),
             scanning: self.songs.scanning().map(|p| p.songs),
             folders: self
                 .config
@@ -3451,7 +3459,7 @@ impl App {
         if self.config.add_song_dir(dir) {
             self.config.save();
         }
-        self.songs.rescan(self.config.song_dirs.clone());
+        rescan_songs(&mut self.songs, &self.config);
     }
 
     /// 設定で ON なら、いましていることを Discord に出す
@@ -4981,6 +4989,9 @@ impl App {
                     self.updater
                         .set_small(self.config.settings.flag(settings::SMALL_UPDATES));
                 }
+                if key == settings::DEMO_SONG {
+                    rescan_songs(&mut self.songs, &self.config);
+                }
                 self.config.save();
             }
             ItemId::Practice(d) => {
@@ -5140,7 +5151,7 @@ impl App {
                 if i < self.config.song_dirs.len() {
                     self.config.song_dirs.remove(i);
                     self.config.save();
-                    self.songs.rescan(self.config.song_dirs.clone());
+                    rescan_songs(&mut self.songs, &self.config);
                     self.config_toast(
                         t(
                             "Removed the song folder from the list",
@@ -5154,11 +5165,7 @@ impl App {
                 self.config.next_add_dest();
                 self.config.save();
             }
-            ItemId::Rescan => {
-                if !self.config.song_dirs.is_empty() {
-                    self.songs.rescan(self.config.song_dirs.clone());
-                }
-            }
+            ItemId::Rescan => rescan_songs(&mut self.songs, &self.config),
             ItemId::ReconnectMidi => self.reopen_midi(),
             ItemId::OpenEditor => match editor::open() {
                 Ok(editor::Opened::Opened) => {
@@ -7132,11 +7139,7 @@ impl App {
                     self.sfx.play(Se::Cancel);
                 }
             }
-            A::Rescan => {
-                if !self.config.song_dirs.is_empty() {
-                    self.songs.rescan(self.config.song_dirs.clone());
-                }
-            }
+            A::Rescan => rescan_songs(&mut self.songs, &self.config),
             A::Practice => {
                 if self.no_drums_here() {
                     return;
@@ -7319,7 +7322,7 @@ impl App {
             .iter()
             .any(|o| !matches!(o, song_adder::Outcome::Failed { .. }))
         {
-            self.songs.rescan(self.config.song_dirs.clone());
+            rescan_songs(&mut self.songs, &self.config);
             self.rescanning_for_add = true;
         }
     }
@@ -7614,6 +7617,9 @@ impl App {
             (Screen::Loading(_), _) => self.board_do(|l| l.board_press(press)),
             (Screen::Select, Press::Row(i)) if self.songs.none_found() => {
                 self.no_songs_input(no_songs::Input::Pick(i));
+            }
+            (Screen::Select, Press::Row(i)) if self.songs.wants_more() => {
+                self.no_songs_done((Some(Se::Decide), no_songs::MORE.get(i).copied()));
             }
             (Screen::Select, Press::Chip(_, level)) => self.pick_level(level),
             // 拾ったチョークを確かめる画面

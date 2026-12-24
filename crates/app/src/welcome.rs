@@ -11,6 +11,7 @@ use dtx::DrumLane;
 use egui::Color32;
 use i18n::{Lang, t, tf};
 
+use crate::demo_song;
 use crate::gfx::{Canvas, Gfx, Press};
 use crate::settings_ui::{self as ui, Pad, bold, plain};
 use crate::sfx::Se;
@@ -168,7 +169,10 @@ pub struct Info {
     pub devices: Vec<Device>,
     /// キーボードで叩くキー（レーンごと）
     pub keys: Vec<(DrumLane, String)>,
+    /// 自分で追加した曲の数
     pub songs: usize,
+    /// 最初から入っている曲が、一覧に出ている
+    pub demo: bool,
     /// 曲を探しているあいだの、見つけた数
     pub scanning: Option<usize>,
     /// 曲のフォルダ
@@ -584,12 +588,25 @@ impl WelcomeView {
                     t("No songs in this folder", "このフォルダには曲がありませんでした").to_owned(),
                     places(&info.folders),
                 ),
+                None if info.demo => plain(
+                    true,
+                    tf!(
+                        "“{}” is ready to play",
+                        "「{}」がすぐに遊べます",
+                        demo_song::TITLE
+                    ),
+                    t(
+                        "It comes with the game. To add more songs, just drop in the ZIP files you download.",
+                        "最初から入っている曲です。ダウンロードした曲の ZIP は、そのまま入れられます。",
+                    )
+                    .to_owned(),
+                ),
                 None => plain(
                     false,
                     t("No songs yet", "まだ曲がありません").to_owned(),
                     t(
-                        "The game doesn't come with songs. You can drop in the ZIP files you download as they are.",
-                        "ゲームに曲は付いていません。ダウンロードした曲の ZIP は、そのまま入れられます。",
+                        "You can drop in the ZIP files you download as they are.",
+                        "ダウンロードした曲の ZIP は、そのまま入れられます。",
                     )
                     .to_owned(),
                 ),
@@ -642,10 +659,17 @@ impl WelcomeView {
                     "If you already play another DTXMania, choose its song folder. Both games can use the same songs.",
                     "ほかの DTXMania で遊んでいるなら、その曲のフォルダを選んでください。両方で同じ曲を遊べます。",
                 ),
-                t(
-                    "No songs yet? Drills on the title screen works without any.",
-                    "曲が無くても、タイトルの Drills（基礎練習）はすぐに遊べます。",
-                ),
+                if info.demo {
+                    t(
+                        "You can add songs any time, so it's fine to skip this for now.",
+                        "曲はあとからいつでも追加できます。今は飛ばしてもかまいません。",
+                    )
+                } else {
+                    t(
+                        "No songs yet? Drills on the title screen works without any.",
+                        "曲が無くても、タイトルの Drills（基礎練習）はすぐに遊べます。",
+                    )
+                },
             ],
             Step::Timing => vec![
                 t(

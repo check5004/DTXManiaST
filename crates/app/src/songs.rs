@@ -10,6 +10,8 @@ use std::sync::mpsc::{Receiver, channel};
 use library::search::Index;
 use library::{ChartStats, HeadCache, LEVELS, Library, Node, Progress, Song, SortKind, Stats};
 
+use crate::demo_song;
+
 /// 選曲の一覧の 1 行
 #[derive(Debug, Clone, Copy)]
 pub enum Entry<'a> {
@@ -85,8 +87,10 @@ pub struct SongList {
     left_at: HashMap<(SortKind, Vec<String>), NodeKey>,
     /// 検索しているあいだの状態
     search: Option<Search>,
-    /// 曲を探したフォルダ
+    /// 曲を探したフォルダ（最初から入っている曲は入れない）
     dirs: Vec<PathBuf>,
+    /// `library` の曲のうち、自分で追加した曲の数（最初から入っている曲のほか）
+    own: usize,
     /// 今いる BOX までの道（各階層で開いた BOX の位置）
     path: Vec<usize>,
     pub cursor: usize,
@@ -154,14 +158,21 @@ impl SongList {
         }
     }
 
-    /// 探し直す（探している途中ならやめて、始めから）
-    pub fn rescan(&mut self, dirs: Vec<PathBuf>) {
+    /// 探し直す（探している途中ならやめて、始めから）。`demo` なら、最初から入っている曲も最後に並べる
+    pub fn rescan(&mut self, dirs: Vec<PathBuf>, demo: bool) {
         self.scanning = None;
         self.dirs.clone_from(&dirs);
         let (tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
         std::thread::spawn(move || {
+            let mut dirs = dirs;
+            if demo {
+                match demo_song::unpack() {
+                    Ok(dir) => dirs.push(dir),
+                    Err(e) => log::warn!("demo song: {e:#}"),
+                }
+            }
             let progress_tx = tx.clone();
             let file = crate::app_dirs::cache().map(|d| d.join(HEAD_CACHE));
             let tag = crate::version::CURRENT;
@@ -217,6 +228,21 @@ impl SongList {
         self.scanning.is_none() && self.library.songs == 0
     }
 
+    /// 自分で追加した曲の数（最初から入っている曲は数えない）
+    pub fn own_songs(&self) -> usize {
+        self.own
+    }
+
+    /// 最初から入っている曲しか無いので、曲の増やし方も出す（いつもの並びで、一覧の下が空いているときだけ）
+    pub fn wants_more(&self) -> bool {
+        self.scanning.is_none()
+            && self.library.songs > 0
+            && self.own == 0
+            && self.search.is_none()
+            && self.sort == SortKind::Default
+            && self.len() <= 2
+    }
+
     /// 探した結果を受け取る。探し終えて一覧が新しくなったら true
     pub fn poll(&mut self) -> bool {
         let Some(s) = &mut self.scanning else {
@@ -238,6 +264,8 @@ impl SongList {
         }
         let mark = self.bookmark();
         self.library = lib;
+        let songs = self.library.all_songs();
+        self.own = songs.iter().filter(|s| !demo_song::is_demo(&s.dir)).count();
         if let Some(s) = &mut self.search {
             s.index = Index::new(&self.library);
             s.run(&self.library);

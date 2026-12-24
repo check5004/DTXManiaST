@@ -76,7 +76,7 @@ With DTX Web Editor, a free chart editor in your browser by the same author.
 1. **Install.** Download [DTXManiaST-Setup.exe](https://github.com/check5004/DTXManiaST/releases/latest/download/DTXManiaST-Setup.exe) and run it. It installs for your Windows user only (no admin rights) and starts right away.
    The installer isn't code-signed yet, so Windows may say “Windows protected your PC”. Click **More info**, then **Run anyway**.
    The first time you start the game, a short guide takes you through the language, your e-drums, your songs and the timing, one screen at a time. You can skip any step, and open the guide again from **Config** → **General** → **Getting Started Guide**.
-2. **Add your songs.** Choose your song folder in the guide (or later in **Config** → **Songs**), or simply drop the folder onto the window. Any folder with DTX charts works. If you also play DTXManiaNX, you can add its `Songs` folder and play the same songs in both. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
+2. **Add your songs.** Choose your song folder in the guide (or later in **Config** → **Songs**), or simply drop the folder onto the window. Any folder with DTX charts works. No songs yet? “Neon Skyline”, a demo song with four difficulties, comes with the game, so you can play right away. If you also play DTXManiaNX, you can add its `Songs` folder and play the same songs in both. Later, drop a downloaded zip or a song folder onto the window to copy it into your song folder.
 3. **Plug in and play.** Connect your electronic drum kit by USB-MIDI and hit any pad when the guide asks. The game finds the kit and maps the pads for that model. No kit? Use the keyboard or a gamepad (beta).
 
 <details>
@@ -235,7 +235,7 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
   <img src="docs/readme/shots/select.gif" width="720" alt="Song select: the song list scrolls smoothly, each song with a lamp in the colour of the cleared difficulty, and the panel under the jacket shows the rank and achievement for each difficulty.">
 </p>
 
-- **Your songs.** Add your song folder in Config, or drop it onto the window. Drop a downloaded zip or song folder later and it's copied in and selected. `set.def`, `box.def`, WAV, OGG, MP3 and old XA sounds all work, and chart videos (#AVI) play on Windows.
+- **Your songs.** Add your song folder in Config, or drop it onto the window. Drop a downloaded zip or song folder later and it's copied in and selected. Once you have songs of your own, you can hide the included demo song under **Config** → **Songs**. `set.def`, `box.def`, WAV, OGG, MP3 and old XA sounds all work, and chart videos (#AVI) play on Windows.
 - **Song select** follows the DTXManiaNX v2.0 layout, drawn with artwork and sounds made for this app. Browse folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty.
 - **BPM and tempo changes.** The current BPM sits in the left column. Two measures before the tempo changes mid-song, the next BPM and a beat countdown appear there, and the bar line where it changes turns orange (faster) or blue (slower). Nothing is drawn over the notes, small wobbles aren't flagged, and in practice the BPM is the tempo you actually hear.
 - **Quick Settings** (<kbd>F2</kbd> or RD) has the settings you change most, the metronome, and **This Song's Records**: your practice time over the last four weeks and how far you've come on each song.
@@ -269,7 +269,7 @@ By default you're only told about bigger updates (like 0.15 → 0.16), and you a
 <details>
 <summary><b>Do I need DTXManiaNX or DTXMania installed?</b></summary>
 
-No. Everything the app needs, including the screens and sounds, comes in the installer. Just bring your songs. If you also play DTXManiaNX, the two can be installed side by side: DTXManiaST never changes DTXManiaNX's settings or scores.
+No. Everything the app needs, including the screens and sounds, comes in the installer, along with one demo song. Just bring your own songs. If you also play DTXManiaNX, the two can be installed side by side: DTXManiaST never changes DTXManiaNX's settings or scores.
 </details>
 
 <details>
@@ -370,6 +370,7 @@ The names and the order above follow the DTXManiaNX READMEs and the projects' ow
 - **The code** (the `main` branch) is new code written in Rust for this project. It contains no code from DTXMania or DTXManiaNX, but much of how it behaves, from reading DTX files to judgement and the screen layout, follows those projects, which we studied as a reference. We owe them a great deal. The code is under the [MIT License](LICENSE).
 - **The skin** (`assets/skin`, the images and sounds you see and hear) started as the DTXManiaNX v2.0 skin. So that we can license and ship everything in the app ourselves, every file has since been **replaced with artwork and sounds made for DTXManiaST**, in three steps (see below). It keeps the v2.0 file names and layout, and it is built into the app. Our artwork and sounds are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); please credit “DTXManiaST”. Details for every file: [assets/README.md](assets/README.md).
 - **The voices** (difficulty and sort names, and the voice over the jingles) are **VOICEVOX:春日部つむぎ** (Kasukabe Tsumugi), and they are the exception. They are under neither CC BY nor the MIT License; they follow the [VOICEVOX terms](https://voicevox.hiroshiba.jp/term/) and the [Kasukabe Tsumugi terms](https://tsumugi-official.studio.site/rule). They are only for use inside DTXManiaST, so please don't extract them for other works or redistribute them. The credit is also shown in the app under Config → General → Credits.
+- **The demo song** (`assets/demo`, “Neon Skyline”) is an original song made for [DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor), arranged for this app and built into it. The music, jacket and charts are under CC BY 4.0, like the skin. The drum sounds you play it with come from [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) by Karoryfer Samples (CC0 1.0). Details: [assets/README.md](assets/README.md).
 - **Releases up to 0.10.0** contained files from the DTXManiaNX v2.0 skin (the `Runtime/System` folder of [BocuD/DTXmaniaNX](https://github.com/BocuD/DTXmaniaNX) at tag `V2.0.0-20260121-5`): the step 1 images up to 0.8.0, the sounds up to 0.9.1 and the step 3 images up to 0.10.0. We took those releases down in December 2026. Older commits, and the source code archives of their tags, still contain the files. Bundling them in DTXManiaST was our own decision, and the responsibility for that is ours. Those files are under neither the MIT License nor CC BY. Their rights stay with their original creators; there is no record of who made each image. The DTXManiaNX repositories have no license file, and DTXMania's own license (`Runtime/Licenses/dtxmania.txt`, MIT-style) covers the DTXMania software, not these files.
 - **The app icon** is a remake of DTXManiaNX's `dtx.ico` (an icon handed down from DTXMania): redrawn with image generation on top of the original as an electronic drum kit, keeping its layout, with the “DTX” lettering changed to “ST”. Because it is based on that icon, it is not under the MIT License either.
 - **The `master` branch** keeps the upstream C# DTXManiaNX code for reference only. Our license doesn't apply to it.
@@ -405,7 +406,7 @@ GITADORA is a trademark of Konami Digital Entertainment Co., Ltd. The screen lay
 
 ### About the pictures
 
-The screenshots and clips come from the current development build, so details may differ slightly from the release you download. They show the current skin, which is all original artwork, with the English screens (the Japanese README shows the Japanese screens). The picture of DTX Web Editor comes from its own README. All songs shown are demo songs made for these pictures, not real songs: “Neon Skyline” is the original demo song of DTX Web Editor, and the other titles are made-up names given to copies of it. The play records shown are made up as well.
+The screenshots and clips come from the current development build, so details may differ slightly from the release you download. They show the current skin, which is all original artwork, with the English screens (the Japanese README shows the Japanese screens). The picture of DTX Web Editor comes from its own README. All songs shown are demo songs made for these pictures, not real songs: “Neon Skyline” is the original demo song of DTX Web Editor (it also comes with this app), and the other titles are made-up names given to copies of it. The play records shown are made up as well.
 
 ## For developers
 
@@ -434,6 +435,7 @@ Set `DTXMANIAST_AUTOPLAY=1` to have every note hit automatically while you check
 | `crates/app` | The app: winit + wgpu + egui, cpal, midir. Draws the skin at the same coordinates as DTXManiaNX v2.0 |
 | `assets/skin` | The bundled skin, all our own artwork and sounds (see [Credits and rights](#credits-and-rights)) |
 | `tools/skin` | Prompts and build scripts for the new skin artwork and sounds |
+| `assets/demo` | The demo song that comes with the app, “Neon Skyline” (built by `tools/demo/build.py`) |
 | `testdata/charts` | Test charts with hand-checked expected results |
 
 - How judging works: hits are judged by MIDI arrival time and audio playback position, never by frame.
@@ -445,4 +447,4 @@ Pull requests go to `main` of this repository (check5004/DTXManiaST), not to the
 
 ## License
 
-The code on the `main` branch is under the [MIT License](LICENSE). The skin in `assets/skin` (our artwork and sounds are CC BY 4.0 except the voices, which follow the VOICEVOX and Kasukabe Tsumugi terms), the app icon in `assets/icon` and the upstream code on the `master` branch are not covered by it (see [Credits and rights](#credits-and-rights)).
+The code on the `main` branch is under the [MIT License](LICENSE). The skin in `assets/skin` (our artwork and sounds are CC BY 4.0 except the voices, which follow the VOICEVOX and Kasukabe Tsumugi terms), the demo song in `assets/demo` (CC BY 4.0), the app icon in `assets/icon` and the upstream code on the `master` branch are not covered by it (see [Credits and rights](#credits-and-rights)).

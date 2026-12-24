@@ -939,7 +939,11 @@ fn drill_row_at(d: Drill, c: &Config, at: i64) -> Row {
 fn table_row(d: &'static settings::Def, v: &settings::Values) -> Row {
     let id = ItemId::Table(d.key);
     let at = v.raw(d.key);
-    let def = settings::default_raw(d.key);
+    let def = match d.key {
+        // 最初の値は、入れたときに曲があったかで変わる（変えていないのに「変更あり」と出さない）
+        settings::DEMO_SONG => None,
+        key => settings::default_raw(key),
+    };
     let ctl = match d.kind {
         Kind::Toggle { .. } | Kind::All { .. } => Ctl::Toggle {
             on: at.map(|a| a != 0),
@@ -2331,7 +2335,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             s.table(Group::Input, v);
         }
         Page::Cat(Cat::Songs) => {
-            let dirs = s.at(t("Song Folders", "曲のフォルダ"));
+            let dirs = s.at(settings::SONG_FOLDERS.get());
             for (i, d) in c.song_dirs.iter().enumerate() {
                 let name = folder_name(d);
                 dirs.push(action(
@@ -2451,8 +2455,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 t("Credits", "クレジット"),
                 crate::credits::VOICE.to_owned(),
                 tf!(
-                    "An unofficial fan project. Thanks to the makers of DTXMania (FROM), DTXManiaNX (limyz, fisyher) and DTXManiaNX v2.0 (BocuD).\nVoice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds: DTXManiaST (CC BY 4.0)\nSelect to open the credits and rights in your browser.",
-                    "非公式のファンメイド作品です。DTXMania（FROM）、DTXManiaNX（limyz・fisyher）、DTXManiaNX v2.0（BocuD）を作ってきた皆さんに感謝します。\n声: {}\n曲: Google の Lyria 3 で作成\nスキンの絵と音: DTXManiaST（CC BY 4.0）\n決定で、詳しい一覧をブラウザで開きます。",
+                    "An unofficial fan project. Thanks to the makers of DTXMania (FROM), DTXManiaNX (limyz, fisyher) and DTXManiaNX v2.0 (BocuD).\nVoice: {}\nMusic: made with Google Lyria 3\nSkin art and sounds, demo song: DTXManiaST (CC BY 4.0)\nDemo song drums: Big Rusty Drums by Karoryfer Samples (CC0)\nSelect to open the credits and rights in your browser.",
+                    "非公式のファンメイド作品です。DTXMania（FROM）、DTXManiaNX（limyz・fisyher）、DTXManiaNX v2.0（BocuD）を作ってきた皆さんに感謝します。\n声: {}\n曲: Google の Lyria 3 で作成\nスキンの絵と音、デモ曲: DTXManiaST（CC BY 4.0）\nデモ曲のドラムの音: Karoryfer Samples の Big Rusty Drums（CC0）\n決定で、詳しい一覧をブラウザで開きます。",
                     crate::credits::VOICE
                 ),
                 None,

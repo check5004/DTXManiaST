@@ -1,5 +1,6 @@
 //! 選曲に曲が 1 つも無いときの案内。曲の入れ方と、曲が無くてもできること、戻り方を選べるようにする
-//! （空の一覧だけでは、初めての人がそこで行き止まりになる）。
+//! （空の一覧だけでは、初めての人がそこで行き止まりになる）。最初から入っている曲しか無いときは、
+//! 一覧の下に曲の増やし方だけを出す（[`draw_more`]）。
 
 use egui::Color32;
 use i18n::{t, tf};
@@ -58,6 +59,54 @@ impl Choice {
             Choice::Drills => t("No songs needed", "曲が無くても遊べます"),
             Choice::Title => "",
         }
+    }
+}
+
+/// [`draw_more`] のボタン（押すと [`Press::Row`] の番号で届く）
+pub const MORE: [Choice; 2] = [Choice::Folder, Choice::Import];
+
+/// 曲の増やし方の板。並ぶ曲が 2 つまでなら、一覧の下の空いた所に収まる
+const MORE_Y: f32 = 510.0;
+const MORE_H: f32 = 160.0;
+
+/// 最初から入っている曲しか無いときに、一覧の下に出す曲の増やし方
+pub fn draw_more(c: &Canvas, g: &mut Gfx) {
+    ui::panel(c, X, MORE_Y, W, MORE_H);
+    let left = X + 24.0;
+    let inner = W - 48.0;
+    ui::text(
+        c,
+        g,
+        t("Add Your Own Songs", "曲を追加するには"),
+        left,
+        MORE_Y + 14.0,
+        &ui::bold(20.0, ui::TEXT),
+        inner,
+    );
+    ui::paragraph(
+        c,
+        g,
+        t(
+            "Drop song folders or the ZIP files you download onto this screen.\nYou can also add folders under Settings > Songs.",
+            "曲のフォルダや、ダウンロードした曲の ZIP を、この画面にドラッグ＆ドロップします。\n設定 ＞ 曲 で、フォルダを追加することもできます。",
+        ),
+        left,
+        MORE_Y + 46.0,
+        inner,
+        23.0,
+        MORE_Y + 98.0,
+        &ui::plain(15.0, ui::DIM),
+    );
+    let (gap, h) = (14.0, 42.0);
+    let w = (inner - gap) / 2.0;
+    let y = MORE_Y + MORE_H - h - 14.0;
+    for (i, choice) in MORE.into_iter().enumerate() {
+        let x = left + i as f32 * (w + gap);
+        g.clickable((x, y, w, h), Press::Row(i));
+        ui::round_fill(c, x, y, w, h, 6.0, Color32::from_white_alpha(20));
+        ui::round_frame(c, x, y, w, h, 6.0, 1.0, Color32::from_white_alpha(80));
+        let name = ui::bold(15.0, ui::TEXT);
+        ui::text_center(c, g, choice.name(), x + w / 2.0, y + 11.0, &name, w - 20.0);
     }
 }
 

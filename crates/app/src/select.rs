@@ -691,6 +691,9 @@ impl SelectView {
             g.clickable((left, y, 1280.0 - left, h), Press::Own);
             self.draw_row(c, g, &row, x, y, k == 0);
         }
+        if songs.wants_more() {
+            no_songs::draw_more(c, g);
+        }
     }
 
     /// 帯 1 本（v2 `SongSelectionElement`。(x, y) は要素の左上）

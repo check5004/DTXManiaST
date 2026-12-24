@@ -82,6 +82,26 @@ DTXManiaST の画面の画像と効果音です。リリースのビルドでは
 - ファイル名と置き場所は DTXManiaNX v2.0 のスキンと同じです（`Graphics/5_background.jpg` など）。名前の大文字・小文字は問いません。
 - ファイルを足したり置き換えたりしたら、リリースのビルドで exe に入ります。開発中のビルド（`cargo run`）はこのフォルダを直接読みます。
 
+# 最初から入っている曲（`assets/demo`）
+
+曲を持っていない人が、入れてすぐに 1 曲叩けるように付けている曲「Neon Skyline」です（難易度 4 つ、1 分）。スキンと同じくアプリに埋め込み、出すときに記録のフォルダの `demo` へ書き出して、曲のフォルダの 1 つとして読みます（`crates/app/src/demo_song.rs`）。
+
+## 出どころ
+
+- 曲・ジャケット・譜面は、[DTX Web Editor](https://github.com/check5004/dtx-mania-web-editor) のために作ったオリジナルのデモ曲です（エディタの `public/demo/neon-skyline.zip`）。曲はプログラムで合成したもので、既存の曲を元にしていません。
+- `tools/demo/build.py` で、このアプリに合わせて組み立てています。叩いた音と二重に鳴らないよう曲の音（`bgm.ogg`）からドラムを抜き、頭にスティックのカウントを 4 つ入れ、ドラムの音を下の CC0 のキットに替えました。
+- ドラムの音（`bd.ogg`・`sd.ogg` などの 11 個）と、カウントのスティックの音は、Karoryfer Samples の [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums)（CC0 1.0）から作ったものです（エディタの標準キット「ビンテージ」）。
+- 選曲で流れる `preview.ogg` は、エディタの完成した曲から切り出したもので、ドラムに S. Christian Collins さんの [GeneralUser GS](https://www.schristiancollins.com/generaluser.php) を使っています（作った曲は自由に使える規約です）。
+
+## 権利とライセンス
+
+- 曲・ジャケット・譜面は [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja) です。使うときは「DTXManiaST」と表記してください。
+- ドラムの音は CC0 1.0（パブリックドメイン）で、表記は要りません。
+
+## 直すとき
+
+- `tools/demo/build.py` を直して組み立て直します。中身が変わったら `crates/app/src/demo_song.rs` の `VERSION` を上げます（前に書き出したファイルが新しくなります）。
+
 # アプリのアイコン（`assets/icon`）
 
 exe・窓・タスクバー・ショートカット・インストーラー（Setup.exe）のアイコンです。
