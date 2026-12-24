@@ -313,7 +313,7 @@ ASIO にはまだ対応していません。
 
 macOS 版と Linux 版は自動テストで確かめているだけで、実機で遊んでの確認はまだです。試した方は、結果を [Issue](https://github.com/check5004/DTXManiaST/issues) で教えていただけると助かります。
 
-[リリースページ](https://github.com/check5004/DTXManiaST/releases/latest)から OS に合った `.tar.gz`（macOS は Apple シリコン、Linux は x86_64 向け）をダウンロードして展開します。macOS ではアプリに署名していないため、初回起動の前に、展開したフォルダで `xattr -d com.apple.quarantine dtxmaniast` を実行してください。Linux では ALSA（`libasound2`）が必要です。自動アップデートは Windows 版だけの機能です。
+[リリースページ](https://github.com/check5004/DTXManiaST/releases/latest)から OS に合った `.tar.gz`（macOS は Apple シリコン、Linux は x86_64 向け）をダウンロードして展開します。macOS ではアプリに署名していないため、初回起動の前に、展開したフォルダで `xattr -d com.apple.quarantine dtxmaniast` を実行してください。Linux では ALSA（`libasound2`）と `libudev1` が必要です。自動アップデートは Windows 版だけの機能です。
 </details>
 
 <details>

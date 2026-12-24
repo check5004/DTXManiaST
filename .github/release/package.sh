@@ -97,7 +97,7 @@ ls -l dist/
     echo "- macOS（Apple シリコン）: [DTXManiaST-$tag-macos-arm64.tar.gz]($download/DTXManiaST-$tag-macos-arm64.tar.gz)"
   fi
   if [ -f "dist/DTXManiaST-$tag-linux-x64.tar.gz" ]; then
-    echo "- Linux（x86_64）: [DTXManiaST-$tag-linux-x64.tar.gz]($download/DTXManiaST-$tag-linux-x64.tar.gz)（ALSA の \`libasound2\` が要ります）"
+    echo "- Linux（x86_64）: [DTXManiaST-$tag-linux-x64.tar.gz]($download/DTXManiaST-$tag-linux-x64.tar.gz)（\`libasound2\` と \`libudev1\` が要ります）"
   fi
   echo
   echo "下の一覧のほかのファイルは、ダウンロードしなくてかまいません（\`.nupkg\` と \`releases.win.json\` はアプリがアップデートに使うファイル、\`THIRD-PARTY-LICENSES.html\` は使っているライブラリのライセンスの表記、\`SHA256SUMS.txt\` はダウンロードしたファイルの確認用、Source code は GitHub が自動で付けるソースです）。"
