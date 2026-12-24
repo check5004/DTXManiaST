@@ -57,6 +57,23 @@ mod tests {
     }
 
     #[test]
+    fn pictures_with_japanese_text_have_an_english_one() {
+        for ja in ["Graphics/9_background", "Graphics/5_preimage random"] {
+            let size = |name: String| {
+                let bytes = read(&name).unwrap_or_else(|| panic!("{name} がない"));
+                let im = image::load_from_memory(&bytes).unwrap();
+                (im.width(), im.height())
+            };
+            let ext = if has(&format!("{ja}.jpg")) {
+                "jpg"
+            } else {
+                "png"
+            };
+            assert_eq!(size(format!("{ja}.{ext}")), size(format!("{ja}.en.{ext}")));
+        }
+    }
+
+    #[test]
     fn has_every_sound_the_app_plays() {
         for se in crate::sfx::Se::ALL {
             assert!(has(se.file()), "{} がない", se.file());

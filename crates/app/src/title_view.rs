@@ -594,7 +594,8 @@ fn draw_plain_menu(c: &Canvas, g: &mut Gfx, cursor: usize) {
     }
 }
 
-/// 終わるときの画面（上流 `CStageEnd`：9_background.jpg を出し、終わりの音が鳴り終わるまで待つ）
+/// 終わるときの画面（上流 `CStageEnd`：9_background.jpg を出し、終わりの音が鳴り終わるまで待つ）。
+/// 絵に日本語の文が入っているので、英語の画面では英語の絵を出す
 pub struct Ending {
     /// 初めて描いた時刻（画像を読むのに時間がかかっても、出してから待つ）
     shown: Option<Instant>,
@@ -615,7 +616,10 @@ impl Ending {
     }
 
     pub fn draw(&mut self, c: &Canvas, g: &mut Gfx) {
-        match g.skin.tex("Graphics/9_background.jpg") {
+        match g.skin.tex(t(
+            "Graphics/9_background.en.jpg",
+            "Graphics/9_background.jpg",
+        )) {
             Some(t) => c.draw(&t, 0.0, 0.0),
             None => c.cover(Color32::BLACK),
         }

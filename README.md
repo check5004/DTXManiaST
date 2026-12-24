@@ -384,9 +384,9 @@ The names and the order above follow the DTXManiaNX READMEs and the projects' ow
 
 | Step | What | Now |
 | --- | --- | --- |
-| 1 | Images that contained KONAMI's GITADORA artwork or logos (backgrounds, title logo, shutter, STAGE FAILED, ranks and more) | **Replaced** with artwork made for DTXManiaST (23 files). Unused ones were deleted. |
+| 1 | Images that contained KONAMI's GITADORA artwork or logos (backgrounds, title logo, shutter, STAGE FAILED, ranks and more) | **Replaced** with artwork made for DTXManiaST (25 files). Unused ones were deleted. |
 | 2 | Sound effects and voices | **Replaced** with sounds made for DTXManiaST (25 files). Unused ones were deleted. |
-| 3 | All other images (lanes, notes, pads, judgement text, numbers, gauge, song bars, sort icons and more) | **Replaced** with artwork made for DTXManiaST (116 files). Unused ones were deleted. |
+| 3 | All other images (lanes, notes, pads, judgement text, numbers, gauge, song bars, sort icons and more) | **Replaced** with artwork made for DTXManiaST (118 files). Unused ones were deleted. |
 
 - Images, step 1: made with an image-generation AI (OpenAI GPT Image 2.6 Sunburst, through OpenRouter), then cropped, resized and lettered (with IPA Gothic and Inter). The prompts are in `tools/skin/prompts.json`; they don't name any existing game or product.
 - Images, step 3: mostly drawn by `tools/skin/build_stage3.py` from shapes and fonts (Rubik Spray Paint and Inter, both SIL Open Font License). The result lettering, the sort icons and the practice medal come from two more images made with the same AI.

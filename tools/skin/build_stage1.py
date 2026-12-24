@@ -1,4 +1,4 @@
-"""生成した絵から、第 1 段階のスキンのファイル（assets/skin/Graphics の 23 個）を組む。
+"""生成した絵から、第 1 段階のスキンのファイル（assets/skin/Graphics の 25 個）を組む。
 生成の費用はかからない（切り抜き・縮小・文字入れだけ）。
 使い方: python3 tools/skin/build_stage1.py <生成した絵の dir> <生成した絵の dir> assets/skin/Graphics
 生成した絵の名前は prompts.json の name に .png を付けたもの（bg_a.png、ranks.png など）。
@@ -155,9 +155,12 @@ W = fit(back_w, 360, 200); sq.alpha_composite(W, (200 - W.width // 2, 200 - W.he
 save(sq.convert('RGB'), '5_preimage backbox.png')
 sq = square((850, 0, 1280, 430), 0.7)
 W = fit(random_w, 360, 170); sq.alpha_composite(W, (200 - W.width // 2, 150 - W.height // 2))
-d = ImageDraw.Draw(sq)
-outlined(d, (200, 290), 'カテゴリー内', font(JP, 46), (255, 255, 255), sw=4, anchor='mm')
-save(sq.convert('RGB'), '5_preimage random.png')
+# 日本語の文字を描く絵は、英語の画面で出す絵（名前の終わりが .en）も作る。どちらを出すかはアプリが言語で選ぶ
+for name, text, f in [('5_preimage random.png', 'カテゴリー内', font(JP, 46)),
+                      ('5_preimage random.en.png', 'From This List', en_font(42))]:
+    im = sq.copy()
+    outlined(ImageDraw.Draw(im), (200, 290), text, f, (255, 255, 255), sw=4, anchor='mm')
+    save(im.convert('RGB'), name)
 
 # 読み込み（注意書きは自前の文）
 ld = dim.convert('RGBA')
@@ -171,9 +174,11 @@ d.text((640, 640), 'Before you play, make sure no one and nothing is within reac
 save(ld.convert('RGB'), '6_background.jpg')
 
 # 終了
-en = dim.convert('RGBA')
-T = fit(thanks, 780, 190); en.alpha_composite(T, (1250 - T.width, 18))
-d = ImageDraw.Draw(en)
-outlined(d, (1240, 18 + T.height + 26), 'ゲームが終了しました', font(JP, 30), (255, 226, 40), sw=3, anchor='rm')
-save(en.convert('RGB'), '9_background.jpg')
+end = dim.convert('RGBA')
+T = fit(thanks, 780, 190); end.alpha_composite(T, (1250 - T.width, 18))
+for name, text, f in [('9_background.jpg', 'ゲームが終了しました', font(JP, 30)),
+                      ('9_background.en.jpg', 'See you next time!', en_font(30))]:
+    im = end.copy()
+    outlined(ImageDraw.Draw(im), (1240, 18 + T.height + 26), text, f, (255, 226, 40), sw=3, anchor='rm')
+    save(im.convert('RGB'), name)
 print('ok', len(os.listdir(OUT)))

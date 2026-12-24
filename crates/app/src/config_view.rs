@@ -4683,9 +4683,6 @@ impl ConfigView {
         }
         // 背景の絵を沈めて、文字を読みやすく
         c.cover(Color32::from_rgba_premultiplied(5, 3, 12, 148));
-        if let Some(t) = g.skin.tex("Graphics/4_header panel.png") {
-            c.draw(&t, 0.0, 0.0);
-        }
         self.draw_title(c, g, info);
         self.draw_rail(c, g);
         let cursor = self.focus_list.then(|| self.level().cursor);

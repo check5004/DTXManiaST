@@ -451,7 +451,11 @@ impl SelectView {
                 )
                 .into(),
                 bar: Bar::Song,
-                preimage: Preimage::Skin("Graphics/5_preimage random.png"),
+                // 絵に日本語の文が入っているので、英語の画面では英語の絵を出す
+                preimage: Preimage::Skin(t(
+                    "Graphics/5_preimage random.en.png",
+                    "Graphics/5_preimage random.png",
+                )),
                 lamp: None,
                 skill: None,
                 fresh: false,
