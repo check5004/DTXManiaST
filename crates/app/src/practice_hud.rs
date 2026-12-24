@@ -1097,11 +1097,15 @@ fn draw_stairs(
     let n = steps.len().max(1) as f32;
     let gap = 6.0;
     let sw = (w - gap * (n - 1.0)) / n;
-    let rise = (h - 30.0) / n;
+    // いちばん低い段にも、中の数字が入る高さを残す
+    let full = h - 30.0;
+    let low = (full / n).max(18.0);
+    let rise = (full - low) / (n - 1.0).max(1.0);
+    let top_of = |i: usize| y + h - low - i as f32 * rise;
     let px = (sw * 0.2).clamp(11.0, 15.0);
     for (i, &s) in steps.iter().enumerate() {
         let bx = x + i as f32 * (sw + gap);
-        let top = y + h - (i as f32 + 1.0) * rise;
+        let top = top_of(i);
         let cell = (bx, top, sw, y + h - top);
         let ink = if Some(s) == current {
             round_fill(
@@ -1149,7 +1153,8 @@ fn draw_stairs(
             &label,
             &style,
             bx + sw / 2.0,
-            top + 14.0,
+            // 低い段は数字を段の真ん中に
+            top + 14.0_f32.min((y + h - top) / 2.0 + 1.0),
             Align::Center,
             sw - 4.0,
         );
@@ -1170,7 +1175,7 @@ fn draw_stairs(
     let goal = p.plan().goal();
     if let Some(i) = steps.iter().position(|&s| s == goal) {
         let bx = x + i as f32 * (sw + gap);
-        let top = y + h - (i as f32 + 1.0) * rise;
+        let top = top_of(i);
         let fx = bx + sw - 12.0;
         let pnt = c.painter();
         pnt.line_segment(
