@@ -311,7 +311,7 @@ Yes. The game starts in English. Change it under Config → General → Language
 
 These builds have only been checked by automated tests so far; nobody has played them on a real Mac or Linux PC yet. If you try one, please tell us how it went in an [issue](https://github.com/check5004/DTXManiaST/issues).
 
-Download the `.tar.gz` for your system (macOS on Apple silicon, or Linux on x86_64) from the [releases page](https://github.com/check5004/DTXManiaST/releases/latest) and extract it. On macOS, run `xattr -d com.apple.quarantine dtxmaniast` in the extracted folder before the first start, because the app isn't signed. Linux needs ALSA (`libasound2`). Automatic updates are Windows only.
+Download the `.tar.gz` for your system (macOS on Apple silicon, or Linux on x86_64) from the [releases page](https://github.com/check5004/DTXManiaST/releases/latest) and extract it. On macOS, run `xattr -d com.apple.quarantine dtxmaniast` in the extracted folder before the first start, because the app isn't signed. Linux needs ALSA (`libasound2`) and `libudev1`. Automatic updates are Windows only.
 </details>
 
 <details>
