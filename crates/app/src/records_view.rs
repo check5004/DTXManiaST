@@ -254,7 +254,6 @@ impl RecordsView {
         ui::legend(c, g, &self.hints());
     }
 
-    /// 上の板: 練習した時間
     /// 右上の期間（◀▶ でも変えられる。端では三角を暗く）
     fn draw_period(&self, c: &Canvas, g: &mut Gfx) {
         let style = Style::edged(16.0, ui::DIM, Color32::BLACK, 1.0);
@@ -277,6 +276,7 @@ impl RecordsView {
         }
     }
 
+    /// 上の板: 練習した時間
     fn draw_time(&self, c: &Canvas, g: &mut Gfx) {
         let (x, y, w, h) = TOP;
         panel(c, TOP);
