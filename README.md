@@ -238,22 +238,22 @@ In DTXManiaST, Config → Songs → **Open Chart Editor** opens it. After saving
 </p>
 
 - **Your songs.** Add your song folder in Config, or drop it onto the window. Drop a downloaded zip or song folder later and it's copied in and selected. Once you have songs of your own, you can hide the included demo song under **Config** → **Songs**. `set.def`, `box.def`, WAV, OGG, MP3 and old XA sounds all work, and chart videos (#AVI) play on Windows.
-- **Song select** follows the DTXManiaNX v2.0 layout, drawn with artwork and sounds made for this app. Browse folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty.
+- **Song select** follows the DTXManiaNX v2.0 layout, drawn with artwork and sounds made for this app. Browse folders and BOXes, sort by title, artist, level or skill, and see your lamp, rank and best achievement for every difficulty. Press <kbd>F3</kbd> to search, or <kbd>F</kbd> to add a song to Favorites (Quick Settings does it from the pads).
 - **BPM and tempo changes.** The current BPM sits in the left column. Two measures before the tempo changes mid-song, the next BPM and a beat countdown appear there, and the bar line where it changes turns orange (faster) or blue (slower). Nothing is drawn over the notes, small wobbles aren't flagged, and in practice the BPM is the tempo you actually hear.
 - **Quick Settings** (<kbd>F2</kbd> or RD) has the settings you change most, the metronome, and **This Song's Records**: your practice time over the last four weeks and how far you've come on each song.
-- **Results** show your rank, judgements and timing, with a suggested offset. Page 2 shows your weak bars and phrases, one press away from practice.
+- **Results** show your rank, judgements and timing, with a suggested offset, and how you did against your best and your last play. Page 2 breaks the play down by measure and by pad, and you can practice a weak spot right from there.
 - **Replays.** The top-left of song select shows your five best scores for the chart, and plays marked ▶ can be watched again (click one, or press <kbd>V</kbd>). On the result screen, hit HH twice and confirm with CY (or press <kbd>V</kbd>) to watch the play you just finished. Pause a replay to see your timing on the notes and practice those bars from there.
 - **Discord.** Turn on Show Song on Discord (Config > General) and your Discord profile shows the song, difficulty and time left while you play. It's off by default, and scores are never shared.
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/shots/result.jpg" alt="Result screen: rank A and STAGE CLEARED, the judgement counts, achievement and skill, a timing panel showing the current offset, how early or late this play was and a suggested offset, above a histogram of early and late hits, and a Weak Measures panel.">
-<br><sub>The result screen, with your timing and a suggested offset.</sub>
+<img src="docs/readme/shots/result.jpg" alt="Result screen: rank S and STAGE CLEARED, the judgement counts, achievement and skill, the difference from the best and the last play with a small graph, a timing panel showing the current offset, how early or late this play was and a suggested offset, above a histogram of early and late hits, and a Weak Measures panel.">
+<br><sub>The result screen, with your progress, your timing and a suggested offset.</sub>
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/shots/result-analysis.jpg" alt="Second page of the result: a bar of all measures coloured from green to red by how often they were missed, and the weakest phrases with a Practice button each.">
-<br><sub>Page 2: your weak bars and phrases, one press away from practice.</sub>
+<img src="docs/readme/shots/result-analysis.jpg" alt="Second page of the result: a chart of all measures with taller, redder bars where more notes were missed, the spots to practice, the judgements, misses and average timing of each pad, and a table of timing habits on and off the beat.">
+<br><sub>Page 2: your weak spots, pad by pad and measure by measure.</sub>
 </td>
 </tr>
 </table>
