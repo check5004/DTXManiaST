@@ -69,6 +69,8 @@ USB-MIDI でつなげば、すぐに叩けます。
 </tr>
 </table>
 
+<a id="get-started"></a>
+
 ## はじめかた
 
 <p align="center"><img src="docs/readme/steps.ja.svg" width="960" alt="1. インストール：Setup.exe を実行するだけで、管理者権限は不要。2. 曲を追加：DTX の曲フォルダを選ぶか、ウィンドウにドロップ。3. つないで遊ぶ：電子ドラムを USB-MIDI でつなげば自動で認識"></p>
@@ -97,6 +99,8 @@ USB-MIDI でつなげば、すぐに叩けます。
 マウスでも、どの画面も操作できます。行やボタンはクリックで選び、値は ◀ ▶ で変え、ホイールで上下に動かします。開いた一覧や簡易設定は、外をクリックすると閉じます。
 
 キーボードで叩く場合は、<kbd>A</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>F</kbd> <kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> が順に LC・HH・LP・SD・HT・BD・LT・FT・CY・RD、<kbd>Q</kbd> がハイハットオープンです。演奏中は <kbd>↑</kbd> <kbd>↓</kbd> で譜面スピード、<kbd>R</kbd> でリトライ、<kbd>←</kbd> <kbd>→</kbd> で巻き戻し・早送りができます。<kbd>F11</kbd> または <kbd>Alt</kbd>+<kbd>Enter</kbd> で全画面の切り替え、<kbd>F9</kbd> でフレームレートと遅延の表示、<kbd>F12</kbd> でスクリーンショットを保存します。<kbd>Esc</kbd> を連打しても 1 画面ずつしか戻らず、アプリは終了しません。
+
+どの画面で何が使えるかの一覧は、**Config** →「全般」→「キーとパッドの一覧」で見られます。
 </details>
 
 ## 電子ドラムで遊ぶ

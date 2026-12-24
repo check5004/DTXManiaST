@@ -45,6 +45,7 @@ mod frames;
 mod game;
 mod gamepad;
 mod gfx;
+mod help;
 mod highlight;
 mod history;
 mod input_gate;
@@ -631,7 +632,7 @@ struct App {
     song_mixed: bool,
     /// ドラムの音のバランスの画面（簡易設定か設定の画面の上に重ねる）
     mixer: Option<Box<mixer_view::MixerView>>,
-    /// 読むための板（アップデートの変更点。タイトルか設定の画面の上に重ねる）
+    /// 読むための板（アップデートの変更点と、キーとパッドの一覧。タイトルか設定の画面の上に重ねる）
     reader: Option<Box<Reader>>,
     /// 最後に LC を叩いた時刻（間違えて始めた曲から 2 回で戻る）
     last_lc_us: Option<i64>,
@@ -5216,6 +5217,24 @@ impl App {
         // 演奏中に変えた値は使わない（曲を読み込むときに決める）ので、ほかに残すものは無い
     }
 
+    /// ブラウザでページを開く。開いたら `opened` を知らせ、開けなければページの場所を知らせる
+    fn open_page(&mut self, url: &str, opened: &str) {
+        match editor::open_url(url) {
+            Ok(editor::Opened::Opened) => {
+                log::info!("opened {url}");
+                self.config_toast(opened.to_owned());
+            }
+            Ok(editor::Opened::Recently) => {}
+            Err(e) => {
+                log::warn!("could not open {url}: {e}");
+                self.config_toast(tf!(
+                    "Couldn't open a browser. Please open {url} yourself.",
+                    "ブラウザを開けませんでした。{url} を開いてください"
+                ));
+            }
+        }
+    }
+
     fn config_run(&mut self, id: ItemId) {
         match id {
             ItemId::DrumMix => self.open_mixer(),
@@ -5250,69 +5269,39 @@ impl App {
             }
             ItemId::Rescan => rescan_songs(&mut self.songs, &self.config),
             ItemId::ReconnectMidi => self.reopen_midi(),
-            ItemId::OpenEditor => match editor::open() {
-                Ok(editor::Opened::Opened) => {
-                    log::info!("opened the chart editor: {}", editor::URL);
-                    self.config_toast(
-                        t(
-                            "Opened the chart editor in your browser",
-                            "ブラウザで譜面エディタを開きました",
-                        )
-                        .to_owned(),
-                    );
-                }
-                Ok(editor::Opened::Recently) => {}
-                Err(e) => {
-                    log::warn!("could not open the chart editor: {e}");
-                    self.config_toast(tf!(
-                        "Couldn't open a browser. Please open {} yourself.",
-                        "ブラウザを開けませんでした。{} を開いてください",
-                        editor::URL
-                    ));
-                }
-            },
-            ItemId::OpenCredits => match credits::open() {
-                Ok(editor::Opened::Opened) => {
-                    log::info!("opened the credits: {}", credits::url());
-                    self.config_toast(
-                        t(
-                            "Opened the credits in your browser",
-                            "ブラウザでクレジットを開きました",
-                        )
-                        .to_owned(),
-                    );
-                }
-                Ok(editor::Opened::Recently) => {}
-                Err(e) => {
-                    log::warn!("could not open the credits: {e}");
-                    self.config_toast(tf!(
-                        "Couldn't open a browser. Please open {} yourself.",
-                        "ブラウザを開けませんでした。{} を開いてください",
-                        credits::url()
-                    ));
-                }
-            },
-            ItemId::OpenPrivacy => match privacy::open() {
-                Ok(editor::Opened::Opened) => {
-                    log::info!("opened the privacy policy: {}", privacy::url());
-                    self.config_toast(
-                        t(
-                            "Opened the privacy policy in your browser",
-                            "ブラウザでプライバシーポリシーを開きました",
-                        )
-                        .to_owned(),
-                    );
-                }
-                Ok(editor::Opened::Recently) => {}
-                Err(e) => {
-                    log::warn!("could not open the privacy policy: {e}");
-                    self.config_toast(tf!(
-                        "Couldn't open a browser. Please open {} yourself.",
-                        "ブラウザを開けませんでした。{} を開いてください",
-                        privacy::url()
-                    ));
-                }
-            },
+            ItemId::OpenEditor => self.open_page(
+                editor::URL,
+                t(
+                    "Opened the chart editor in your browser",
+                    "ブラウザで譜面エディタを開きました",
+                ),
+            ),
+            ItemId::OpenCredits => self.open_page(
+                credits::url(),
+                t(
+                    "Opened the credits in your browser",
+                    "ブラウザでクレジットを開きました",
+                ),
+            ),
+            ItemId::OpenPrivacy => self.open_page(
+                privacy::url(),
+                t(
+                    "Opened the privacy policy in your browser",
+                    "ブラウザでプライバシーポリシーを開きました",
+                ),
+            ),
+            ItemId::OpenHelp => self.open_page(
+                help::url(),
+                t(
+                    "Opened How to Play in your browser",
+                    "ブラウザで使い方のページを開きました",
+                ),
+            ),
+            ItemId::Controls => {
+                let title = t("Controls", "キーとパッドの一覧").to_owned();
+                let parts = help::controls(&self.config);
+                self.reader = Some(Box::new(Reader::new(title, String::new(), parts, None)));
+            }
             // 新しい版が無ければ確かめ、見つけてあれば落とし、落とし終えていれば再起動して入れ替える
             ItemId::CheckUpdate => {
                 if self.updater.status() == &update::Status::Idle {

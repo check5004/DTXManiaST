@@ -1,10 +1,11 @@
-//! 読むための板（アップデートの変更点）。タイトルと設定の画面の上に重ね、長い文を上下に送って読む。
+//! 読むための板（アップデートの変更点、キーとパッドの一覧）。タイトルと設定の画面の上に重ね、長い文を上下に送って読む。
 //!
 //! HT / LT・↑↓・ホイールで送り、LC・Esc・板の外を押すと閉じる。決めることがある板（アップデートの前）だけ、
 //! 下にボタンを出す。
 
 use std::time::Instant;
 
+use dtx::DrumLane;
 use egui::Color32;
 use i18n::t;
 
@@ -25,6 +26,21 @@ const BUTTON_H: f32 = 44.0;
 const BOTTOM_WITH_BUTTONS: f32 = PANEL.1 + PANEL.3 - BUTTON_H - 38.0;
 /// 1 回で送る高さ（3 行ほど）
 const STEP: f32 = 76.0;
+/// キーの一覧の、パッドの列とすることの列の左の端（文の左の端から）
+const PADS_X: f32 = 230.0;
+const DOES_X: f32 = 380.0;
+
+/// 操作 1 つ
+#[derive(Debug, Clone, PartialEq)]
+pub struct Action {
+    /// キーの名前。「/」「+」「×2」は、キーの形にせずそのまま間に書く
+    pub keys: Vec<String>,
+    pub pads: Vec<DrumLane>,
+    /// パッドは続けて 2 回叩く
+    pub twice: bool,
+    /// すること
+    pub does: String,
+}
 
 /// 板に並べるもの（上から）
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +53,10 @@ pub enum Part {
     Text(String),
     /// 1 つ下げて点を付けた文
     Point(String),
+    /// 操作の並びの下に添える文
+    Note(String),
+    /// 操作 1 つ（キー、電子ドラムのパッド、すること）
+    Action(Action),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +89,7 @@ enum Ink {
     /// 左からの幅、文、文字の形、前に付ける点（左からの幅と色）
     Text(f32, String, Style, Option<(f32, Color32)>),
     Heading(String),
+    Action(Action),
 }
 
 pub struct Reader {
@@ -216,6 +237,7 @@ impl Reader {
                     let line_y = y + line.h / 2.0;
                     c.fill(x, line_y, LEFT + WIDTH - x, 1.0, ui::PANEL_LINE);
                 }
+                Ink::Action(a) => draw_action(c, g, a, y),
             }
         }
     }
@@ -271,6 +293,48 @@ impl Reader {
     }
 }
 
+/// 操作 1 つを、キー、パッド、することの順に書く
+fn draw_action(c: &Canvas, g: &mut Gfx, a: &Action, y: f32) {
+    draw_keys(c, g, &a.keys, LEFT, y);
+    let mut x = LEFT + PADS_X;
+    for &lane in &a.pads {
+        ui::round_fill(c, x, y + 3.0, 40.0, 22.0, 11.0, ui::lane_color(lane));
+        let name = bold(14.0, Color32::BLACK);
+        ui::text_center(c, g, lane.name(), x + 20.0, y + 5.0, &name, 40.0);
+        x += 46.0;
+    }
+    if a.twice {
+        ui::text(c, g, "×2", x, y + 4.0, &plain(15.0, ui::DIM), 40.0);
+    }
+    let (x, w) = (LEFT + DOES_X, WIDTH - DOES_X);
+    ui::text(c, g, &a.does, x, y + 3.0, &plain(17.0, ui::TEXT), w);
+}
+
+/// キーの名前を、キーの形の札で並べる（「+」と「/」と「×2」は、札にせずそのまま書く）
+fn draw_keys(c: &Canvas, g: &mut Gfx, keys: &[String], x: f32, y: f32) {
+    let cap = bold(14.0, Color32::from_rgb(20, 18, 26));
+    let mark = plain(15.0, ui::DIM);
+    let mut x = x;
+    for key in keys {
+        if matches!(key.as_str(), "+" | "/" | "×2") {
+            x += ui::text(c, g, key, x, y + 4.0, &mark, 40.0) + 6.0;
+            continue;
+        }
+        let w = (ui::text_width(g, key, &cap) + 14.0).max(26.0);
+        ui::round_fill(
+            c,
+            x,
+            y + 3.0,
+            w,
+            23.0,
+            4.0,
+            Color32::from_rgb(226, 224, 236),
+        );
+        ui::text_center(c, g, key, x + w / 2.0, y + 5.0, &cap, w);
+        x += w + 6.0;
+    }
+}
+
 /// 文を折り返して、上から並べる
 fn lay_out(g: &mut Gfx, parts: &[Part]) -> (Vec<Line>, f32) {
     let mut lines = Vec::new();
@@ -288,6 +352,15 @@ fn lay_out(g: &mut Gfx, parts: &[Part]) -> (Vec<Line>, f32) {
                 y += 28.0;
                 continue;
             }
+            Part::Action(action) => {
+                lines.push(Line {
+                    y: y + 4.0,
+                    h: 30.0,
+                    ink: Ink::Action(action.clone()),
+                });
+                y += 34.0;
+                continue;
+            }
             Part::Lead(text) => (
                 12.0,
                 18.0,
@@ -297,6 +370,7 @@ fn lay_out(g: &mut Gfx, parts: &[Part]) -> (Vec<Line>, f32) {
                 text,
             ),
             Part::Text(text) => (0.0, 18.0, 25.0, plain(16.0, ui::DIM), None, text),
+            Part::Note(text) => (10.0, 0.0, 25.0, plain(16.0, ui::DIM), None, text),
             Part::Point(text) => (
                 2.0,
                 38.0,

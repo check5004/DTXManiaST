@@ -318,6 +318,10 @@ pub enum ItemId {
     OpenCredits,
     /// プライバシーポリシーをブラウザで開く
     OpenPrivacy,
+    /// 使い方のページをブラウザで開く
+    OpenHelp,
+    /// キーとパッドの一覧を開く
+    Controls,
     /// 新しい版を自分で確かめる（見つけたら落とし、落とし終えたら再起動して入れ替える）
     CheckUpdate,
     /// アップデートの変更点を読む
@@ -2452,7 +2456,30 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
             if let Some(rb) = info.rollback {
                 s.at("").push(versions_row(rb));
             }
-            s.at(" ").push(action(
+            let help = s.at(t("Help", "ヘルプ"));
+            help.push(action(
+                ItemId::Controls,
+                t("Controls", "キーとパッドの一覧"),
+                t("Show", "見る").to_owned(),
+                t(
+                    "Every key and drum pad you can use on each screen.",
+                    "画面ごとに、使えるキーと電子ドラムのパッドを一覧で見られます。",
+                )
+                .to_owned(),
+                None,
+            ));
+            help.push(action(
+                ItemId::OpenHelp,
+                t("How to Play", "使い方"),
+                t("Browser", "ブラウザ").to_owned(),
+                t(
+                    "Setting up, practicing, and answers to common questions, with pictures.\nSelect to open the page in your browser.",
+                    "始めかた、練習のしかた、よくある質問を、絵つきで説明したページです。\n決定で、ブラウザで開きます。",
+                )
+                .to_owned(),
+                None,
+            ));
+            help.push(action(
                 ItemId::Guide,
                 t("Getting Started Guide", "はじめの案内"),
                 t("Show Again", "もう一度見る").to_owned(),
@@ -2463,7 +2490,8 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 .to_owned(),
                 None,
             ));
-            s.at(" ").push(action(
+            let about = s.at(t("About", "このアプリについて"));
+            about.push(action(
                 ItemId::OpenCredits,
                 t("Credits", "クレジット"),
                 crate::credits::VOICE.to_owned(),
@@ -2474,7 +2502,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 ),
                 None,
             ));
-            s.at(" ").push(action(
+            about.push(action(
                 ItemId::OpenPrivacy,
                 t("Privacy Policy", "プライバシーポリシー"),
                 t("Browser", "ブラウザ").to_owned(),
@@ -2485,7 +2513,7 @@ pub fn rows(page: Page, info: &ConfigInfo<'_>) -> Vec<Row> {
                 .to_owned(),
                 None,
             ));
-            s.at(" ").push(action(
+            about.push(action(
                 ItemId::Version,
                 t("Version", "バージョン"),
                 version::current().to_owned(),
@@ -8059,6 +8087,19 @@ mod tests {
             v.input(ConfigInput::Decide, &app).action,
             Some(ConfigAction::Run(ItemId::OpenPrivacy))
         );
+    }
+
+    #[test]
+    fn help_is_at_hand_in_general() {
+        let c = Config::default();
+        let app = rows(Page::Cat(Cat::App), &info(&c));
+        for id in [ItemId::Controls, ItemId::OpenHelp] {
+            let mut v = at(Page::Cat(Cat::App), &app, id);
+            assert_eq!(
+                v.input(ConfigInput::Decide, &app).action,
+                Some(ConfigAction::Run(id))
+            );
+        }
     }
 
     #[test]
